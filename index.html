@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1320" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="台美股追蹤" />
+  <title>台美股淨值・槓桿與策略追蹤</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 頂部固定列 -->
+  <header class="top-header">
+    <div class="top-header-inner">
+      <div class="brand-area">
+        <img src="./icon.svg" alt="App Logo" class="brand-logo" />
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1 class="brand-title">台美股策略帳本</h1>
+            <span id="mode-badge" class="mode-badge mode-demo">展示模式</span>
+          </div>
+          <div class="brand-meta-row">
+            <span id="last-updated-text" class="meta-text">載入中...</span>
+            <span class="meta-dot">•</span>
+            <span id="fx-rate-badge" class="meta-text">USD/TWD --</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btn-refresh" type="button" class="icon-btn" title="手動刷新股價與淨值" aria-label="手動刷新股價">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+          <span class="btn-label-desktop">刷新股價</span>
+        </button>
+        <button id="btn-settings" type="button" class="icon-btn" title="API 與系統設定" aria-label="設定">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主內容區 -->
+  <main class="app-main">
+    <!-- ==================== 分頁一：總覽儀表板 ==================== -->
+    <section id="view-dashboard" class="tab-view active" aria-label="總覽儀表板">
+      <div id="dashboard-broker-pills" class="pill-scroll-row" role="tablist" aria-label="券商篩選"></div>
+      <div id="dashboard-hero-cards" class="section-block"></div>
+      <div class="dashboard-grid-2col">
+        <div id="dashboard-returns-card" class="card"></div>
+        <div id="dashboard-allocation-card" class="card"></div>
+      </div>
+      <div id="dashboard-alerts-card" class="card section-block"></div>
+    </section>
+
+    <!-- ==================== 分頁二：持股與融資質押管理 ==================== -->
+    <section id="view-portfolio" class="tab-view" aria-label="持股與融資質押管理">
+      <div class="card section-block">
+        <div class="card-header-row">
+          <div>
+            <h2 class="card-title">資金與槓桿總管</h2>
+            <p class="card-subtitle">同步 `2_資金與槓桿` 各券商本金、現金與借款</p>
+          </div>
+          <button id="btn-add-fund" type="button" class="btn btn-primary btn-sm">+ 新增券商</button>
+        </div>
+        <div id="funds-summary-strip" class="summary-strip"></div>
+        <div id="funds-list" class="funds-grid"></div>
+      </div>
+
+      <div class="card section-block">
+        <div class="card-header-row">
+          <div>
+            <h2 class="card-title">台美股持股明細</h2>
+            <p class="card-subtitle">點擊列可編輯持股、借款利率與智慧單紀錄</p>
+          </div>
+          <button id="btn-add-holding" type="button" class="btn btn-primary btn-sm">+ 新增持股</button>
+        </div>
+
+        <div class="filter-stack">
+          <div id="portfolio-broker-pills" class="pill-scroll-row"></div>
+          <div id="portfolio-market-pills" class="segmented-row"></div>
+        </div>
+
+        <div id="holdings-list" class="holdings-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 分頁三：策略檢查表與智慧單助手 ==================== -->
+    <section id="view-strategy" class="tab-view" aria-label="策略檢查表與智慧單助手">
+      <div class="strategy-grid">
+        <!-- 左/上：買進前防呆檢查表 + 智慧單試算器 -->
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2 class="card-title">買進前檢查表 & 智慧單試算</h2>
+              <p class="card-subtitle">全數檢查勾選完成才解鎖寫入，直接照抄下單參數</p>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="calc-strategy-select">套用策略模板</label>
+              <select id="calc-strategy-select" class="input-control"></select>
+            </div>
+            <div class="form-group">
+              <label for="calc-holding-select">帶入現有持股（選填）</label>
+              <select id="calc-holding-select" class="input-control"></select>
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="calc-broker">券商</label>
+              <input id="calc-broker" type="text" class="input-control" placeholder="例如：永豐大戶投" />
+            </div>
+            <div class="form-group">
+              <label for="calc-market">市場</label>
+              <select id="calc-market" class="input-control">
+                <option value="TW">TW 台股</option>
+                <option value="US">US 美股</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="calc-trade-type">交易類型</label>
+              <select id="calc-trade-type" class="input-control">
+                <option value="現股">現股</option>
+                <option value="融資">融資</option>
+                <option value="質押">質押</option>
+                <option value="融券">融券</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="calc-symbol">股票代號</label>
+              <input id="calc-symbol" type="text" class="input-control" placeholder="2330 / NVDA" />
+            </div>
+            <div class="form-group">
+              <label for="calc-name">股票名稱</label>
+              <input id="calc-name" type="text" class="input-control" placeholder="台積電 / NVIDIA" />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="calc-price">預計買進 / 基準價格</label>
+              <input id="calc-price" type="number" step="any" min="0" class="input-control" placeholder="例如：980" />
+            </div>
+            <div class="form-group">
+              <label for="calc-qty">買進股數（台股 1 張 = 1000 股）</label>
+              <input id="calc-qty" type="number" step="any" min="0" class="input-control" placeholder="例如：1000" />
+            </div>
+          </div>
+
+          <div class="form-grid-2" id="calc-loan-row">
+            <div class="form-group">
+              <label for="calc-loan-amount">本次借款金額（TWD）</label>
+              <input id="calc-loan-amount" type="number" step="any" min="0" class="input-control" placeholder="現股填 0" value="0" />
+            </div>
+            <div class="form-group">
+              <label for="calc-loan-rate">貸款年利率 %</label>
+              <input id="calc-loan-rate" type="number" step="0.01" min="0" class="input-control" placeholder="例如：2.55" value="0" />
+            </div>
+          </div>
+
+          <!-- 動態檢查項目 -->
+          <div class="checklist-box">
+            <div class="checklist-header">
+              <span>買進前紀律檢查清單</span>
+              <span id="calc-checklist-progress" class="badge badge-neutral">0 / 0</span>
+            </div>
+            <div id="calc-checklist-container" class="checklist-items"></div>
+          </div>
+
+          <!-- 智慧單試算結果卡片 -->
+          <div id="calc-smart-order-cards" class="smart-order-panel"></div>
+
+          <div class="calc-actions-row">
+            <button id="btn-copy-smart-order" type="button" class="btn btn-secondary">複製智慧單參數</button>
+            <button id="btn-save-smart-order-to-holding" type="button" class="btn btn-secondary">更新至選中持股</button>
+            <button id="btn-confirm-buy-holding" type="button" class="btn btn-primary" disabled>確認寫入持股</button>
+          </div>
+        </div>
+
+        <!-- 右/下：策略規則管理 -->
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2 class="card-title">策略與智慧單規則庫</h2>
+              <p class="card-subtitle">同步 `4_策略與智慧單規則`</p>
+            </div>
+            <button id="btn-add-strategy" type="button" class="btn btn-primary btn-sm">+ 新增策略</button>
+          </div>
+          <div id="strategy-rules-list" class="strategy-rules-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 分頁四：類股雷達 ==================== -->
+    <section id="view-sectors" class="tab-view" aria-label="類股雷達">
+      <div class="card sector-toolbar-card">
+        <div class="sector-search-row">
+          <div class="search-input-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="sector-search-input" type="search" class="search-input" placeholder="搜尋族群、代號或股名（例如：AI、2330、光通訊）" />
+            <button id="btn-clear-sector-search" type="button" class="search-clear-btn hidden" aria-label="清除搜尋">✕</button>
+          </div>
+          <button id="btn-refresh-sectors" type="button" class="btn btn-secondary btn-sm" title="重新讀取類股資料">
+            重整
+          </button>
+        </div>
+
+        <!-- 大分類橫向滑動頁籤 -->
+        <div id="sector-major-tabs" class="pill-scroll-row"></div>
+
+        <!-- 漲跌幅週期切換 + 統計提示 -->
+        <div class="sector-controls-row">
+          <div id="sector-period-pills" class="segmented-row">
+            <button type="button" class="seg-btn active" data-period="1d">當日</button>
+            <button type="button" class="seg-btn" data-period="5d">5日</button>
+            <button type="button" class="seg-btn" data-period="20d">20日</button>
+          </div>
+          <span id="sector-summary-text" class="sector-summary-text">載入中...</span>
+        </div>
+      </div>
+
+      <!-- 雙欄類股列表 -->
+      <div class="card sector-table-card">
+        <div class="sector-table-head">
+          <span class="sector-col-left">細項族群 / 檔數</span>
+          <button id="btn-sector-sort" type="button" class="sector-sort-btn">
+            <span>平均漲跌幅</span>
+            <span id="sector-sort-indicator">▼</span>
+          </button>
+        </div>
+        <div id="sector-list" class="sector-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 底部 4 大分頁導覽列 -->
+  <nav class="bottom-nav" aria-label="主導覽列">
+    <button type="button" class="nav-item active" data-tab="dashboard">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="7" height="9" rx="1"></rect>
+        <rect x="14" y="3" width="7" height="5" rx="1"></rect>
+        <rect x="14" y="12" width="7" height="9" rx="1"></rect>
+        <rect x="3" y="16" width="7" height="5" rx="1"></rect>
+      </svg>
+      <span>總覽</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="portfolio">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path>
+        <path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path>
+        <path d="M18 12a2 2 0 0 0 0 4h4v-4Z"></path>
+      </svg>
+      <span>持股</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="strategy">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 11l3 3L22 4"></path>
+        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+      </svg>
+      <span>策略</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="sectors">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"></circle>
+        <circle cx="12" cy="12" r="6"></circle>
+        <circle cx="12" cy="12" r="2"></circle>
+      </svg>
+      <span>類股</span>
+    </button>
+  </nav>
+
+  <!-- ==================== Modal 1：系統設定 ==================== -->
+  <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-settings-title" class="modal-title">連線與系統設定</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-settings" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="input-gas-url">Google Apps Script Web App URL</label>
+          <input id="input-gas-url" type="url" class="input-control" placeholder="https://script.google.com/macros/s/.../exec" />
+          <p class="form-hint">留空將自動使用內建「展示模式假資料」；貼上您的 `/exec` 網址並儲存即可同步真實試算表。</p>
+        </div>
+
+        <div id="settings-test-status" class="status-banner hidden"></div>
+
+        <div class="modal-utility-actions">
+          <button id="btn-test-connection" type="button" class="btn btn-secondary btn-sm">測試連線</button>
+          <button id="btn-clear-cache" type="button" class="btn btn-secondary btn-sm">清除本地快取</button>
+          <button id="btn-reset-demo" type="button" class="btn btn-secondary btn-sm">重置展示假資料</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="modal-settings">取消</button>
+        <button id="btn-save-settings" type="button" class="btn btn-primary">儲存並套用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 2：新增 / 編輯持股 ==================== -->
+  <div id="modal-holding" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-holding-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-holding-title" class="modal-title">新增持股</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-holding" aria-label="關閉">✕</button>
+      </div>
+      <form id="form-holding" class="modal-body">
+        <input id="holding-id" type="hidden" />
+        <input id="holding-row-index" type="hidden" />
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="holding-broker">券商 *</label>
+            <input id="holding-broker" type="text" class="input-control" required placeholder="永豐大戶投" />
+          </div>
+          <div class="form-group">
+            <label for="holding-market">市場 *</label>
+            <select id="holding-market" class="input-control">
+              <option value="TW">TW 台股</option>
+              <option value="US">US 美股</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="holding-symbol">代號 *</label>
+            <input id="holding-symbol" type="text" class="input-control" required placeholder="2330 / NVDA" />
+          </div>
+          <div class="form-group">
+            <label for="holding-name">名稱 *</label>
+            <input id="holding-name" type="text" class="input-control" required placeholder="台積電" />
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="holding-shares">股數 *</label>
+            <input id="holding-shares" type="number" step="any" min="0" class="input-control" required />
+          </div>
+          <div class="form-group">
+            <label for="holding-cost">成本均價 *</label>
+            <input id="holding-cost" type="number" step="any" min="0" class="input-control" required />
+          </div>
+          <div class="form-group">
+            <label for="holding-price">現價</label>
+            <input id="holding-price" type="number" step="any" min="0" class="input-control" placeholder="美股可留空自動抓" />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="holding-change-pct">當日漲跌幅 %</label>
+            <input id="holding-change-pct" type="number" step="0.01" class="input-control" placeholder="0" />
+          </div>
+          <div class="form-group">
+            <label for="holding-trade-type">交易類型</label>
+            <select id="holding-trade-type" class="input-control">
+              <option value="現股">現股</option>
+              <option value="融資">融資</option>
+              <option value="質押">質押</option>
+              <option value="融券">融券</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="holding-loan-amount">借款金額 (TWD)</label>
+            <input id="holding-loan-amount" type="number" step="any" min="0" class="input-control" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="holding-loan-rate">貸款利率 %</label>
+            <input id="holding-loan-rate" type="number" step="0.01" min="0" class="input-control" value="0" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="holding-strategy">採用策略</label>
+          <input id="holding-strategy" type="text" class="input-control" placeholder="例如：網格建倉(起手兩基數)" />
+        </div>
+
+        <div class="form-group">
+          <label for="holding-smart-note">智慧單設定紀錄</label>
+          <textarea id="holding-smart-note" rows="2" class="input-control" placeholder="例如：防守停損 920｜下一階加碼 950｜移動停利回檔 8%"></textarea>
+        </div>
+
+        <div class="modal-footer modal-footer-split">
+          <button id="btn-delete-holding" type="button" class="btn btn-danger hidden">刪除持股</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-holding">取消</button>
+            <button id="btn-save-holding" type="submit" class="btn btn-primary">儲存持股</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 3：新增 / 編輯券商資金 ==================== -->
+  <div id="modal-fund" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-fund-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-fund-title" class="modal-title">編輯券商資金與槓桿</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-fund" aria-label="關閉">✕</button>
+      </div>
+      <form id="form-fund" class="modal-body">
+        <input id="fund-original-broker" type="hidden" />
+        <input id="fund-row-index" type="hidden" />
+
+        <div class="form-group">
+          <label for="fund-broker">券商名稱 *</label>
+          <input id="fund-broker" type="text" class="input-control" required placeholder="例如：永豐大戶投" />
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="fund-principal">投入總本金 (TWD)</label>
+            <input id="fund-principal" type="number" step="any" min="0" class="input-control" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="fund-short-deposit">融券保證金 (TWD)</label>
+            <input id="fund-short-deposit" type="number" step="any" min="0" class="input-control" value="0" />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="fund-cash-twd">可用現金 TWD</label>
+            <input id="fund-cash-twd" type="number" step="any" min="0" class="input-control" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="fund-cash-usd">可用現金 USD</label>
+            <input id="fund-cash-usd" type="number" step="any" min="0" class="input-control" value="0" />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="fund-margin">融資總額 (TWD)</label>
+            <input id="fund-margin" type="number" step="any" min="0" class="input-control" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="fund-pledge">質押總額 (TWD)</label>
+            <input id="fund-pledge" type="number" step="any" min="0" class="input-control" value="0" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="fund-note">備註</label>
+          <input id="fund-note" type="text" class="input-control" placeholder="例如：台美股複委託帳戶" />
+        </div>
+
+        <div class="modal-footer modal-footer-split">
+          <button id="btn-delete-fund" type="button" class="btn btn-danger hidden">刪除券商</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-fund">取消</button>
+            <button id="btn-save-fund" type="submit" class="btn btn-primary">儲存資金</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 4：新增 / 編輯策略規則 ==================== -->
+  <div id="modal-strategy" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-strategy-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-strategy-title" class="modal-title">新增策略規則</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-strategy" aria-label="關閉">✕</button>
+      </div>
+      <form id="form-strategy" class="modal-body">
+        <input id="strategy-original-name" type="hidden" />
+        <input id="strategy-row-index" type="hidden" />
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="strategy-name">策略名稱 *</label>
+            <input id="strategy-name" type="text" class="input-control" required placeholder="例如：網格建倉(起手兩基數)" />
+          </div>
+          <div class="form-group">
+            <label for="strategy-base-unit">初始基數設定</label>
+            <input id="strategy-base-unit" type="text" class="input-control" placeholder="起手2基數" />
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="strategy-grid-pct">網格間距 %</label>
+            <input id="strategy-grid-pct" type="number" step="0.1" min="0" class="input-control" value="5" />
+          </div>
+          <div class="form-group">
+            <label for="strategy-trailing-pct">移動停利回檔 %</label>
+            <input id="strategy-trailing-pct" type="number" step="0.1" min="0" class="input-control" value="8" />
+          </div>
+          <div class="form-group">
+            <label for="strategy-stoploss-pct">防守停損 %</label>
+            <input id="strategy-stoploss-pct" type="number" step="0.1" min="0" class="input-control" value="10" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="strategy-checklist-lines">買進前檢查項目（每行一項）</label>
+          <textarea id="strategy-checklist-lines" rows="4" class="input-control" placeholder="確認資金輪動位階與大盤多空&#10;確認單檔曝險未超過上限&#10;確認關鍵防守停損點"></textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="strategy-note">備註說明</label>
+          <textarea id="strategy-note" rows="2" class="input-control" placeholder="策略適用情境或進出場紀律"></textarea>
+        </div>
+
+        <div class="modal-footer modal-footer-split">
+          <button id="btn-delete-strategy" type="button" class="btn btn-danger hidden">刪除策略</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-strategy">取消</button>
+            <button id="btn-save-strategy" type="submit" class="btn btn-primary">儲存策略</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast 通知容器 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

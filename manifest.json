@@ -1,0 +1,19 @@
+{
+  "name": "台美股淨值與策略追蹤",
+  "short_name": "台美股追蹤",
+  "description": "台美股淨值、槓桿倍數、智慧單策略與類股輪動追蹤 PWA",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1320",
+  "theme_color": "#0b1320",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
