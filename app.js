@@ -1,10 +1,10 @@
 /**
  * ============================================================================
- * 台美股淨值、槓桿與策略追蹤 PWA — Vanilla JS 前端核心 (v2 完整版)
+ * 全資產淨值・槓桿・策略與覆盤 PWA — Vanilla JS 前端核心 (v3)
  * ----------------------------------------------------------------------------
- * - 零依賴（Pure HTML5 / CSS3 / Vanilla JS）
- * - SWR 快取 + 類股雷達按需載入
- * - 台美股分開計算報酬、混合手動/自動券商資金、交易平倉連動、動態策略試算與提醒
+ * - 零硬編碼券商名稱，嚴格強制「先建帳戶、再選持股」防呆流程
+ * - 支援 現股 / 融資 / 融券 / 權證 / 期貨 / 選擇權（含方向、乘數、保證金）
+ * - Percento 全資產帳戶淨值 + 一個記帳極簡收支流水 + 可勾選智慧單提醒 + 覆盤筆記
  * - doPost 一律使用 Content-Type: text/plain;charset=utf-8 避開 GAS CORS 預檢
  * ============================================================================
  */
@@ -15,12 +15,11 @@ const GAS_API_URL = '';
 
 const STORAGE_KEYS = {
   API_URL: 'stp_gas_api_url',
-  CACHE_DASHBOARD: 'stp_cache_dashboard_v2',
-  CACHE_SECTORS: 'stp_cache_sectors_v2',
-  DEMO_DB: 'stp_demo_db_v2',
+  CACHE_DASHBOARD: 'stp_cache_dashboard_v3',
+  CACHE_SECTORS: 'stp_cache_sectors_v3',
+  DEMO_DB: 'stp_demo_db_v3',
+  ALERT_CHECKS_PREFIX: 'stp_alert_checks_',
 };
-
-const DEFAULT_BROKERS = ['永豐大戶投', '元大投資先生'];
 
 // ============================ 全域應用程式狀態 ============================
 
@@ -29,18 +28,23 @@ const state = {
   dashboardBroker: 'ALL',
   dashboardMarket: 'ALL', // 'ALL' | 'TW' | 'US'
 
-  portfolioSubTab: 'holdings', // 'holdings' | 'transactions'
+  portfolioSubTab: 'holdings', // 'holdings' | 'transactions' | 'cashflows'
   portfolioBroker: 'ALL',
   portfolioMarket: 'ALL',
   txBroker: 'ALL',
+  cashflowAccountFilter: 'ALL',
 
   // 類股雷達（純台股）
   sectorMajor: 'ALL',
-  sectorPeriod: '1d', // '1d' | '5d' | '20d'
+  sectorPeriod: '1d',
   sectorSortDesc: true,
   sectorSearch: '',
   sectorExpanded: {},
   sectorsLoadedOnce: false,
+
+  // 覆盤筆記狀態
+  journalSearch: '',
+  journalTagFilter: 'ALL',
 
   // 策略試算狀態
   selectedStrategyName: '',
@@ -55,6 +59,8 @@ const state = {
     strategies: [],
     transactions: [],
     benchmarks: [],
+    cashflows: [],
+    journals: [],
     stockLookup: [],
     meta: { usdTwd: 32.15, lastUpdateSummary: null },
   },
@@ -71,7 +77,7 @@ function createInitialDemoDB() {
     {
       ID: 'H-DEMO-001',
       _rowIndex: 2,
-      券商: '永豐大戶投',
+      券商: '台股證券主帳戶',
       市場: 'TW',
       代號: '2330',
       名稱: '台積電',
@@ -80,86 +86,22 @@ function createInitialDemoDB() {
       現價: 1055,
       '漲跌幅%': 1.93,
       交易類型: '現股',
+      方向: '',
+      合約乘數: '',
+      占用保證金: '',
       '融資成數%': '',
       '融券成數%': '',
       '融資利率%': '',
-      採用策略: '趨勢移動停利',
+      採用策略: '波段策略',
       建倉基數張數: 1,
-      買進後最高價: 1075,
-      智慧單參數JSON: '',
-      智慧單設定紀錄: '停損 846｜高點回檔 10% 移動停利',
+      智慧單參數JSON: JSON.stringify({ stopPct: 8, breakevenPct: 10, tiers: [{ minProfitPct: 10, pullbackPct: 8 }] }),
+      智慧單設定紀錄: '停損 864.8元｜保本 +10%｜回檔 8% 移動停利',
       更新時間: '2026-12-09 14:35:00',
     },
     {
       ID: 'H-DEMO-002',
       _rowIndex: 3,
-      券商: '永豐大戶投',
-      市場: 'TW',
-      代號: '2383',
-      名稱: '台光電',
-      股數: 1000,
-      成本均價: 510,
-      現價: 562,
-      '漲跌幅%': 2.18,
-      交易類型: '融資',
-      '融資成數%': 60,
-      '融券成數%': '',
-      '融資利率%': 6.25,
-      採用策略: '趨勢移動停利',
-      建倉基數張數: 1,
-      買進後最高價: 568,
-      智慧單參數JSON: '',
-      智慧單設定紀錄: '已達保本 10%｜高點回檔 10% 保護 511.2',
-      更新時間: '2026-12-09 14:35:00',
-    },
-    {
-      ID: 'H-DEMO-003',
-      _rowIndex: 4,
-      券商: '永豐大戶投',
-      市場: 'US',
-      代號: 'NVDA',
-      名稱: 'NVIDIA',
-      股數: 42.5,
-      成本均價: 124.5,
-      現價: 139.4,
-      '漲跌幅%': 1.68,
-      交易類型: '現股',
-      '融資成數%': '',
-      '融券成數%': '',
-      '融資利率%': '',
-      採用策略: '趨勢移動停利',
-      建倉基數張數: '',
-      買進後最高價: 144.2,
-      智慧單參數JSON: '',
-      智慧單設定紀錄: '保本 10% 已達成｜回檔 10% 停利 129.8',
-      更新時間: '2026-12-09 06:15:00',
-    },
-    {
-      ID: 'H-DEMO-004',
-      _rowIndex: 5,
-      券商: '永豐大戶投',
-      市場: 'US',
-      代號: 'TSM',
-      名稱: '台積電ADR',
-      股數: 18.25,
-      成本均價: 185,
-      現價: 194.2,
-      '漲跌幅%': 1.15,
-      交易類型: '現股',
-      '融資成數%': '',
-      '融券成數%': '',
-      '融資利率%': '',
-      採用策略: '長線存股／定期定額',
-      建倉基數張數: '',
-      買進後最高價: 198,
-      智慧單參數JSON: '',
-      智慧單設定紀錄: '長線持有，不跳智慧單提醒',
-      更新時間: '2026-12-09 06:15:00',
-    },
-    {
-      ID: 'H-DEMO-005',
-      _rowIndex: 6,
-      券商: '元大投資先生',
+      券商: '台股證券主帳戶',
       市場: 'TW',
       代號: '0050',
       名稱: '元大台灣50',
@@ -168,20 +110,22 @@ function createInitialDemoDB() {
       現價: 185.5,
       '漲跌幅%': -0.8,
       交易類型: '現股',
+      方向: '',
+      合約乘數: '',
+      占用保證金: '',
       '融資成數%': '',
       '融券成數%': '',
       '融資利率%': '',
-      採用策略: '網格分批（通用版）',
+      採用策略: '存股策略',
       建倉基數張數: 3,
-      買進後最高價: 197.5,
       智慧單參數JSON: JSON.stringify({ gridPct: 5, tierLots: 1 }),
-      智慧單設定紀錄: '網格 5%｜每階 1 張｜下一階加碼 184.3',
+      智慧單設定紀錄: '網格 5% 每階1張｜買進 184.3元｜賣出 203.7元',
       更新時間: '2026-12-09 14:35:00',
     },
     {
-      ID: 'H-DEMO-006',
-      _rowIndex: 7,
-      券商: '元大投資先生',
+      ID: 'H-DEMO-003',
+      _rowIndex: 4,
+      券商: '台股證券主帳戶',
       市場: 'TW',
       代號: '3037',
       名稱: '欣興',
@@ -190,19 +134,68 @@ function createInitialDemoDB() {
       現價: 159.5,
       '漲跌幅%': -1.85,
       交易類型: '融資',
+      方向: '',
+      合約乘數: '',
+      占用保證金: '',
       '融資成數%': 60,
       '融券成數%': '',
-      '融資利率%': 6.35,
-      採用策略: '一般波段交易',
+      '融資利率%': 6.25,
+      採用策略: '波段策略',
       建倉基數張數: 2,
-      買進後最高價: 176,
-      智慧單參數JSON: '',
-      智慧單設定紀錄: '初始防守停損 8% (158.24)',
+      智慧單參數JSON: JSON.stringify({ stopPct: 8, breakevenPct: 10, tiers: [] }),
+      智慧單設定紀錄: '停損 158.24元',
       更新時間: '2026-12-09 14:35:00',
+    },
+    {
+      ID: 'H-DEMO-004',
+      _rowIndex: 5,
+      券商: '期貨保證金戶',
+      市場: 'TW',
+      代號: 'MXF',
+      名稱: '小台指近月',
+      股數: 1,
+      成本均價: 23450,
+      現價: 23680,
+      '漲跌幅%': 0.98,
+      交易類型: '期貨',
+      方向: '做多/買方',
+      合約乘數: 50,
+      占用保證金: 82000,
+      '融資成數%': '',
+      '融券成數%': '',
+      '融資利率%': '',
+      採用策略: '無策略',
+      建倉基數張數: '',
+      智慧單參數JSON: '{}',
+      智慧單設定紀錄: '1口小台多單避險/波段',
+      更新時間: '2026-12-09 14:35:00',
+    },
+    {
+      ID: 'H-DEMO-005',
+      _rowIndex: 6,
+      券商: '台股證券主帳戶',
+      市場: 'US',
+      代號: 'NVDA',
+      名稱: 'NVIDIA',
+      股數: 42.5,
+      成本均價: 124.5,
+      現價: 139.4,
+      '漲跌幅%': 1.68,
+      交易類型: '現股',
+      方向: '',
+      合約乘數: '',
+      占用保證金: '',
+      '融資成數%': '',
+      '融券成數%': '',
+      '融資利率%': '',
+      採用策略: '長線存股',
+      建倉基數張數: '',
+      智慧單參數JSON: '{}',
+      智慧單設定紀錄: '美股長線部位',
+      更新時間: '2026-12-09 06:15:00',
     },
   ];
 
-  // 由台股類股與持股組合輕量查詢表 stockLookup ([{c, n, p}])
   const lookupMap = new Map();
   sectorsData.majorCategories.forEach((m) => {
     (m.subGroups || []).forEach((sg) => {
@@ -212,7 +205,7 @@ function createInitialDemoDB() {
     });
   });
   holdings.forEach((h) => {
-    if (!isUSMarket(h.市場)) {
+    if (!isUSMarket(h.市場) && h.交易類型 !== '期貨' && h.交易類型 !== '選擇權') {
       lookupMap.set(h.代號, { c: h.代號, n: h.名稱, p: h.現價 });
     }
   });
@@ -223,48 +216,68 @@ function createInitialDemoDB() {
       funds: [
         {
           _rowIndex: 2,
-          券商: '永豐大戶投',
-          總本金含貸款: 2150000,
-          貸款金額: 350000,
-          '貸款利率%': 2.28,
+          券商: '台股證券主帳戶',
+          帳戶類型: '證券戶',
+          總本金含貸款: 2050000,
+          貸款金額: 0,
+          '貸款利率%': 0,
           累計已實現損益: 54200,
-          備註: '台美股核心帳本（含個人信貸週轉）',
+          備註: '範例證券投資帳戶（可自行修改或刪除）',
         },
         {
           _rowIndex: 3,
-          券商: '元大投資先生',
-          總本金含貸款: 1100000,
+          券商: '期貨保證金戶',
+          帳戶類型: '期貨保證金戶',
+          總本金含貸款: 300000,
           貸款金額: 0,
           '貸款利率%': 0,
-          累計已實現損益: 18600,
-          備註: '網格存股與台股波段帳戶',
+          累計已實現損益: 12500,
+          備註: '期貨 / 選擇權保證金專戶',
+        },
+        {
+          _rowIndex: 4,
+          券商: '活存備用帳戶',
+          帳戶類型: '銀行活存/外幣',
+          總本金含貸款: 480000,
+          貸款金額: 0,
+          '貸款利率%': 0,
+          累計已實現損益: 0,
+          備註: '緊急備用金與逢低加碼預備現金',
+        },
+        {
+          _rowIndex: 5,
+          券商: '個人週轉貸款',
+          帳戶類型: '貸款/負債',
+          總本金含貸款: 350000,
+          貸款金額: 350000,
+          '貸款利率%': 2.28,
+          累計已實現損益: 0,
+          備註: '低利信貸總額（計算全資產淨值會自動扣除）',
         },
       ],
       navHistory: [
         {
           日期: '2026-12-09',
-          合併總淨值TWD: 3186400,
-          台股淨值TWD: 2882200,
-          美股淨值USD: 9468.5,
-          美股淨值TWD: 304200,
-          總投入本金: 2900000,
-          總持股曝險市值: 3824600,
-          槓桿倍數: 1.2,
-          預估月利息: 2790,
+          合併總淨值TWD: 2816200,
+          台股淨值TWD: 2625800,
+          美股淨值USD: 5924.5,
+          美股淨值TWD: 190400,
+          總投入本金: 2480000,
+          總持股曝險市值: 3180200,
+          槓桿倍數: 1.13,
+          預估月利息: 1740,
           '台股當月報酬%': 3.45,
           '台股當季報酬%': 6.82,
           '台股當年報酬%': 18.4,
           '美股當月報酬%': 4.92,
           '美股當季報酬%': 11.35,
           '美股當年報酬%': 24.6,
-          基準報酬JSON: '[]',
         },
       ],
-      // 僅放入 5 種通用公開範本（無個人私房參數）
       strategies: [
         {
           _rowIndex: 2,
-          策略名稱: '無策略（純紀錄）',
+          策略名稱: '無策略',
           策略類型: 'none',
           初始基數設定: '',
           '網格間距%': '',
@@ -273,61 +286,11 @@ function createInitialDemoDB() {
           '保本啟動獲利%': '',
           階梯移動停利JSON: '',
           買進前檢查項目JSON: '[]',
-          備註: '僅記錄持股與損益，不跳出任何智慧單提醒。',
+          備註: '僅記錄買賣價格與損益，不產生智慧單提醒。',
         },
         {
           _rowIndex: 3,
-          策略名稱: '長線存股／定期定額',
-          策略類型: 'dividend',
-          初始基數設定: '',
-          '網格間距%': '',
-          每階買賣張數: '',
-          '防守停損%': '',
-          '保本啟動獲利%': '',
-          階梯移動停利JSON: '',
-          買進前檢查項目JSON: JSON.stringify([
-            '確認公司產業競爭力與配息穩定度',
-            '確認為長期閒置資金且未過度槓桿',
-          ]),
-          備註: '長期持有領息與複利成長，買進前核對檢查清單即可。',
-        },
-        {
-          _rowIndex: 4,
-          策略名稱: '一般波段交易',
-          策略類型: 'swing',
-          初始基數設定: '',
-          '網格間距%': '',
-          每階買賣張數: '',
-          '防守停損%': 8,
-          '保本啟動獲利%': '',
-          階梯移動停利JSON: '[]',
-          買進前檢查項目JSON: JSON.stringify([
-            '確認大盤與族群位階順風',
-            '確認防守停損價與單筆最大虧損額',
-            '確認停利目標與風險報酬比',
-          ]),
-          備註: '通用波段交易範本，預設防守停損 8%。',
-        },
-        {
-          _rowIndex: 5,
-          策略名稱: '趨勢移動停利',
-          策略類型: 'swing',
-          初始基數設定: '',
-          '網格間距%': '',
-          每階買賣張數: '',
-          '防守停損%': 10,
-          '保本啟動獲利%': 10,
-          階梯移動停利JSON: JSON.stringify([{ minProfitPct: 10, pullbackPct: 10 }]),
-          買進前檢查項目JSON: JSON.stringify([
-            '確認股價突破關鍵平台或趨勢轉強',
-            '確認成交量與法人買盤同步配合',
-            '設定初始 10% 停損與移動停利階梯',
-          ]),
-          備註: '獲利達 10% 啟動保本與高點回檔 10% 移動停利，可自行增設多段階梯。',
-        },
-        {
-          _rowIndex: 6,
-          策略名稱: '網格分批（通用版）',
+          策略名稱: '存股策略',
           策略類型: 'grid',
           初始基數設定: '',
           '網格間距%': '',
@@ -336,19 +299,52 @@ function createInitialDemoDB() {
           '保本啟動獲利%': '',
           階梯移動停利JSON: '',
           買進前檢查項目JSON: JSON.stringify([
-            '確認所屬產業處於相對低位階或輪動起漲區',
-            '確認分批資金總上限與可加碼階數',
-            '依網格間距設定券商雙向智慧單',
+            '確認所屬產業與資金輪動位階',
+            '確認分批資金上限與可加碼階數',
+            '依試算價格於券商設定雙向網格智慧單',
           ]),
-          備註: '通用存股網格範本：網格間距%與張數留白供自訂。',
+          備註: '網格分批買賣策略（無停損），網格間距%與張數可自由填寫。',
+        },
+        {
+          _rowIndex: 4,
+          策略名稱: '波段策略',
+          策略類型: 'swing',
+          初始基數設定: '',
+          '網格間距%': '',
+          每階買賣張數: '',
+          '防守停損%': '',
+          '保本啟動獲利%': '',
+          階梯移動停利JSON: '[]',
+          買進前檢查項目JSON: JSON.stringify([
+            '確認大盤趨勢與族群強弱位階',
+            '確認防守停損點與單筆最大虧損承受度',
+            '確認保本門檻與階梯移動停利設定',
+          ]),
+          備註: '波段交易策略（無網格），停損%、保本%與階梯移動停利可自訂。',
+        },
+        {
+          _rowIndex: 5,
+          策略名稱: '長線存股',
+          策略類型: 'dividend',
+          初始基數設定: '',
+          '網格間距%': '',
+          每階買賣張數: '',
+          '防守停損%': '',
+          '保本啟動獲利%': '',
+          階梯移動停利JSON: '',
+          買進前檢查項目JSON: JSON.stringify([
+            '確認公司基本面競爭力與現金流穩定',
+            '確認為長期閒置資金且未過度槓桿',
+          ]),
+          備註: '長期持有領息與複利成長，不跳停損或網格提醒。',
         },
       ],
       transactions: [
         {
           ID: 'T-DEMO-001',
           _rowIndex: 2,
-          日期: '2026-11-25',
-          券商: '永豐大戶投',
+          日期: '2026-12-03',
+          券商: '台股證券主帳戶',
           市場: 'TW',
           代號: '2454',
           名稱: '聯發科',
@@ -358,25 +354,8 @@ function createInitialDemoDB() {
           成交價: 1320,
           手續費與稅: 5600,
           已實現損益: 54200,
-          策略: '趨勢移動停利',
+          策略: '波段策略',
           備註: '達移動停利點位獲利入袋',
-        },
-        {
-          ID: 'T-DEMO-002',
-          _rowIndex: 3,
-          日期: '2026-12-03',
-          券商: '元大投資先生',
-          市場: 'TW',
-          代號: '4979',
-          名稱: '華星光',
-          買賣別: '賣出',
-          交易類型: '現股',
-          股數: 1000,
-          成交價: 179,
-          手續費與稅: 780,
-          已實現損益: 18600,
-          策略: '一般波段交易',
-          備註: '短線噴出分批減碼',
         },
       ],
       benchmarks: [
@@ -407,6 +386,40 @@ function createInitialDemoDB() {
           '當年報酬%': 3.44,
         },
       ],
+      cashflows: [
+        {
+          ID: 'C-DEMO-001',
+          _rowIndex: 2,
+          日期: '2026-12-08',
+          帳戶名稱: '活存備用帳戶',
+          收支別: '收入',
+          類別圖示: '💵 薪資轉入',
+          金額: 35000,
+          備註: '本月定期撥入投資備用金',
+        },
+        {
+          ID: 'C-DEMO-002',
+          _rowIndex: 3,
+          日期: '2026-12-05',
+          帳戶名稱: '台股證券主帳戶',
+          收支別: '收入',
+          類別圖示: '💰 股息入帳',
+          金額: 14500,
+          備註: '季配息入帳交割戶',
+        },
+      ],
+      journals: [
+        {
+          ID: 'J-DEMO-001',
+          _rowIndex: 2,
+          日期: '2026-12-09',
+          標題: '半導體與光通訊強勢輪動，守住網格與停損紀律',
+          關聯標的代號: '2330',
+          '心情/盤勢標籤': '紀律執行',
+          心得內容: '今日大盤量增走高，台積電續強已觸及保本上移門檻，已於券商掛好移動停利保護單；ABF 部位接近停損線，明日開盤若跌破嚴格執行減碼，不攤平波段單。',
+          更新時間: '2026-12-09 20:10:00',
+        },
+      ],
       stockLookup: Array.from(lookupMap.values()),
       meta: {
         usdTwd: 32.15,
@@ -419,148 +432,107 @@ function createInitialDemoDB() {
 
 function buildDemoSectors() {
   return {
-    summary: { totalStocks: 16, majorCategoryCount: 5, subCategoryCount: 7 },
+    summary: { totalStocks: 14, majorCategoryCount: 4, subCategoryCount: 6 },
     subCategoryRanking: [
-      { subCategory: '通信網路', majorCategories: ['通訊網路'], count: 3, avgChangePct: 2.95, avgChange5d: 7.4, avgChange20d: 16.2 },
-      { subCategory: '半導體', majorCategories: ['電子上游'], count: 3, avgChangePct: 1.72, avgChange5d: 4.85, avgChange20d: 11.9 },
-      { subCategory: '電子零組件', majorCategories: ['電子上游'], count: 3, avgChangePct: 0.94, avgChange5d: 3.12, avgChange20d: 8.4 },
-      { subCategory: '電腦及週邊設備', majorCategories: ['電子中游'], count: 2, avgChangePct: 0.85, avgChange5d: 2.6, avgChange20d: 7.1 },
-      { subCategory: '電機機械', majorCategories: ['重電機械'], count: 2, avgChangePct: 0.42, avgChange5d: -1.15, avgChange20d: 3.8 },
-      { subCategory: '台股ETF', majorCategories: ['台股ETF'], count: 2, avgChangePct: -0.25, avgChange5d: 1.05, avgChange20d: 4.5 },
-      { subCategory: '光電業', majorCategories: ['電子上游'], count: 1, avgChangePct: -1.35, avgChange5d: -3.4, avgChange20d: -6.2 },
+      { subCategory: '網通-光通訊', majorCategories: ['網通光電'], count: 2, avgChangePct: 3.74, avgChange5d: 9.25, avgChange20d: 20.4 },
+      { subCategory: '電子上游-晶圓代工', majorCategories: ['電子上游'], count: 2, avgChangePct: 1.54, avgChange5d: 4.3, avgChange20d: 11.2 },
+      { subCategory: '電子上游-IC設計', majorCategories: ['電子上游'], count: 2, avgChangePct: 1.41, avgChange5d: 3.9, avgChange20d: 9.8 },
+      { subCategory: '電子上游-銅箔基板(CCL)', majorCategories: ['電子上游'], count: 2, avgChangePct: 1.85, avgChange5d: 5.1, avgChange20d: 12.6 },
+      { subCategory: 'ETF-市值與大盤型', majorCategories: ['ETF'], count: 2, avgChangePct: -0.35, avgChange5d: 1.1, avgChange20d: 4.9 },
+      { subCategory: '電子上游-ABF載板', majorCategories: ['電子上游'], count: 2, avgChangePct: -1.42, avgChange5d: -3.2, avgChange20d: -5.4 },
     ],
     majorCategories: [
       {
-        majorCategory: '通訊網路',
-        stockCount: 3,
+        majorCategory: '網通光電',
+        stockCount: 2,
         subGroupCount: 1,
-        avgChangePct: 2.95,
-        avgChange5d: 7.4,
-        avgChange20d: 16.2,
+        avgChangePct: 3.74,
         subGroups: [
           {
-            majorCategory: '通訊網路',
-            subCategory: '通信網路',
-            count: 3,
-            avgChangePct: 2.95,
-            avgChange5d: 7.4,
-            avgChange20d: 16.2,
+            majorCategory: '網通光電',
+            subCategory: '網通-光通訊',
+            count: 2,
+            avgChangePct: 3.74,
+            avgChange5d: 9.25,
+            avgChange20d: 20.4,
             stocks: [
               { market: 'TW', symbol: '6442', name: '光聖', price: 528, changePct: 5.18, change5d: 12.4, change20d: 26.5 },
               { market: 'TW', symbol: '4979', name: '華星光', price: 179, changePct: 2.29, change5d: 6.1, change20d: 14.3 },
-              { market: 'TW', symbol: '2345', name: '智邦', price: 662, changePct: 1.38, change5d: 3.7, change20d: 7.8 },
             ],
           },
         ],
       },
       {
         majorCategory: '電子上游',
-        stockCount: 7,
-        subGroupCount: 3,
-        avgChangePct: 0.95,
-        avgChange5d: 2.93,
-        avgChange20d: 7.82,
+        stockCount: 8,
+        subGroupCount: 4,
+        avgChangePct: 0.85,
         subGroups: [
           {
             majorCategory: '電子上游',
-            subCategory: '半導體',
-            count: 3,
-            avgChangePct: 1.72,
-            avgChange5d: 4.85,
-            avgChange20d: 11.9,
+            subCategory: '電子上游-銅箔基板(CCL)',
+            count: 2,
+            avgChangePct: 1.85,
+            avgChange5d: 5.1,
+            avgChange20d: 12.6,
             stocks: [
-              { market: 'TW', symbol: '2330', name: '台積電', price: 1055, changePct: 1.93, change5d: 5.1, change20d: 13.8 },
-              { market: 'TW', symbol: '2454', name: '聯發科', price: 1335, changePct: 1.91, change5d: 4.9, change20d: 11.2 },
-              { market: 'TW', symbol: '3711', name: '日月光投控', price: 164, changePct: 1.32, change5d: 4.55, change20d: 10.7 },
+              { market: 'TW', symbol: '2383', name: '台光電', price: 562, changePct: 2.18, change5d: 6.3, change20d: 14.9 },
+              { market: 'TW', symbol: '6274', name: '台燿', price: 186, changePct: 1.52, change5d: 3.9, change20d: 10.3 },
             ],
           },
           {
             majorCategory: '電子上游',
-            subCategory: '電子零組件',
-            count: 3,
-            avgChangePct: 0.94,
-            avgChange5d: 3.12,
-            avgChange20d: 8.4,
+            subCategory: '電子上游-晶圓代工',
+            count: 2,
+            avgChangePct: 1.54,
+            avgChange5d: 4.3,
+            avgChange20d: 11.2,
             stocks: [
-              { market: 'TW', symbol: '2383', name: '台光電', price: 562, changePct: 2.18, change5d: 6.3, change20d: 14.9 },
-              { market: 'TW', symbol: '2308', name: '台達電', price: 398, changePct: 2.49, change5d: 5.4, change20d: 11.5 },
+              { market: 'TW', symbol: '2330', name: '台積電', price: 1055, changePct: 1.93, change5d: 5.1, change20d: 13.8 },
+              { market: 'TW', symbol: '5347', name: '世界', price: 96.8, changePct: 1.15, change5d: 3.5, change20d: 8.6 },
+            ],
+          },
+          {
+            majorCategory: '電子上游',
+            subCategory: '電子上游-IC設計',
+            count: 2,
+            avgChangePct: 1.41,
+            avgChange5d: 3.9,
+            avgChange20d: 9.8,
+            stocks: [
+              { market: 'TW', symbol: '2454', name: '聯發科', price: 1335, changePct: 1.91, change5d: 4.9, change20d: 11.2 },
+              { market: 'TW', symbol: '3034', name: '聯詠', price: 518, changePct: 0.91, change5d: 2.9, change20d: 8.4 },
+            ],
+          },
+          {
+            majorCategory: '電子上游',
+            subCategory: '電子上游-ABF載板',
+            count: 2,
+            avgChangePct: -1.42,
+            avgChange5d: -3.2,
+            avgChange20d: -5.4,
+            stocks: [
+              { market: 'TW', symbol: '8046', name: '南電', price: 142, changePct: -0.99, change5d: -4.06, change20d: -9.6 },
               { market: 'TW', symbol: '3037', name: '欣興', price: 159.5, changePct: -1.85, change5d: -2.34, change20d: -1.2 },
             ],
           },
-          {
-            majorCategory: '電子上游',
-            subCategory: '光電業',
-            count: 1,
-            avgChangePct: -1.35,
-            avgChange5d: -3.4,
-            avgChange20d: -6.2,
-            stocks: [
-              { market: 'TW', symbol: '3008', name: '大立光', price: 2545, changePct: -1.35, change5d: -3.4, change20d: -6.2 },
-            ],
-          },
         ],
       },
       {
-        majorCategory: '電子中游',
+        majorCategory: 'ETF',
         stockCount: 2,
         subGroupCount: 1,
-        avgChangePct: 0.85,
-        avgChange5d: 2.6,
-        avgChange20d: 7.1,
+        avgChangePct: -0.35,
         subGroups: [
           {
-            majorCategory: '電子中游',
-            subCategory: '電腦及週邊設備',
+            majorCategory: 'ETF',
+            subCategory: 'ETF-市值與大盤型',
             count: 2,
-            avgChangePct: 0.85,
-            avgChange5d: 2.6,
-            avgChange20d: 7.1,
+            avgChangePct: -0.35,
+            avgChange5d: 1.1,
+            avgChange20d: 4.9,
             stocks: [
-              { market: 'TW', symbol: '2059', name: '川湖', price: 1480, changePct: 1.72, change5d: 4.5, change20d: 11.4 },
-              { market: 'TW', symbol: '2382', name: '廣達', price: 294, changePct: -0.02, change5d: 0.7, change20d: 2.8 },
-            ],
-          },
-        ],
-      },
-      {
-        majorCategory: '重電機械',
-        stockCount: 2,
-        subGroupCount: 1,
-        avgChangePct: 0.42,
-        avgChange5d: -1.15,
-        avgChange20d: 3.8,
-        subGroups: [
-          {
-            majorCategory: '重電機械',
-            subCategory: '電機機械',
-            count: 2,
-            avgChangePct: 0.42,
-            avgChange5d: -1.15,
-            avgChange20d: 3.8,
-            stocks: [
-              { market: 'TW', symbol: '1519', name: '華城', price: 632, changePct: 1.12, change5d: -0.6, change20d: 5.5 },
-              { market: 'TW', symbol: '1513', name: '中興電', price: 161.5, changePct: -0.28, change5d: -1.7, change20d: 2.1 },
-            ],
-          },
-        ],
-      },
-      {
-        majorCategory: '台股ETF',
-        stockCount: 2,
-        subGroupCount: 1,
-        avgChangePct: -0.25,
-        avgChange5d: 1.05,
-        avgChange20d: 4.5,
-        subGroups: [
-          {
-            majorCategory: '台股ETF',
-            subCategory: '台股ETF',
-            count: 2,
-            avgChangePct: -0.25,
-            avgChange5d: 1.05,
-            avgChange20d: 4.5,
-            stocks: [
-              { market: 'TW', symbol: '0056', name: '元大高股息', price: 37.8, changePct: 0.3, change5d: 0.8, change20d: 3.2 },
+              { market: 'TW', symbol: '006208', name: '富邦台50', price: 109.2, changePct: 0.1, change5d: 0.9, change20d: 4.0 },
               { market: 'TW', symbol: '0050', name: '元大台灣50', price: 185.5, changePct: -0.8, change5d: 1.3, change20d: 5.8 },
             ],
           },
@@ -612,8 +584,7 @@ async function apiGet(action) {
 }
 
 /**
- * 呼叫 GAS doPost：
- * 強制使用 Content-Type: text/plain;charset=utf-8，避免瀏覽器觸發 CORS OPTIONS 預檢
+ * 呼叫 GAS doPost：強制 Content-Type: text/plain;charset=utf-8 避開 CORS 預檢
  */
 async function apiPost(payload) {
   const url = getApiUrl();
@@ -636,27 +607,33 @@ function handleDemoMutation(payload) {
 
   if (operation === 'sellHolding') {
     const idx = db.dashboard.holdings.findIndex((h) => h.ID === id || (rowIndex && h._rowIndex === Number(rowIndex)));
-    if (idx === -1) throw new Error('找不到要賣出的持股');
+    if (idx === -1) throw new Error('找不到要賣出的部位');
     const h = db.dashboard.holdings[idx];
     const sellShares = toNum(payload.sellShares) || 0;
     const sellPrice = toNum(payload.sellPrice) || 0;
     const fee = toNum(payload.feeAndTax) || 0;
     const currentShares = Math.abs(toNum(h.股數) || 0);
-    if (sellShares <= 0 || sellShares > currentShares + 1e-6) throw new Error('賣出股數不正確');
+    if (sellShares <= 0 || sellShares > currentShares + 1e-6) throw new Error('平倉數量不正確');
 
     const isUS = isUSMarket(h.市場);
     const fx = isUS ? (toNum(db.dashboard.meta.usdTwd) || 32.15) : 1;
     const cost = toNum(h.成本均價) || 0;
     const tradeType = String(h.交易類型 || '現股').trim();
-    const gross = tradeType === '融券'
-      ? (cost - sellPrice) * sellShares * fx
-      : (sellPrice - cost) * sellShares * fx;
+    const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
+    const dir = String(h.方向 || '做多/買方').trim();
+    const isShort = tradeType === '融券' || (isDeriv && (dir.includes('空') || dir.includes('賣')));
+    const mult = isDeriv ? (toNum(h.合約乘數) || 1) : 1;
+
+    const gross = (isShort ? (cost - sellPrice) : (sellPrice - cost)) * sellShares * mult * fx;
     const pnl = Math.round(gross - fee);
 
     const remaining = roundTo(currentShares - sellShares, 4);
     if (remaining <= 0.0001) {
       db.dashboard.holdings.splice(idx, 1);
     } else {
+      if (isDeriv && toNum(h.占用保證金)) {
+        h.占用保證金 = Math.round(toNum(h.占用保證金) * (remaining / currentShares));
+      }
       h.股數 = remaining;
       h.更新時間 = formatDateTimeNow();
     }
@@ -669,7 +646,7 @@ function handleDemoMutation(payload) {
       市場: isUS ? 'US' : 'TW',
       代號: h.代號,
       名稱: h.名稱,
-      買賣別: tradeType === '融券' ? '回補' : '賣出',
+      買賣別: isShort ? '平倉/回補' : '賣出',
       交易類型: tradeType,
       股數: sellShares,
       成交價: sellPrice,
@@ -701,7 +678,6 @@ function handleDemoMutation(payload) {
       exist.顯示名稱 = data.顯示名稱 || exist.顯示名稱;
       exist.市場別 = data.市場別 || exist.市場別;
     } else {
-      // 展示模式下給一組模擬基準報酬
       db.dashboard.benchmarks.push({
         _rowIndex: db.dashboard.benchmarks.length + 2,
         代號: sym,
@@ -718,16 +694,44 @@ function handleDemoMutation(payload) {
     }
   } else if (operation === 'deleteBenchmark') {
     db.dashboard.benchmarks = db.dashboard.benchmarks.filter((b) => b.代號 !== id);
+  } else if (operation === 'saveCashflow') {
+    db.dashboard.cashflows = db.dashboard.cashflows || [];
+    const list = db.dashboard.cashflows;
+    if (id) {
+      const idx = list.findIndex((c) => c.ID === id);
+      if (idx !== -1) list[idx] = { ...list[idx], ...data };
+    } else {
+      list.unshift({
+        ...data,
+        ID: `C-DEMO-${Date.now().toString().slice(-6)}`,
+        _rowIndex: list.length + 2,
+      });
+    }
+  } else if (operation === 'deleteCashflow') {
+    db.dashboard.cashflows = (db.dashboard.cashflows || []).filter((c) => c.ID !== id);
+  } else if (operation === 'saveJournal') {
+    db.dashboard.journals = db.dashboard.journals || [];
+    const list = db.dashboard.journals;
+    if (id) {
+      const idx = list.findIndex((j) => j.ID === id);
+      if (idx !== -1) list[idx] = { ...list[idx], ...data, 更新時間: formatDateTimeNow() };
+    } else {
+      list.unshift({
+        ...data,
+        ID: `J-DEMO-${Date.now().toString().slice(-6)}`,
+        _rowIndex: list.length + 2,
+        更新時間: formatDateTimeNow(),
+      });
+    }
+  } else if (operation === 'deleteJournal') {
+    db.dashboard.journals = (db.dashboard.journals || []).filter((j) => j.ID !== id);
   } else if (sheet === '1_持股明細' || sheet === 'holdings') {
     const list = db.dashboard.holdings;
     if (operation === 'create') {
-      const cost = toNum(data.成本均價) || 0;
-      const price = toNum(data.現價) || cost;
       list.push({
         ...data,
         ID: data.ID || `H-DEMO-${Date.now().toString().slice(-6)}`,
         _rowIndex: list.length + 2,
-        買進後最高價: Math.max(toNum(data.買進後最高價) || 0, price, cost),
         更新時間: formatDateTimeNow(),
       });
     } else if (operation === 'update') {
@@ -743,7 +747,7 @@ function handleDemoMutation(payload) {
       list.push({ ...data, _rowIndex: list.length + 2 });
     } else if (operation === 'update') {
       const idx = list.findIndex((f) => f.券商 === id || (rowIndex && f._rowIndex === Number(rowIndex)));
-      if (idx === -1) throw new Error('找不到該筆券商資金');
+      if (idx === -1) throw new Error('找不到該帳戶');
       list[idx] = { ...list[idx], ...data };
     } else if (operation === 'delete') {
       db.dashboard.funds = list.filter((f) => f.券商 !== id && (!rowIndex || f._rowIndex !== Number(rowIndex)));
@@ -861,7 +865,6 @@ async function handleManualRefreshPrices() {
         const nextPrice = roundTo(oldPrice * (1 + deltaPct / 100), isUSMarket(h.市場) ? 2 : 1);
         h.現價 = nextPrice;
         h['漲跌幅%'] = roundTo((toNum(h['漲跌幅%']) || 0) + deltaPct * 0.35, 2);
-        h.買進後最高價 = Math.max(toNum(h.買進後最高價) || 0, nextPrice, toNum(h.成本均價) || 0);
         h.更新時間 = formatDateTimeNow();
       });
       saveDemoDB(db);
@@ -869,7 +872,7 @@ async function handleManualRefreshPrices() {
       state.lastUpdatedText = `已模擬刷新 ${formatShortTime(new Date().toISOString())}`;
       renderAllDashboardBoundViews();
       updateHeaderMeta();
-      showToast('展示模式已模擬更新報價與最高價', 'ok');
+      showToast('展示模式已模擬更新報價', 'ok');
     } else {
       showToast('正在向證交所 / Yahoo Finance 更新股價與基準...', 'warn');
       await apiGet('refreshPrices');
@@ -877,7 +880,7 @@ async function handleManualRefreshPrices() {
       if (state.activeTab === 'sectors' || state.sectorsLoadedOnce) {
         await loadSectorsSWR(true);
       }
-      showToast('股價、大盤基準與每日淨值結算完成！', 'ok');
+      showToast('股價、大盤基準與淨值結算完成！', 'ok');
     }
   } catch (err) {
     showToast(`刷新失敗：${err.message}`, 'err');
@@ -887,15 +890,25 @@ async function handleManualRefreshPrices() {
   }
 }
 
-// ============================ 核心財務計算（混合手動 + 自動） ============================
+// ============================ 帳戶清單 & 全資產財務計算 ============================
 
-function getAllBrokersList() {
-  const set = new Set(DEFAULT_BROKERS);
+/**
+ * 動態取得使用者已建立的帳戶名稱清單（絕不寫死任何預設券商）
+ */
+function getUserAccountsList() {
+  const set = new Set();
   (state.dashboard.funds || []).forEach((f) => {
-    if (f.券商) set.add(String(f.券商).trim());
+    const name = String(f.券商 || '').trim();
+    if (name) set.add(name);
   });
+  return Array.from(set);
+}
+
+function getAllFilterableAccountNames() {
+  const set = new Set(getUserAccountsList());
   (state.dashboard.holdings || []).forEach((h) => {
-    if (h.券商) set.add(String(h.券商).trim());
+    const name = String(h.券商 || '').trim();
+    if (name) set.add(name);
   });
   return Array.from(set);
 }
@@ -905,22 +918,32 @@ function getUsdTwdRate() {
 }
 
 /**
- * 計算單一券商的「自動計算欄位」（融資總額、融資自備/融券保證金、質押總額、可用現金）
+ * 計算單一帳戶的現金流與投資部位快照
  */
-function computeBrokerFundSnapshot(fundRow, allHoldings, usdTwd) {
+function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, usdTwd) {
   const broker = String(fundRow.券商 || '').trim();
+  const accountType = String(fundRow.帳戶類型 || '證券戶').trim();
   const brokerHoldings = allHoldings.filter((h) => String(h.券商 || '').trim() === broker);
+  const brokerCashflows = (allCashflows || []).filter((c) => String(c.帳戶名稱 || '').trim() === broker);
+
+  let cashflowDelta = 0;
+  brokerCashflows.forEach((cf) => {
+    const amt = Math.abs(toNum(cf.金額) || 0);
+    cashflowDelta += String(cf.收支別 || '支出').trim() === '收入' ? amt : -amt;
+  });
 
   const principal = toNum(fundRow.總本金含貸款) ?? toNum(fundRow.投入總本金) ?? 0;
-  const loanAmount = toNum(fundRow.貸款金額) || 0;
+  const rawLoan = toNum(fundRow.貸款金額) || 0;
   const loanRate = toNum(fundRow['貸款利率%']) || 0;
   const realizedPnL = toNum(fundRow.累計已實現損益) || 0;
+  const isLiabilityAccount = accountType === '貸款/負債';
+  const effectiveLoan = isLiabilityAccount ? (rawLoan > 0 ? rawLoan : principal) : rawLoan;
 
-  let spotAndPledgeCostTwd = 0;
+  let spotWarrantCostTwd = 0;
   let marginDebtTwd = 0;
   let marginOwnTwd = 0;
   let shortDepositTwd = 0;
-  let pledgeValueTwd = 0;
+  let occupiedMarginTwd = 0;
   let marginMonthlyInterest = 0;
 
   brokerHoldings.forEach((h) => {
@@ -928,15 +951,17 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, usdTwd) {
     const fx = isUS ? usdTwd : 1;
     const shares = Math.abs(toNum(h.股數) || 0);
     const cost = toNum(h.成本均價) || 0;
-    const price = toNum(h.現價) || cost;
     const tradeType = String(h.交易類型 || '現股').trim();
+
+    if (tradeType === '期貨' || tradeType === '選擇權') {
+      occupiedMarginTwd += (toNum(h.占用保證金) || 0) * fx;
+      return;
+    }
 
     const marginRatio = toNum(h['融資成數%']) !== null ? toNum(h['融資成數%']) : 60;
     const shortRatio = toNum(h['融券成數%']) !== null ? toNum(h['融券成數%']) : 90;
     const marginRate = toNum(h['融資利率%']) || 0;
-
     const costBasisTwd = shares * cost * fx;
-    const marketValueTwd = shares * price * fx;
 
     if (tradeType === '融資') {
       const debt = costBasisTwd * (marginRatio / 100);
@@ -948,56 +973,67 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, usdTwd) {
     } else if (tradeType === '融券') {
       shortDepositTwd += costBasisTwd * (shortRatio / 100);
     } else {
-      spotAndPledgeCostTwd += costBasisTwd;
-      if (tradeType === '質押') pledgeValueTwd += marketValueTwd;
+      spotWarrantCostTwd += costBasisTwd;
     }
   });
 
-  const availableCashTwd = principal + realizedPnL - spotAndPledgeCostTwd - marginOwnTwd - shortDepositTwd;
-  const loanMonthlyInterest = loanAmount > 0 && loanRate > 0 ? (loanAmount * (loanRate / 100)) / 12 : 0;
+  const availableCashTwd = isLiabilityAccount
+    ? cashflowDelta
+    : (principal + realizedPnL + cashflowDelta - spotWarrantCostTwd - marginOwnTwd - shortDepositTwd - occupiedMarginTwd);
+
+  const loanMonthlyInterest = effectiveLoan > 0 && loanRate > 0
+    ? (effectiveLoan * (loanRate / 100)) / 12
+    : 0;
 
   return {
     broker,
-    principal,
-    loanAmount,
+    accountType,
+    isLiabilityAccount,
+    principal: isLiabilityAccount ? 0 : principal,
+    loanAmount: effectiveLoan,
     loanRate,
     realizedPnL,
+    cashflowDelta,
     marginDebtTwd,
     marginOwnTwd,
     shortDepositTwd,
-    marginAndShortDepositTwd: marginOwnTwd + shortDepositTwd,
-    pledgeValueTwd,
+    occupiedMarginTwd,
+    marginAndShortDepositTwd: marginOwnTwd + shortDepositTwd + occupiedMarginTwd,
     availableCashTwd,
     monthlyInterest: loanMonthlyInterest + marginMonthlyInterest,
   };
 }
 
 /**
- * 依「券商篩選」與「市場帳戶 (ALL / TW / US)」計算總覽數據
+ * 彙整全資產淨值、投資部位、現金存款與負債槓桿
  */
 function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
   const usdTwd = getUsdTwdRate();
   const allHoldings = state.dashboard.holdings || [];
   const allFunds = state.dashboard.funds || [];
+  const allCashflows = state.dashboard.cashflows || [];
 
   const filteredFunds = allFunds.filter(
     (f) => brokerFilter === 'ALL' || String(f.券商).trim() === brokerFilter
   );
-  const brokerSnaps = filteredFunds.map((f) => computeBrokerFundSnapshot(f, allHoldings, usdTwd));
+  const brokerSnaps = filteredFunds.map((f) => computeBrokerFundSnapshot(f, allHoldings, allCashflows, usdTwd));
 
   const holdingsByBroker = allHoldings.filter(
     (h) => brokerFilter === 'ALL' || String(h.券商).trim() === brokerFilter
   );
 
   let twMarketValTwd = 0;
+  let twShortDepositTwd = 0;
   let twShortPnlTwd = 0;
   let twMarginDebtTwd = 0;
-  let twShortDepositTwd = 0;
-  let twCostAllTwd = 0;
+  let twDerivMarginTwd = 0;
+  let twDerivPnlTwd = 0;
   let twUnrealizedPnlTwd = 0;
 
   let usMarketValUsd = 0;
   let usCostAllUsd = 0;
+  let usDerivMarginUsd = 0;
+  let usDerivPnlUsd = 0;
   let usUnrealizedPnlUsd = 0;
 
   let totalExposureTwd = 0;
@@ -1011,31 +1047,53 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
       const cost = toNum(h.成本均價) || 0;
       const price = toNum(h.現價) || cost;
       const tradeType = String(h.交易類型 || '現股').trim();
+      const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
+      const dir = String(h.方向 || '做多/買方').trim();
+      const isShortDir = isDeriv && (dir.includes('空') || dir.includes('賣'));
+      const mult = isDeriv ? (toNum(h.合約乘數) || 1) : 1;
+      const occMargin = isDeriv ? (toNum(h.占用保證金) || 0) : 0;
+
       const marginRatio = toNum(h['融資成數%']) !== null ? toNum(h['融資成數%']) : 60;
       const shortRatio = toNum(h['融券成數%']) !== null ? toNum(h['融券成數%']) : 90;
 
-      const costBasis = shares * cost;
-      const marketValue = shares * price;
+      const costBasis = shares * cost * mult;
+      const marketValue = shares * price * mult;
       const marketValueTwd = marketValue * fx;
-      const pnl = tradeType === '融券' ? (costBasis - marketValue) : (marketValue - costBasis);
+
+      let pnl = 0;
+      if (isDeriv) {
+        pnl = (isShortDir ? (cost - price) : (price - cost)) * shares * mult;
+      } else if (tradeType === '融券') {
+        pnl = costBasis - marketValue;
+      } else {
+        pnl = marketValue - costBasis;
+      }
+
       const pnlTwd = pnl * fx;
-      const pnlPct = cost > 0 ? ((tradeType === '融券' ? (cost - price) : (price - cost)) / cost) * 100 : 0;
+      const denom = isDeriv ? (occMargin > 0 ? occMargin : costBasis) : costBasis;
+      const pnlPct = denom > 0 ? (pnl / denom) * 100 : 0;
 
       const matchMarket = marketFilter === 'ALL' || (marketFilter === 'US' ? isUS : !isUS);
-
       if (matchMarket) {
         totalExposureTwd += marketValueTwd;
         totalUnrealizedPnlTwd += pnlTwd;
       }
 
       if (isUS) {
-        usMarketValUsd += marketValue;
-        usCostAllUsd += costBasis;
+        if (isDeriv) {
+          usDerivMarginUsd += occMargin;
+          usDerivPnlUsd += pnl;
+        } else {
+          usMarketValUsd += marketValue;
+          usCostAllUsd += costBasis;
+        }
         usUnrealizedPnlUsd += pnl;
       } else {
-        twCostAllTwd += costBasis;
         twUnrealizedPnlTwd += pnl;
-        if (tradeType === '融資') {
+        if (isDeriv) {
+          twDerivMarginTwd += occMargin;
+          twDerivPnlTwd += pnl;
+        } else if (tradeType === '融資') {
           twMarginDebtTwd += costBasis * (marginRatio / 100);
           twMarketValTwd += marketValue;
         } else if (tradeType === '融券') {
@@ -1049,6 +1107,10 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
       return {
         ...h,
         _isUS: isUS,
+        _isDeriv: isDeriv,
+        _direction: dir,
+        _mult: mult,
+        _occMargin: occMargin,
         _fx: fx,
         _shares: shares,
         _cost: cost,
@@ -1062,37 +1124,37 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     })
     .filter((h) => marketFilter === 'ALL' || (marketFilter === 'US' ? h._isUS : !h._isUS));
 
-  const totalPrincipalWithLoan = brokerSnaps.reduce((s, b) => s + b.principal, 0);
+  const totalPrincipalAssetAccounts = brokerSnaps.reduce((s, b) => s + b.principal, 0);
   const totalBrokerLoan = brokerSnaps.reduce((s, b) => s + b.loanAmount, 0);
   const totalRealizedPnL = brokerSnaps.reduce((s, b) => s + b.realizedPnL, 0);
   const totalAvailableCashTwd = brokerSnaps.reduce((s, b) => s + b.availableCashTwd, 0);
   const totalMarginDebtAll = brokerSnaps.reduce((s, b) => s + b.marginDebtTwd, 0);
   const totalMonthlyInterest = brokerSnaps.reduce((s, b) => s + b.monthlyInterest, 0);
 
-  const usNetUsd = usMarketValUsd;
+  const usNetUsd = usMarketValUsd + usDerivMarginUsd + usDerivPnlUsd;
   const usNetTwd = usNetUsd * usdTwd;
 
+  // 投資部位總市值/權益（不含銀行負債與純現金）
+  const investEquityTwd =
+    twMarketValTwd + twShortDepositTwd + twShortPnlTwd + twDerivMarginTwd + twDerivPnlTwd + usNetTwd;
+
   const combinedNavTwd =
-    (twMarketValTwd - twMarginDebtTwd + twShortDepositTwd + twShortPnlTwd) +
+    (twMarketValTwd - twMarginDebtTwd + twShortDepositTwd + twShortPnlTwd + twDerivMarginTwd + twDerivPnlTwd) +
     usNetTwd +
     totalAvailableCashTwd -
     totalBrokerLoan;
 
   const twNetTwd = combinedNavTwd - usNetTwd;
-  const ownCapitalAll = Math.max(0, totalPrincipalWithLoan - totalBrokerLoan);
   const totalDebtAll = totalBrokerLoan + totalMarginDebtAll;
 
   let displayNavTwd = combinedNavTwd;
-  let displayCapitalTwd = ownCapitalAll;
   let displayUnrealizedPnlTwd = totalUnrealizedPnlTwd;
 
   if (marketFilter === 'TW') {
     displayNavTwd = twNetTwd;
-    displayCapitalTwd = Math.max(0, ownCapitalAll - usCostAllUsd * usdTwd);
     displayUnrealizedPnlTwd = twUnrealizedPnlTwd;
   } else if (marketFilter === 'US') {
     displayNavTwd = usNetTwd;
-    displayCapitalTwd = usCostAllUsd * usdTwd;
     displayUnrealizedPnlTwd = usUnrealizedPnlUsd * usdTwd;
   }
 
@@ -1106,13 +1168,11 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     usNetUsd,
     usNetTwd,
     usCostAllUsd,
-    usUnrealizedPnlUsd,
     displayNavTwd,
-    displayCapitalTwd,
     displayUnrealizedPnlTwd,
     totalExposureTwd,
-    ownCapitalAll,
-    totalPrincipalWithLoan,
+    investEquityTwd,
+    totalPrincipalAssetAccounts,
     totalBrokerLoan,
     totalMarginDebtAll,
     totalDebtAll,
@@ -1126,9 +1186,6 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
   };
 }
 
-/**
- * 讀取最新台/美股歷史報酬率並動態對照 7_比較基準設定
- */
 function getLatestMarketReturns() {
   const rows = (state.dashboard.navHistory || [])
     .map((r) => ({ ...r, _date: normalizeDateStr(r.日期) }))
@@ -1150,10 +1207,30 @@ function getLatestMarketReturns() {
   };
 }
 
-// ============================ 自動化智慧單提醒引擎 ============================
+// ============================ 當日可勾選智慧單提醒引擎 ============================
+
+function getTodayAlertChecksSet() {
+  const key = STORAGE_KEYS.ALERT_CHECKS_PREFIX + formatDateToday();
+  try {
+    const raw = localStorage.getItem(key);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function toggleTodayAlertCheck(alertId, checked) {
+  const key = STORAGE_KEYS.ALERT_CHECKS_PREFIX + formatDateToday();
+  const set = getTodayAlertChecksSet();
+  if (checked) set.add(alertId);
+  else set.delete(alertId);
+  localStorage.setItem(key, JSON.stringify(Array.from(set)));
+}
 
 function buildSmartOrderAlerts(holdings) {
   const strategies = state.dashboard.strategies || [];
+  const checkedSet = getTodayAlertChecksSet();
   const alerts = [];
 
   holdings.forEach((h) => {
@@ -1166,16 +1243,13 @@ function buildSmartOrderAlerts(holdings) {
     if (!strat) return;
 
     const sType = String(strat.策略類型 || 'none').trim().toLowerCase();
-    // 1. none / dividend：完全靜音不跳提醒
     if (sType === 'none' || sType === 'dividend') return;
 
     const customParams = safeJsonParse(h.智慧單參數JSON, {});
-    const isUS = isUSMarket(h.市場);
-    const decimals = isUS ? 2 : 2;
-    const isShort = String(h.交易類型 || '').trim() === '融券';
+    const isShort = String(h.交易類型 || '').trim() === '融券'
+      || ((h.交易類型 === '期貨' || h.交易類型 === '選擇權') && String(h.方向 || '').includes('空'));
     const curProfitPct = isShort ? ((cost - price) / cost) * 100 : ((price - cost) / cost) * 100;
 
-    // 2. grid（存股網格）策略提醒
     if (sType === 'grid') {
       const gridPct = toNum(customParams.gridPct) ?? toNum(strat['網格間距%']);
       const tierLots = toNum(customParams.tierLots) ?? toNum(strat.每階買賣張數) ?? 1;
@@ -1183,87 +1257,97 @@ function buildSmartOrderAlerts(holdings) {
 
       const buyTrigger = isShort ? cost * (1 + gridPct / 100) : cost * (1 - gridPct / 100);
       const sellTrigger = isShort ? cost * (1 - gridPct / 100) : cost * (1 + gridPct / 100);
-
-      const distToBuyPct = ((price - buyTrigger) / buyTrigger) * 100;
-      const distToSellPct = ((sellTrigger - price) / sellTrigger) * 100;
+      const distBuy = ((price - buyTrigger) / buyTrigger) * 100;
+      const distSell = ((sellTrigger - price) / sellTrigger) * 100;
 
       if ((!isShort && price <= buyTrigger * 1.02) || (isShort && price >= buyTrigger * 0.98)) {
-        const triggered = !isShort ? price <= buyTrigger : price >= buyTrigger;
+        const hit = !isShort ? price <= buyTrigger : price >= buyTrigger;
+        const alertId = `${h.ID}::grid-buy`;
         alerts.push({
+          alertId,
+          checked: checkedSet.has(alertId),
           type: 'grid',
-          priority: triggered ? 2 : 3,
+          priority: hit ? 2 : 3,
           holdingId: h.ID,
-          title: `${h.代號} ${h.名稱} — ${triggered ? '已觸及這階網格買進價' : '接近這階網格買進區'}`,
-          desc: `現價 ${formatPrice(price, decimals)}（買進觸發 ${formatPrice(buyTrigger, decimals)}，距 ${Math.abs(distToBuyPct).toFixed(1)}%），建議買進 ${tierLots} 張。`,
+          title: `${h.代號} ${h.名稱} — ${hit ? '已觸及這階網格買進價' : '接近這階網格買進區'}`,
+          desc: `現價 ${formatPrice(price, 2)}（買進觸發 ${formatPrice(buyTrigger, 2)}，距 ${Math.abs(distBuy).toFixed(1)}%），建議買進 ${tierLots} 張。`,
         });
       } else if ((!isShort && price >= sellTrigger * 0.98) || (isShort && price <= sellTrigger * 1.02)) {
-        const triggered = !isShort ? price >= sellTrigger : price <= sellTrigger;
+        const hit = !isShort ? price >= sellTrigger : price <= sellTrigger;
+        const alertId = `${h.ID}::grid-sell`;
         alerts.push({
+          alertId,
+          checked: checkedSet.has(alertId),
           type: 'trail',
-          priority: triggered ? 2 : 3,
+          priority: hit ? 2 : 3,
           holdingId: h.ID,
-          title: `${h.代號} ${h.名稱} — ${triggered ? '已觸及這階網格賣出價' : '接近這階網格賣出區'}`,
-          desc: `現價 ${formatPrice(price, decimals)}（賣出觸發 ${formatPrice(sellTrigger, decimals)}，距 ${Math.abs(distToSellPct).toFixed(1)}%），可賣出 ${tierLots} 張調節。`,
+          title: `${h.代號} ${h.名稱} — ${hit ? '已觸及這階網格賣出價' : '接近這階網格賣出區'}`,
+          desc: `現價 ${formatPrice(price, 2)}（賣出觸發 ${formatPrice(sellTrigger, 2)}，距 ${Math.abs(distSell).toFixed(1)}%），建議賣出 ${tierLots} 張。`,
         });
       }
       return;
     }
 
-    // 3. swing（波段）策略提醒：保本上移 + 階梯移動停利 + 初始防守停損
     if (sType === 'swing') {
       const stopPct = toNum(customParams.stopPct) ?? toNum(strat['防守停損%']) ?? 0;
       const breakevenPct = toNum(customParams.breakevenPct) ?? toNum(strat['保本啟動獲利%']) ?? 0;
       const tiers = parseTrailingTiers(customParams.tiers || strat.階梯移動停利JSON);
-      const highPrice = Math.max(toNum(h.買進後最高價) || 0, price, cost);
-      const peakProfitPct = isShort ? ((cost - highPrice) / cost) * 100 : ((highPrice - cost) / cost) * 100;
 
-      // 先檢查是否命中階梯移動停利
       let activeTier = null;
       tiers.forEach((t) => {
-        if (peakProfitPct >= t.minProfitPct) activeTier = t;
+        if (curProfitPct >= t.minProfitPct) activeTier = t;
       });
 
       if (activeTier && !isShort) {
-        const rawTrailStop = highPrice * (1 - activeTier.pullbackPct / 100);
-        const protectedStop = breakevenPct > 0 && peakProfitPct >= breakevenPct
+        const rawTrailStop = price * (1 - activeTier.pullbackPct / 100);
+        const protectedStop = breakevenPct > 0 && curProfitPct >= breakevenPct
           ? Math.max(cost, rawTrailStop)
           : rawTrailStop;
-
-        const triggeredTrail = price <= protectedStop;
+        const alertId = `${h.ID}::swing-trail`;
         alerts.push({
-          type: triggeredTrail ? 'stop' : 'trail',
-          priority: triggeredTrail ? 1 : 2,
+          alertId,
+          checked: checkedSet.has(alertId),
+          type: 'trail',
+          priority: 2,
           holdingId: h.ID,
-          title: triggeredTrail
-            ? `${h.代號} ${h.名稱} — 跌破移動停利線！`
-            : `${h.代號} ${h.名稱} — 獲利啟動移動停利 (高點回檔 ${activeTier.pullbackPct}%)`,
-          desc: `買進後最高 ${formatPrice(highPrice, decimals)}（峰值 +${peakProfitPct.toFixed(1)}%），建議停利價上調至 ${formatPrice(protectedStop, decimals)}。`,
+          title: `${h.代號} ${h.名稱} — 獲利 ${formatSignedPct(curProfitPct)}，建議上調移動停利`,
+          desc: `依回檔 ${activeTier.pullbackPct}% 階梯，移動停利保護線約在 ${formatPrice(protectedStop, 2)}。`,
         });
-      } else if (breakevenPct > 0 && peakProfitPct >= breakevenPct) {
+      } else if (breakevenPct > 0 && curProfitPct >= breakevenPct) {
+        const alertId = `${h.ID}::swing-be`;
         alerts.push({
+          alertId,
+          checked: checkedSet.has(alertId),
           type: 'trail',
           priority: 2,
           holdingId: h.ID,
           title: `${h.代號} ${h.名稱} — 已達保本門檻 (+${breakevenPct}%)`,
-          desc: `請將券商智慧單停損上移至成本線 ${formatPrice(cost, decimals)}，鎖定不虧本。`,
+          desc: `請將智慧單停損上移至成本線 ${formatPrice(cost, 2)}。`,
         });
       } else if (stopPct > 0 && curProfitPct <= -(stopPct * 0.7)) {
         const stopPrice = isShort ? cost * (1 + stopPct / 100) : cost * (1 - stopPct / 100);
         const breached = curProfitPct <= -stopPct;
+        const alertId = `${h.ID}::swing-stop`;
         alerts.push({
+          alertId,
+          checked: checkedSet.has(alertId),
           type: 'stop',
           priority: breached ? 1 : 2,
           holdingId: h.ID,
           title: breached
             ? `${h.代號} ${h.名稱} — 已觸及防守停損 (-${stopPct}%)`
             : `${h.代號} ${h.名稱} — 逼近防守停損價`,
-          desc: `現價 ${formatPrice(price, decimals)}（報酬 ${formatSignedPct(curProfitPct)}），防守停損價為 ${formatPrice(stopPrice, decimals)}。`,
+          desc: `現價 ${formatPrice(price, 2)}（報酬 ${formatSignedPct(curProfitPct)}），防守停損價為 ${formatPrice(stopPrice, 2)}。`,
         });
       }
     }
   });
 
-  alerts.sort((a, b) => a.priority - b.priority);
+  // 未勾選排上方，已勾選自動排到最下方
+  alerts.sort((a, b) => {
+    if (a.checked !== b.checked) return a.checked ? 1 : -1;
+    return a.priority - b.priority;
+  });
   return alerts;
 }
 
@@ -1290,19 +1374,19 @@ function renderAllDashboardBoundViews() {
   renderDashboardView();
   renderPortfolioView();
   renderStrategyView();
+  renderJournalView();
   if (state.sectorsLoadedOnce) {
     renderSectorsView();
   }
 }
 
 function renderDashboardView() {
-  const brokers = getAllBrokersList();
-  if (state.dashboardBroker !== 'ALL' && !brokers.includes(state.dashboardBroker)) {
+  const accounts = getAllFilterableAccountNames();
+  if (state.dashboardBroker !== 'ALL' && !accounts.includes(state.dashboardBroker)) {
     state.dashboardBroker = 'ALL';
   }
 
-  // 1. 券商篩選膠囊 + 市場帳戶切換
-  const pillItems = [{ key: 'ALL', label: '全部券商' }, ...brokers.map((b) => ({ key: b, label: b }))];
+  const pillItems = [{ key: 'ALL', label: '全資產總覽' }, ...accounts.map((b) => ({ key: b, label: b }))];
   document.getElementById('dashboard-broker-pills').innerHTML = pillItems
     .map(
       (p) =>
@@ -1322,9 +1406,9 @@ function renderDashboardView() {
   const meterColor = lev >= 1.7 ? '#f97316' : lev >= 1.3 ? '#f59e0b' : '#38bdf8';
   const pnlClass = m.displayUnrealizedPnlTwd > 0 ? 'text-up' : m.displayUnrealizedPnlTwd < 0 ? 'text-down' : '';
 
-  const marketTitle = state.dashboardMarket === 'TW' ? '台股帳戶淨值 (TWD)'
-    : state.dashboardMarket === 'US' ? '美股帳戶淨值 (USD / TWD)'
-    : '合併總淨值 (TWD)';
+  const marketTitle = state.dashboardMarket === 'TW' ? '台股投資淨值 (TWD)'
+    : state.dashboardMarket === 'US' ? '美股部位淨值 (USD / TWD)'
+    : '全資產總淨值 (Total Net Worth)';
 
   const heroValueDisplay = state.dashboardMarket === 'US'
     ? `$${formatNum(m.usNetUsd, 2)} <span style="font-size:15px;font-weight:600;color:var(--text-secondary);">(${formatCurrencyTwd(m.usNetTwd)})</span>`
@@ -1338,12 +1422,12 @@ function renderDashboardView() {
           <div class="hero-value num">${heroValueDisplay}</div>
           <div class="hero-subline">
             <span>未實現損益：<strong class="num ${pnlClass}">${formatSignedCurrencyTwd(m.displayUnrealizedPnlTwd)}</strong></span>
-            <span>可用現金(TWD)：<strong class="num">${formatCurrencyTwd(m.totalAvailableCashTwd)}</strong></span>
+            <span>可用現金與活存：<strong class="num">${formatCurrencyTwd(m.totalAvailableCashTwd)}</strong></span>
           </div>
         </div>
         <div class="leverage-pill ${levClass}">
           <span class="leverage-num num ${levTextClass}">${lev.toFixed(2)}x</span>
-          <span class="leverage-caption">槓桿倍數</span>
+          <span class="leverage-caption">總槓桿倍數</span>
         </div>
       </div>
       <div class="leverage-meter">
@@ -1355,14 +1439,14 @@ function renderDashboardView() {
 
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">台股／美股分開淨值</div>
+        <div class="kpi-label">台／美部位分開結算</div>
         <div class="kpi-val num" style="font-size:14.5px;">台 ${formatCompactTwd(m.twNetTwd)}</div>
         <div class="kpi-sub num">美 $${formatNum(m.usNetUsd, 0)} (${formatCompactTwd(m.usNetTwd)})</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">總持股曝險市值</div>
+        <div class="kpi-label">投資合約曝險總值</div>
         <div class="kpi-val num">${formatCompactTwd(m.totalExposureTwd)}</div>
-        <div class="kpi-sub">含融資全額部位曝險</div>
+        <div class="kpi-sub">含股票＋期權名目曝險</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">總負債 (貸款＋融資)</div>
@@ -1370,14 +1454,14 @@ function renderDashboardView() {
         <div class="kpi-sub">貸款 ${formatCompactTwd(m.totalBrokerLoan)} / 融資 ${formatCompactTwd(m.totalMarginDebtAll)}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">預估每月利息</div>
+        <div class="kpi-label">預估月利息 / 已實現</div>
         <div class="kpi-val num ${m.totalMonthlyInterest > 0 ? 'text-danger' : ''}">${formatCurrencyTwd(m.totalMonthlyInterest)}</div>
-        <div class="kpi-sub">累計已實現 ${formatSignedCurrencyTwd(m.totalRealizedPnL)}</div>
+        <div class="kpi-sub num">累計已實現 ${formatSignedCurrencyTwd(m.totalRealizedPnL)}</div>
       </div>
     </div>
   `;
 
-  // 2. 台美股報酬率分開對比 7_比較基準設定
+  // 2. 台美股報酬率對比 7_比較基準設定
   const returnsData = getLatestMarketReturns();
   const benchmarks = state.dashboard.benchmarks || [];
   const allCompareNums = [
@@ -1418,7 +1502,7 @@ function renderDashboardView() {
     <div class="card-header-row">
       <div>
         <h2 class="card-title">台美股報酬率 vs. 比較基準</h2>
-        <p class="card-subtitle">台股與美股分開結算，自由增減大盤對照指數</p>
+        <p class="card-subtitle">自由增減對照指數，台股與美股分開計算</p>
       </div>
       <button id="btn-manage-benchmarks" type="button" class="btn btn-secondary btn-sm">＋ 管理追蹤基準</button>
     </div>
@@ -1429,9 +1513,7 @@ function renderDashboardView() {
         );
         return `
           <div class="period-compare-group">
-            <div class="period-compare-head">
-              <span>${p.title}</span>
-            </div>
+            <div class="period-compare-head"><span>${p.title}</span></div>
             ${showTwRow ? renderBar('台股帳戶', returnsData.tw[p.key], 'tw') : ''}
             ${showUsRow ? renderBar('美股帳戶', returnsData.us[p.key], 'us') : ''}
             ${filteredBenches.map((b) => renderBar(b.顯示名稱 || b.代號, toNum(b[p.benchCol]), 'bench')).join('')}
@@ -1441,11 +1523,21 @@ function renderDashboardView() {
       .join('')}
   `;
 
-  // 3. 資產配置與前幾大持股
-  const gross = m.twMarketValTwd + m.usNetTwd + Math.max(0, m.totalAvailableCashTwd);
-  const twPct = gross > 0 ? (m.twMarketValTwd / gross) * 100 : 0;
-  const usPct = gross > 0 ? (m.usNetTwd / gross) * 100 : 0;
-  const cashPct = gross > 0 ? (Math.max(0, m.totalAvailableCashTwd) / gross) * 100 : 0;
+  // 3. Percento 全資產配置圓餅圖（股票部位 vs 現金存款 vs 負債槓桿）+ 前五大部位
+  const investVal = Math.max(0, m.investEquityTwd);
+  const cashVal = Math.max(0, m.totalAvailableCashTwd);
+  const debtVal = Math.max(0, m.totalDebtAll);
+  const totalStructure = investVal + cashVal + debtVal;
+
+  const pInvest = totalStructure > 0 ? (investVal / totalStructure) * 100 : 0;
+  const pCash = totalStructure > 0 ? (cashVal / totalStructure) * 100 : 0;
+  const pDebt = totalStructure > 0 ? (debtVal / totalStructure) * 100 : 0;
+
+  const deg1 = (pInvest / 100) * 360;
+  const deg2 = deg1 + (pCash / 100) * 360;
+  const donutGradient = totalStructure > 0
+    ? `conic-gradient(#38bdf8 0deg ${deg1.toFixed(1)}deg, #2dd4bf ${deg1.toFixed(1)}deg ${deg2.toFixed(1)}deg, #f59e0b ${deg2.toFixed(1)}deg 360deg)`
+    : 'conic-gradient(rgba(148,163,184,0.2) 0deg 360deg)';
 
   const topHoldings = [...m.enrichedHoldings]
     .sort((a, b) => b._marketValueTwd - a._marketValueTwd)
@@ -1455,23 +1547,43 @@ function renderDashboardView() {
   document.getElementById('dashboard-allocation-card').innerHTML = `
     <div class="card-header-row">
       <div>
-        <h2 class="card-title">資產配置與核心部位</h2>
-        <p class="card-subtitle">台股 vs. 美股 vs. 現金｜前 5 大持股佔淨值比</p>
+        <h2 class="card-title">全資產結構分佈 (Percento)</h2>
+        <p class="card-subtitle">投資部位 vs. 現金存款 vs. 負債槓桿</p>
       </div>
     </div>
+
+    <div class="asset-donut-wrap">
+      <div class="asset-donut" style="background:${donutGradient};">
+        <div class="asset-donut-center">
+          <span class="text-muted">投資佔比</span>
+          <strong class="num" style="font-size:13px;">${pInvest.toFixed(0)}%</strong>
+        </div>
+      </div>
+      <div class="asset-donut-legend">
+        <div class="asset-legend-row">
+          <span><span class="legend-dot stack-invest"></span> 股票／期權部位</span>
+          <strong class="num">${formatCompactTwd(investVal)} (${pInvest.toFixed(1)}%)</strong>
+        </div>
+        <div class="asset-legend-row">
+          <span><span class="legend-dot stack-cash"></span> 現金與活存餘額</span>
+          <strong class="num">${formatCompactTwd(cashVal)} (${pCash.toFixed(1)}%)</strong>
+        </div>
+        <div class="asset-legend-row">
+          <span><span class="legend-dot stack-debt"></span> 貸款與融資負債</span>
+          <strong class="num text-warn">${formatCompactTwd(debtVal)} (${pDebt.toFixed(1)}%)</strong>
+        </div>
+      </div>
+    </div>
+
     <div class="stacked-bar">
-      <div class="stack-tw" style="width:${twPct.toFixed(1)}%"></div>
-      <div class="stack-us" style="width:${usPct.toFixed(1)}%"></div>
-      <div class="stack-cash" style="width:${cashPct.toFixed(1)}%"></div>
+      <div class="stack-invest" style="width:${pInvest.toFixed(1)}%"></div>
+      <div class="stack-cash" style="width:${pCash.toFixed(1)}%"></div>
+      <div class="stack-debt" style="width:${pDebt.toFixed(1)}%"></div>
     </div>
-    <div class="legend-row">
-      <span class="legend-item"><span class="legend-dot stack-tw"></span>台股 ${twPct.toFixed(1)}%</span>
-      <span class="legend-item"><span class="legend-dot stack-us"></span>美股 ${usPct.toFixed(1)}%</span>
-      <span class="legend-item"><span class="legend-dot stack-cash"></span>現金 ${cashPct.toFixed(1)}%</span>
-    </div>
+
     ${
       topHoldings.length === 0
-        ? '<div class="empty-state">此篩選條件尚無持股</div>'
+        ? '<div class="empty-state">尚未新增任何持股或部位</div>'
         : topHoldings
             .map((h) => {
               const weight = navBase > 0 ? (h._marketValueTwd / navBase) * 100 : 0;
@@ -1492,28 +1604,33 @@ function renderDashboardView() {
     }
   `;
 
-  // 4. 自動化智慧單提醒卡片
+  // 4. 可勾選今日智慧單提醒（勾選後畫刪除線並移至最下方）
   const alerts = buildSmartOrderAlerts(m.enrichedHoldings);
+  const doneCount = alerts.filter((a) => a.checked).length;
+
   document.getElementById('dashboard-alerts-card').innerHTML = `
     <div class="card-header-row">
       <div>
         <h2 class="card-title">今日智慧單提醒</h2>
-        <p class="card-subtitle">依策略類型（網格買賣階 / 波段保本與階梯移動停利）自動監控；無策略與存股保持靜音</p>
+        <p class="card-subtitle">勾選已完成項目將加上刪除線並移至最下方（當日記憶不重置）</p>
       </div>
-      <span class="badge badge-neutral">${alerts.length} 則提醒</span>
+      <span class="badge badge-neutral">${doneCount} / ${alerts.length} 已處理</span>
     </div>
     ${
       alerts.length === 0
-        ? '<div class="empty-state">目前無觸發智慧單調整條件的個股。</div>'
+        ? '<div class="empty-state">目前無觸發智慧單提醒的部位（無策略／長線存股不跳提醒）。</div>'
         : `<div class="alert-list">
             ${alerts
               .map(
                 (a) => `
-              <div class="alert-item alert-${a.type}">
-                <div>
-                  <div class="alert-title">${escapeHtml(a.title)}</div>
-                  <div class="alert-desc">${escapeHtml(a.desc)}</div>
-                </div>
+              <div class="alert-item alert-${a.type} ${a.checked ? 'is-checked' : ''}">
+                <label class="alert-left">
+                  <input type="checkbox" class="alert-checkbox" data-alert-check="${escapeHtml(a.alertId)}" ${a.checked ? 'checked' : ''} />
+                  <div>
+                    <div class="alert-title">${escapeHtml(a.title)}</div>
+                    <div class="alert-desc">${escapeHtml(a.desc)}</div>
+                  </div>
+                </label>
                 <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(a.holdingId)}">試算</button>
               </div>`
               )
@@ -1523,22 +1640,21 @@ function renderDashboardView() {
   `;
 }
 
-// ============================ 分頁二：持股與資金管理 ============================
+// ============================ 分頁二：資產帳戶、部位與收支流水 ============================
 
 function renderPortfolioView() {
   const allMetrics = computePortfolioMetrics('ALL', 'ALL');
   const snaps = allMetrics.brokerSnaps;
 
-  // 1. 券商資金與槓桿總管區（手動 + 自動混合）
   document.getElementById('funds-summary-strip').innerHTML = `
-    <span>總本金(含貸款)：<strong class="num">${formatCurrencyTwd(allMetrics.totalPrincipalWithLoan)}</strong></span>
-    <span>總貸款＋融資：<strong class="num ${allMetrics.totalDebtAll > 0 ? 'text-warn' : ''}">${formatCurrencyTwd(allMetrics.totalDebtAll)}</strong></span>
+    <span>資產帳戶本金：<strong class="num">${formatCurrencyTwd(allMetrics.totalPrincipalAssetAccounts)}</strong></span>
+    <span>貸款＋融資：<strong class="num ${allMetrics.totalDebtAll > 0 ? 'text-warn' : ''}">${formatCurrencyTwd(allMetrics.totalDebtAll)}</strong></span>
     <span>自動可用現金：<strong class="num">${formatCurrencyTwd(allMetrics.totalAvailableCashTwd)}</strong></span>
   `;
 
   const fundsListEl = document.getElementById('funds-list');
   if (snaps.length === 0) {
-    fundsListEl.innerHTML = '<div class="empty-state">尚無券商資料，請點擊右上角「+ 新增券商」建立。</div>';
+    fundsListEl.innerHTML = '<div class="empty-state">尚未建立任何券商或資金帳戶，請先點擊右上角「+ 新增帳戶」。</div>';
   } else {
     fundsListEl.innerHTML = snaps
       .map((b) => {
@@ -1547,13 +1663,16 @@ function renderPortfolioView() {
         return `
           <div class="fund-card" data-edit-fund="${escapeHtml(b.broker)}">
             <div class="fund-card-head">
-              <span class="fund-broker-name">${escapeHtml(b.broker)}</span>
-              <span class="badge badge-neutral">編輯手動項目</span>
+              <div>
+                <span class="fund-broker-name">${escapeHtml(b.broker)}</span>
+                <span class="badge badge-spot" style="margin-left:6px;">${escapeHtml(b.accountType)}</span>
+              </div>
+              <span class="badge badge-neutral">編輯</span>
             </div>
             <div class="fund-metrics-grid">
               <div>
-                <div class="fund-metric-label">總本金(含貸款)</div>
-                <div class="fund-metric-val num">${formatCompactTwd(b.principal)}</div>
+                <div class="fund-metric-label">${b.isLiabilityAccount ? '負債總額' : '總本金(含貸款)'}</div>
+                <div class="fund-metric-val num ${b.isLiabilityAccount ? 'text-warn' : ''}">${formatCompactTwd(b.isLiabilityAccount ? b.loanAmount : b.principal)}</div>
               </div>
               <div>
                 <div class="fund-metric-label">貸款金額 / 利率</div>
@@ -1565,10 +1684,10 @@ function renderPortfolioView() {
               </div>
             </div>
             <div class="fund-auto-strip num">
-              <span>自動可用現金：<strong class="${cashClass}">${formatCompactTwd(b.availableCashTwd)}</strong></span>
-              <span>自動融資總額：<strong>${formatCompactTwd(b.marginDebtTwd)}</strong></span>
-              <span>融資自備/融券保：<strong>${formatCompactTwd(b.marginAndShortDepositTwd)}</strong></span>
-              <span>自動質押市值：<strong>${formatCompactTwd(b.pledgeValueTwd)}</strong></span>
+              <span>可用現金餘額：<strong class="${cashClass}">${formatCompactTwd(b.availableCashTwd)}</strong></span>
+              <span>流水淨變動：<strong class="${b.cashflowDelta >= 0 ? 'text-up' : 'text-down'}">${formatSignedCurrencyTwd(b.cashflowDelta)}</strong></span>
+              <span>融資總額：<strong>${formatCompactTwd(b.marginDebtTwd)}</strong></span>
+              <span>自備／保證金：<strong>${formatCompactTwd(b.marginAndShortDepositTwd)}</strong></span>
             </div>
           </div>
         `;
@@ -1576,30 +1695,32 @@ function renderPortfolioView() {
       .join('');
   }
 
-  // 2. 子頁籤切換狀態
-  const isHoldingsTab = state.portfolioSubTab === 'holdings';
-  document.getElementById('subtab-holdings').classList.toggle('active', isHoldingsTab);
-  document.getElementById('subtab-transactions').classList.toggle('active', !isHoldingsTab);
-  document.getElementById('portfolio-holdings-panel').classList.toggle('hidden', !isHoldingsTab);
-  document.getElementById('portfolio-transactions-panel').classList.toggle('hidden', isHoldingsTab);
-  document.getElementById('btn-add-holding').classList.toggle('hidden', !isHoldingsTab);
+  const sub = state.portfolioSubTab;
+  document.getElementById('subtab-holdings').classList.toggle('active', sub === 'holdings');
+  document.getElementById('subtab-transactions').classList.toggle('active', sub === 'transactions');
+  document.getElementById('subtab-cashflows').classList.toggle('active', sub === 'cashflows');
 
-  if (isHoldingsTab) {
-    renderHoldingsListPanel(allMetrics);
-  } else {
-    renderTransactionsPanel();
-  }
+  document.getElementById('portfolio-holdings-panel').classList.toggle('hidden', sub !== 'holdings');
+  document.getElementById('portfolio-transactions-panel').classList.toggle('hidden', sub !== 'transactions');
+  document.getElementById('portfolio-cashflows-panel').classList.toggle('hidden', sub !== 'cashflows');
+
+  document.getElementById('btn-add-holding').classList.toggle('hidden', sub !== 'holdings');
+  document.getElementById('btn-add-cashflow-inline').classList.toggle('hidden', sub !== 'cashflows');
+
+  if (sub === 'holdings') renderHoldingsListPanel(allMetrics);
+  else if (sub === 'transactions') renderTransactionsPanel();
+  else renderCashflowsPanel();
 }
 
 function renderHoldingsListPanel(allMetrics) {
-  const brokers = getAllBrokersList();
-  if (state.portfolioBroker !== 'ALL' && !brokers.includes(state.portfolioBroker)) {
+  const accounts = getAllFilterableAccountNames();
+  if (state.portfolioBroker !== 'ALL' && !accounts.includes(state.portfolioBroker)) {
     state.portfolioBroker = 'ALL';
   }
 
   document.getElementById('portfolio-broker-pills').innerHTML = [
-    { key: 'ALL', label: '全部券商' },
-    ...brokers.map((b) => ({ key: b, label: b })),
+    { key: 'ALL', label: '全部帳戶' },
+    ...accounts.map((b) => ({ key: b, label: b })),
   ]
     .map(
       (p) =>
@@ -1609,7 +1730,7 @@ function renderHoldingsListPanel(allMetrics) {
 
   document.getElementById('portfolio-market-pills').innerHTML = [
     { key: 'ALL', label: '全部市場' },
-    { key: 'TW', label: 'TW 台股' },
+    { key: 'TW', label: 'TW 台股/期權' },
     { key: 'US', label: 'US 美股' },
   ]
     .map(
@@ -1627,7 +1748,7 @@ function renderHoldingsListPanel(allMetrics) {
 
   const holdingsListEl = document.getElementById('holdings-list');
   if (filtered.length === 0) {
-    holdingsListEl.innerHTML = '<div class="empty-state">此篩選條件下尚無持股紀錄。</div>';
+    holdingsListEl.innerHTML = '<div class="empty-state">此篩選條件下尚無持股或衍生性商品部位。</div>';
     return;
   }
 
@@ -1642,10 +1763,17 @@ function renderHoldingsListPanel(allMetrics) {
       const tradeType = String(h.交易類型 || '現股').trim();
       const tradeBadgeClass =
         tradeType === '融資' ? 'badge-margin' :
-        tradeType === '質押' ? 'badge-pledge' :
-        tradeType === '融券' ? 'badge-short' : 'badge-spot';
+        tradeType === '融券' ? 'badge-short' :
+        tradeType === '權證' ? 'badge-warrant' :
+        (tradeType === '期貨' || tradeType === '選擇權') ? 'badge-deriv' : 'badge-spot';
       const marginRate = toNum(h['融資利率%']) || 0;
-      const tradeLabel = tradeType === '融資' && marginRate > 0 ? `融資 ${marginRate}%` : tradeType;
+      let tradeLabel = tradeType;
+      if (tradeType === '融資' && marginRate > 0) tradeLabel = `融資 ${marginRate}%`;
+      if (h._isDeriv) tradeLabel = `${tradeType}・${h._direction || '做多'} (×${h._mult})`;
+
+      const qtyDisplay = h._isDeriv
+        ? `${formatPrice(h._shares, 2)} 口`
+        : formatSharesDisplay(h._shares, h._isUS);
 
       return `
         <article class="holding-card">
@@ -1658,9 +1786,9 @@ function renderHoldingsListPanel(allMetrics) {
                 <span class="badge badge-neutral">${escapeHtml(h.券商)}</span>
               </div>
               <div class="kpi-sub" style="margin-top:4px;">
-                佔總資金 <strong class="num">${weightPct.toFixed(1)}%</strong>
-                ${dayPct !== null ? ` ｜ 今日 <strong class="num ${dayPctClass}">${formatSignedPct(dayPct)}</strong>` : ''}
-                ${toNum(h.買進後最高價) ? ` ｜ 高點 <span class="num">${formatPrice(toNum(h.買進後最高價), 2)}</span>` : ''}
+                曝險佔淨值 <strong class="num">${weightPct.toFixed(1)}%</strong>
+                ${dayPct !== null && !h._isDeriv ? ` ｜ 今日 <strong class="num ${dayPctClass}">${formatSignedPct(dayPct)}</strong>` : ''}
+                ${h._isDeriv && h._occMargin > 0 ? ` ｜ 保證金 <strong class="num">${formatCompactTwd(h._occMargin * h._fx)}</strong>` : ''}
               </div>
             </div>
             <div class="holding-pnl-col">
@@ -1671,8 +1799,8 @@ function renderHoldingsListPanel(allMetrics) {
 
           <div class="holding-mid-grid">
             <div>
-              <div class="holding-mid-label">持有數量</div>
-              <div class="holding-mid-val num">${formatSharesDisplay(h._shares, h._isUS)}</div>
+              <div class="holding-mid-label">${h._isDeriv ? '口數' : '持有數量'}</div>
+              <div class="holding-mid-val num">${qtyDisplay}</div>
             </div>
             <div>
               <div class="holding-mid-label">現價</div>
@@ -1683,7 +1811,7 @@ function renderHoldingsListPanel(allMetrics) {
               <div class="holding-mid-val num">${currencyPrefix}${formatPrice(h._cost, 2)}</div>
             </div>
             <div>
-              <div class="holding-mid-label">市值(TWD)</div>
+              <div class="holding-mid-label">${h._isDeriv ? '名目曝險' : '市值(TWD)'}</div>
               <div class="holding-mid-val num">${formatCompactTwd(h._marketValueTwd)}</div>
             </div>
           </div>
@@ -1692,7 +1820,7 @@ function renderHoldingsListPanel(allMetrics) {
             <span>${h.智慧單設定紀錄 ? `智慧單：${escapeHtml(h.智慧單設定紀錄)}` : `策略：${escapeHtml(h.採用策略 || '未指定')}`}</span>
             <div class="holding-actions">
               <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(h.ID)}">智慧單試算</button>
-              <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(h.ID)}">賣出</button>
+              <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(h.ID)}">${h._isDeriv ? '平倉' : '賣出'}</button>
               <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(h.ID)}">編輯</button>
             </div>
           </div>
@@ -1703,10 +1831,10 @@ function renderHoldingsListPanel(allMetrics) {
 }
 
 function renderTransactionsPanel() {
-  const brokers = getAllBrokersList();
+  const accounts = getAllFilterableAccountNames();
   document.getElementById('tx-broker-pills').innerHTML = [
-    { key: 'ALL', label: '全部券商' },
-    ...brokers.map((b) => ({ key: b, label: b })),
+    { key: 'ALL', label: '全部帳戶' },
+    ...accounts.map((b) => ({ key: b, label: b })),
   ]
     .map(
       (p) =>
@@ -1741,7 +1869,7 @@ function renderTransactionsPanel() {
                 <span class="badge badge-neutral">${escapeHtml(t.券商)}</span>
               </div>
               <div class="kpi-sub" style="margin-top:4px;">
-                日期 ${escapeHtml(normalizeDateStr(t.日期))} ｜ ${formatSharesDisplay(toNum(t.股數) || 0, isUS)} @ ${isUS ? '$' : 'NT$'}${formatPrice(toNum(t.成交價) || 0, 2)} ｜ 費稅 ${formatNum(toNum(t.手續費與稅) || 0, 0)}
+                日期 ${escapeHtml(normalizeDateStr(t.日期))} ｜ 數量 ${formatPrice(toNum(t.股數) || 0, 4)} @ ${isUS ? '$' : 'NT$'}${formatPrice(toNum(t.成交價) || 0, 2)} ｜ 費稅 ${formatNum(toNum(t.手續費與稅) || 0, 0)}
               </div>
             </div>
             <div class="holding-pnl-col">
@@ -1759,11 +1887,63 @@ function renderTransactionsPanel() {
     .join('');
 }
 
+function renderCashflowsPanel() {
+  const accounts = getUserAccountsList();
+  document.getElementById('cashflow-account-pills').innerHTML = [
+    { key: 'ALL', label: '全部帳戶' },
+    ...accounts.map((a) => ({ key: a, label: a })),
+  ]
+    .map(
+      (p) =>
+        `<button type="button" class="pill-btn ${state.cashflowAccountFilter === p.key ? 'active' : ''}" data-cf-account="${escapeHtml(p.key)}">${escapeHtml(p.label)}</button>`
+    )
+    .join('');
+
+  const flows = (state.dashboard.cashflows || [])
+    .filter((c) => state.cashflowAccountFilter === 'ALL' || String(c.帳戶名稱).trim() === state.cashflowAccountFilter)
+    .slice()
+    .sort((a, b) => (String(b.日期 || '') > String(a.日期 || '') ? 1 : -1));
+
+  const listEl = document.getElementById('cashflows-list');
+  if (flows.length === 0) {
+    listEl.innerHTML = '<div class="empty-state">尚無資金收支流水，點擊右上角「＋記帳」3 秒新增。</div>';
+    return;
+  }
+
+  listEl.innerHTML = flows
+    .map((c) => {
+      const isIncome = String(c.收支別 || '').trim() === '收入';
+      const amt = Math.abs(toNum(c.金額) || 0);
+      return `
+        <article class="holding-card">
+          <div class="holding-top">
+            <div>
+              <div class="holding-title-line">
+                <span class="holding-symbol">${escapeHtml(c.類別圖示 || '⚖️ 其他調整')}</span>
+                <span class="badge ${isIncome ? 'badge-margin' : 'badge-short'}">${escapeHtml(c.收支別)}</span>
+                <span class="badge badge-neutral">${escapeHtml(c.帳戶名稱)}</span>
+              </div>
+              <div class="kpi-sub" style="margin-top:4px;">
+                日期 ${escapeHtml(normalizeDateStr(c.日期))}${c.備註 ? ` ｜ ${escapeHtml(c.備註)}` : ''}
+              </div>
+            </div>
+            <div class="holding-pnl-col">
+              <div class="holding-pnl-val num ${isIncome ? 'text-up' : 'text-down'}">${isIncome ? '+' : '-'}NT$ ${formatNum(amt, 0)}</div>
+              <button type="button" class="btn btn-secondary btn-sm" style="margin-top:4px;" data-edit-cashflow="${escapeHtml(c.ID)}">編輯</button>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
 // ============================ 分頁三：策略檢查表與智慧單試算 ============================
 
 function renderStrategyView() {
   const strategies = state.dashboard.strategies || [];
   const holdings = state.dashboard.holdings || [];
+  const accounts = getUserAccountsList();
 
   const stratSelect = document.getElementById('calc-strategy-select');
   if (!state.selectedStrategyName || !strategies.some((s) => s.策略名稱 === state.selectedStrategyName)) {
@@ -1791,10 +1971,13 @@ function renderStrategyView() {
       )
       .join('');
 
-  const brokerInput = document.getElementById('calc-broker');
-  if (!brokerInput.value.trim()) {
-    brokerInput.value = getAllBrokersList()[0] || '永豐大戶投';
-  }
+  // 動態填入帳戶下拉選單（不寫死任何券商）
+  const brokerSelect = document.getElementById('calc-broker');
+  const prevBroker = brokerSelect.value;
+  brokerSelect.innerHTML = accounts.length
+    ? accounts.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('')
+    : '<option value="">（請先至「資產」建立帳戶）</option>';
+  if (prevBroker && accounts.includes(prevBroker)) brokerSelect.value = prevBroker;
 
   renderStrategyCalculatorUI();
   renderStrategyRulesList();
@@ -1819,7 +2002,6 @@ function renderStrategyCalculatorUI() {
   const currentStrat = strategies.find((s) => s.策略名稱 === state.selectedStrategyName) || strategies[0];
   const sType = currentStrat ? String(currentStrat.策略類型 || 'none').trim().toLowerCase() : 'none';
 
-  // 1. 依策略類型顯示/隱藏專用輸入區
   const noticeEl = document.getElementById('calc-strategy-type-notice');
   const gridRow = document.getElementById('calc-grid-inputs-row');
   const swingRow = document.getElementById('calc-swing-inputs-row');
@@ -1831,25 +2013,24 @@ function renderStrategyCalculatorUI() {
   checklistSec.classList.toggle('hidden', sType === 'none');
 
   if (sType === 'none') {
-    noticeEl.textContent = '「無策略（純紀錄）」模式：不需勾選檢查清單，直接填寫買進資訊即可寫入持股明細，盤後不跳提醒。';
+    noticeEl.textContent = '「無策略」純紀錄模式：不需勾選檢查清單，寫入後盤後不會跳出提醒。';
     noticeEl.className = 'status-banner is-info';
     noticeEl.classList.remove('hidden');
   } else if (sType === 'dividend') {
-    noticeEl.textContent = '「長線存股」模式：買進前核對檢查清單即可，無停損價與網格買賣點。';
+    noticeEl.textContent = '「長線存股」模式：僅顯示買進前檢查清單，無停損價與網格買賣點。';
     noticeEl.className = 'status-banner is-ok';
     noticeEl.classList.remove('hidden');
   } else {
     noticeEl.classList.add('hidden');
   }
 
-  // 2. 檢查項目清單
   const checklistItems = sType === 'none' ? [] : parseChecklistItems(currentStrat ? currentStrat.買進前檢查項目JSON : '[]');
   const container = document.getElementById('calc-checklist-container');
   const progressBadge = document.getElementById('calc-checklist-progress');
   const confirmBtn = document.getElementById('btn-confirm-buy-holding');
 
   if (checklistItems.length === 0) {
-    container.innerHTML = '<div class="text-muted" style="font-size:12.5px;">無需檢查項目，可直接寫入持股。</div>';
+    container.innerHTML = '<div class="text-muted" style="font-size:12.5px;">無需檢查項目，可直接寫入。</div>';
     progressBadge.textContent = '0 / 0';
     confirmBtn.disabled = false;
   } else {
@@ -1872,11 +2053,9 @@ function renderStrategyCalculatorUI() {
     confirmBtn.disabled = !allPassed;
   }
 
-  // 3. 依策略類型動態生成智慧單卡片
   const price = toNum(document.getElementById('calc-price').value);
   const qty = toNum(document.getElementById('calc-qty').value);
-  const market = document.getElementById('calc-market').value;
-  const isUS = market === 'US';
+  const isUS = document.getElementById('calc-market').value === 'US';
   const unitLabel = isUS ? 'USD' : '元';
   const estAmount = price && qty ? price * qty * (isUS ? getUsdTwdRate() : 1) : null;
 
@@ -1884,7 +2063,7 @@ function renderStrategyCalculatorUI() {
     smartCardsEl.innerHTML = `
       <div class="checklist-header" style="margin-bottom:0;">
         <span>${sType === 'none' ? '純紀錄模式（無智慧單參數）' : '長線存股模式（無停損／無網格）'}</span>
-        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">預計投入 ${formatCompactTwd(estAmount)}</span>` : ''}
+        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">預計金額 ${formatCompactTwd(estAmount)}</span>` : ''}
       </div>
     `;
   } else if (sType === 'grid') {
@@ -1899,32 +2078,32 @@ function renderStrategyCalculatorUI() {
 
     smartCardsEl.innerHTML = `
       <div class="checklist-header" style="margin-bottom:4px;">
-        <span>存股網格雙向掛單參數（無停損）</span>
+        <span>存股策略 — 雙向網格買賣試算（無停損）</span>
         ${estAmount ? `<span class="num text-muted" style="font-size:12px;">起手約 ${formatCompactTwd(estAmount)} (${baseLots || 0}張)</span>` : ''}
       </div>
       ${
         !gridPct
-          ? '<div class="text-warn" style="font-size:12.5px;">請輸入「網格間距 %」與「每階買賣張數」以計算這階與下一階價格。</div>'
+          ? '<div class="text-warn" style="font-size:12.5px;">請輸入「網格間距 %」與「每階買賣張數」，系統將自動列出這階與下一階的買賣張數與價格。</div>'
           : `<div class="smart-order-grid">
               <div class="smart-param-card">
                 <div class="smart-param-label">這階向下買進 (-${gridPct}%)</div>
                 <div class="smart-param-val num text-down">${buy1 ? `${formatPrice(buy1, 2)} ${unitLabel}` : '--'}</div>
-                <div class="smart-param-sub">買進數量：${tierLots} 張</div>
+                <div class="smart-param-sub">買進張數：${tierLots} 張</div>
               </div>
               <div class="smart-param-card">
                 <div class="smart-param-label">這階向上賣出 (+${gridPct}%)</div>
                 <div class="smart-param-val num text-up">${sell1 ? `${formatPrice(sell1, 2)} ${unitLabel}` : '--'}</div>
-                <div class="smart-param-sub">賣出數量：${tierLots} 張</div>
+                <div class="smart-param-sub">賣出張數：${tierLots} 張</div>
               </div>
               <div class="smart-param-card">
                 <div class="smart-param-label">下一階向下加碼 (-${gridPct * 2}%)</div>
                 <div class="smart-param-val num text-warn">${buy2 ? `${formatPrice(buy2, 2)} ${unitLabel}` : '--'}</div>
-                <div class="smart-param-sub">買進數量：${tierLots} 張</div>
+                <div class="smart-param-sub">買進張數：${tierLots} 張</div>
               </div>
               <div class="smart-param-card">
                 <div class="smart-param-label">下一階向上減碼 (+${gridPct * 2}%)</div>
                 <div class="smart-param-val num text-up">${sell2 ? `${formatPrice(sell2, 2)} ${unitLabel}` : '--'}</div>
-                <div class="smart-param-sub">賣出數量：${tierLots} 張</div>
+                <div class="smart-param-sub">賣出張數：${tierLots} 張</div>
               </div>
             </div>`
       }
@@ -1939,14 +2118,14 @@ function renderStrategyCalculatorUI() {
 
     smartCardsEl.innerHTML = `
       <div class="checklist-header" style="margin-bottom:4px;">
-        <span>波段防守與移動停利參數（無網格）</span>
+        <span>波段策略 — 停損／保本與階梯移動停利（無網格）</span>
         ${estAmount ? `<span class="num text-muted" style="font-size:12px;">部位約 ${formatCompactTwd(estAmount)}</span>` : ''}
       </div>
       <div class="smart-order-grid">
         <div class="smart-param-card">
-          <div class="smart-param-label">初始防守停損價 (-${stopPct}%)</div>
+          <div class="smart-param-label">初始防守停損價 (${stopPct ? `-${stopPct}%` : '未設'})</div>
           <div class="smart-param-val num text-down">${stopPrice ? `${formatPrice(stopPrice, 2)} ${unitLabel}` : '--'}</div>
-          <div class="smart-param-sub">進場先掛單防守</div>
+          <div class="smart-param-sub">進場掛單防守</div>
         </div>
         <div class="smart-param-card">
           <div class="smart-param-label">保本啟動目標價 (${breakevenPct ? `+${breakevenPct}%` : '未設'})</div>
@@ -1964,7 +2143,7 @@ function renderStrategyCalculatorUI() {
                   return `
                     <div class="tier-row num">
                       <span>獲利達 <strong>+${t.minProfitPct}%</strong>${triggerP ? ` (${formatPrice(triggerP, 2)})` : ''}</span>
-                      <span>高點回檔 <strong>${t.pullbackPct}%</strong> 停利${protectP ? ` (約 ${formatPrice(protectP, 2)})` : ''}</span>
+                      <span>回檔 <strong>${t.pullbackPct}%</strong> 停利${protectP ? ` (約 ${formatPrice(protectP, 2)})` : ''}</span>
                     </div>
                   `;
                 })
@@ -2032,7 +2211,7 @@ function renderStrategyRulesList() {
     return;
   }
 
-  const typeLabelMap = { none: '純紀錄', dividend: '長線存股', grid: '網格分批', swing: '波段趨勢' };
+  const typeLabelMap = { none: '無策略', dividend: '長線存股', grid: '存股網格', swing: '波段策略' };
 
   container.innerHTML = strategies
     .map((s) => {
@@ -2261,6 +2440,70 @@ function renderSectorsView() {
     .join('');
 }
 
+// ============================ 分頁五：心得與覆盤紀錄 ============================
+
+function renderJournalView() {
+  const journals = (state.dashboard.journals || [])
+    .slice()
+    .sort((a, b) => {
+      const da = normalizeDateStr(a.日期);
+      const db = normalizeDateStr(b.日期);
+      if (da !== db) return db > da ? 1 : -1;
+      return String(b.更新時間 || '') > String(a.更新時間 || '') ? 1 : -1;
+    });
+
+  const tags = ['ALL', '紀律執行', '盤勢觀察', '追高檢討', '心態調整', '交易心得'];
+  journals.forEach((j) => {
+    const t = String(j['心情/盤勢標籤'] || '').trim();
+    if (t && !tags.includes(t)) tags.push(t);
+  });
+
+  document.getElementById('journal-tag-pills').innerHTML = tags
+    .map(
+      (t) =>
+        `<button type="button" class="pill-btn ${state.journalTagFilter === t ? 'active' : ''}" data-journal-tag="${escapeHtml(t)}">${t === 'ALL' ? '全部筆記' : escapeHtml(t)}</button>`
+    )
+    .join('');
+
+  const q = state.journalSearch.trim().toLowerCase();
+  const filtered = journals.filter((j) => {
+    const tag = String(j['心情/盤勢標籤'] || '').trim();
+    if (state.journalTagFilter !== 'ALL' && tag !== state.journalTagFilter) return false;
+    if (!q) return true;
+    const hay = `${j.標題 || ''} ${j.關聯標的代號 || ''} ${tag} ${j.心得內容 || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  const listEl = document.getElementById('journal-timeline-list');
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="card empty-state">目前尚無符合條件的覆盤筆記，點擊「+ 寫覆盤」開始記錄吧！</div>';
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .map((j) => {
+      const tag = String(j['心情/盤勢標籤'] || '交易心得').trim();
+      const tagCls = tag.includes('檢討') ? 'badge-margin' : tag.includes('紀律') ? 'badge-holding' : 'badge-spot';
+      return `
+        <article class="journal-card">
+          <div class="journal-card-head">
+            <div>
+              <div class="holding-title-line">
+                <span class="badge badge-neutral num">${escapeHtml(normalizeDateStr(j.日期))}</span>
+                <span class="badge ${tagCls}">${escapeHtml(tag)}</span>
+                ${j.關聯標的代號 ? `<span class="badge badge-neutral num">${escapeHtml(j.關聯標的代號)}</span>` : ''}
+              </div>
+              <h3 class="journal-title">${escapeHtml(j.標題)}</h3>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-edit-journal="${escapeHtml(j.ID)}">編輯</button>
+          </div>
+          <p class="journal-content">${escapeHtml(j.心得內容)}</p>
+        </article>
+      `;
+    })
+    .join('');
+}
+
 // ============================ Modals 開啟與表單邏輯 ============================
 
 function openModal(id) {
@@ -2277,32 +2520,54 @@ function openSettingsModal() {
   openModal('modal-settings');
 }
 
+function ensureAccountExistsOrPrompt() {
+  if (getUserAccountsList().length === 0) {
+    openModal('modal-require-account');
+    return false;
+  }
+  return true;
+}
+
 function toggleHoldingTradeFields() {
   const t = document.getElementById('holding-trade-type').value;
+  const isDeriv = t === '期貨' || t === '選擇權';
+  document.getElementById('holding-shares-label').textContent = isDeriv ? '口數 *' : '股數 *';
+  document.getElementById('holding-derivative-fields').classList.toggle('hidden', !isDeriv);
   document.getElementById('holding-margin-fields').classList.toggle('hidden', t !== '融資');
   document.getElementById('holding-short-fields').classList.toggle('hidden', t !== '融券');
 }
 
 function openHoldingModal(holdingId = '') {
+  if (!holdingId && !ensureAccountExistsOrPrompt()) return;
+
   const form = document.getElementById('form-holding');
   form.reset();
   document.getElementById('holding-symbol-suggest').classList.add('hidden');
   document.getElementById('holding-name-suggest').classList.add('hidden');
 
+  const accounts = getUserAccountsList();
+  const brokerSelect = document.getElementById('holding-broker');
+  brokerSelect.innerHTML = accounts
+    .map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`)
+    .join('');
+
   const stratSelect = document.getElementById('holding-strategy');
   const strategies = state.dashboard.strategies || [];
   stratSelect.innerHTML = strategies
     .map((s) => `<option value="${escapeHtml(s.策略名稱)}">${escapeHtml(s.策略名稱)}</option>`)
-    .join('') || '<option value="無策略（純紀錄）">無策略（純紀錄）</option>';
+    .join('') || '<option value="無策略">無策略</option>';
 
   const delBtn = document.getElementById('btn-delete-holding');
   if (!holdingId) {
-    document.getElementById('modal-holding-title').textContent = '新增持股';
+    document.getElementById('modal-holding-title').textContent = '新增部位';
     document.getElementById('holding-id').value = '';
     document.getElementById('holding-row-index').value = '';
-    document.getElementById('holding-broker').value = getAllBrokersList()[0] || '永豐大戶投';
+    if (accounts[0]) brokerSelect.value = accounts[0];
     document.getElementById('holding-market').value = 'TW';
     document.getElementById('holding-trade-type').value = '現股';
+    document.getElementById('holding-direction').value = '做多/買方';
+    document.getElementById('holding-multiplier').value = 50;
+    document.getElementById('holding-occupied-margin').value = 0;
     document.getElementById('holding-margin-ratio').value = 60;
     document.getElementById('holding-margin-rate').value = 6.25;
     document.getElementById('holding-short-ratio').value = 90;
@@ -2310,10 +2575,13 @@ function openHoldingModal(holdingId = '') {
   } else {
     const h = (state.dashboard.holdings || []).find((item) => item.ID === holdingId);
     if (!h) return;
-    document.getElementById('modal-holding-title').textContent = `編輯持股 ${h.代號}`;
+    if (h.券商 && !accounts.includes(h.券商)) {
+      brokerSelect.innerHTML += `<option value="${escapeHtml(h.券商)}">${escapeHtml(h.券商)}</option>`;
+    }
+    document.getElementById('modal-holding-title').textContent = `編輯部位 ${h.代號}`;
     document.getElementById('holding-id').value = h.ID || '';
     document.getElementById('holding-row-index').value = h._rowIndex || '';
-    document.getElementById('holding-broker').value = h.券商 || '';
+    brokerSelect.value = h.券商 || accounts[0] || '';
     document.getElementById('holding-market').value = isUSMarket(h.市場) ? 'US' : 'TW';
     document.getElementById('holding-symbol').value = h.代號 || '';
     document.getElementById('holding-name').value = h.名稱 || '';
@@ -2321,12 +2589,14 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-cost').value = h.成本均價 ?? '';
     document.getElementById('holding-price').value = h.現價 ?? '';
     document.getElementById('holding-trade-type').value = h.交易類型 || '現股';
+    document.getElementById('holding-direction').value = h.方向 || '做多/買方';
+    document.getElementById('holding-multiplier').value = toNum(h.合約乘數) || 50;
+    document.getElementById('holding-occupied-margin').value = toNum(h.占用保證金) || 0;
     document.getElementById('holding-margin-ratio').value = toNum(h['融資成數%']) ?? 60;
     document.getElementById('holding-margin-rate').value = toNum(h['融資利率%']) ?? 6.25;
     document.getElementById('holding-short-ratio').value = toNum(h['融券成數%']) ?? 90;
-    document.getElementById('holding-strategy').value = h.採用策略 || (strategies[0] && strategies[0].策略名稱) || '';
+    stratSelect.value = h.採用策略 || (strategies[0] && strategies[0].策略名稱) || '';
     document.getElementById('holding-base-lots').value = h.建倉基數張數 ?? '';
-    document.getElementById('holding-high-price').value = h.買進後最高價 ?? '';
     document.getElementById('holding-smart-note').value = h.智慧單設定紀錄 || '';
     delBtn.classList.remove('hidden');
   }
@@ -2336,10 +2606,11 @@ function openHoldingModal(holdingId = '') {
 
 function renderStockAutocomplete(fieldType) {
   const market = document.getElementById('holding-market').value;
+  const tradeType = document.getElementById('holding-trade-type').value;
   const symBox = document.getElementById('holding-symbol-suggest');
   const nameBox = document.getElementById('holding-name-suggest');
 
-  if (market !== 'TW') {
+  if (market !== 'TW' || tradeType === '期貨' || tradeType === '選擇權') {
     symBox.classList.add('hidden');
     nameBox.classList.add('hidden');
     return;
@@ -2388,19 +2659,21 @@ function openFundModal(brokerName = '') {
   const previewEl = document.getElementById('fund-auto-preview');
 
   if (!brokerName) {
-    document.getElementById('modal-fund-title').textContent = '新增券商資金與貸款';
+    document.getElementById('modal-fund-title').textContent = '新增資金帳戶';
     document.getElementById('fund-original-broker').value = '';
     document.getElementById('fund-row-index').value = '';
-    previewEl.innerHTML = '<span class="text-muted">儲存後將自動依持股計算融資額、保證金與可用現金。</span>';
+    document.getElementById('fund-account-type').value = '證券戶';
+    previewEl.innerHTML = '<span class="text-muted">儲存後將自動依持股與收支流水計算可用現金。</span>';
     delBtn.classList.add('hidden');
   } else {
     const f = (state.dashboard.funds || []).find((item) => item.券商 === brokerName);
     if (!f) return;
-    const snap = computeBrokerFundSnapshot(f, state.dashboard.holdings || [], getUsdTwdRate());
-    document.getElementById('modal-fund-title').textContent = `編輯資金：${f.券商}`;
+    const snap = computeBrokerFundSnapshot(f, state.dashboard.holdings || [], state.dashboard.cashflows || [], getUsdTwdRate());
+    document.getElementById('modal-fund-title').textContent = `編輯帳戶：${f.券商}`;
     document.getElementById('fund-original-broker').value = f.券商 || '';
     document.getElementById('fund-row-index').value = f._rowIndex || '';
     document.getElementById('fund-broker').value = f.券商 || '';
+    document.getElementById('fund-account-type').value = f.帳戶類型 || '證券戶';
     document.getElementById('fund-principal').value = f.總本金含貸款 ?? f.投入總本金 ?? 0;
     document.getElementById('fund-loan-amount').value = f.貸款金額 ?? 0;
     document.getElementById('fund-loan-rate').value = f['貸款利率%'] ?? 0;
@@ -2408,8 +2681,8 @@ function openFundModal(brokerName = '') {
     document.getElementById('fund-note').value = f.備註 || '';
     previewEl.innerHTML = `
       <span>自動可用現金：<strong class="num">${formatCurrencyTwd(snap.availableCashTwd)}</strong></span>
-      <span>自動融資總額：<strong class="num">${formatCurrencyTwd(snap.marginDebtTwd)}</strong></span>
-      <span>自動質押總額：<strong class="num">${formatCurrencyTwd(snap.pledgeValueTwd)}</strong></span>
+      <span>流水變動：<strong class="num">${formatSignedCurrencyTwd(snap.cashflowDelta)}</strong></span>
+      <span>融資總額：<strong class="num">${formatCurrencyTwd(snap.marginDebtTwd)}</strong></span>
     `;
     delBtn.classList.remove('hidden');
   }
@@ -2421,14 +2694,16 @@ function openSellModal(holdingId) {
   if (!h) return;
 
   const isUS = isUSMarket(h.市場);
+  const tradeType = String(h.交易類型 || '現股').trim();
+  const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
   const shares = Math.abs(toNum(h.股數) || 0);
   const price = toNum(h.現價) || toNum(h.成本均價) || 0;
 
-  document.getElementById('modal-sell-title').textContent = `賣出平倉：${h.代號} ${h.名稱}`;
+  document.getElementById('modal-sell-title').textContent = `${isDeriv ? '平倉' : '賣出'}：${h.代號} ${h.名稱}`;
   document.getElementById('sell-holding-id').value = h.ID;
   document.getElementById('sell-holding-row-index').value = h._rowIndex || '';
   document.getElementById('sell-holding-summary').textContent =
-    `目前持有 ${formatSharesDisplay(shares, isUS)}｜成本均價 ${isUS ? '$' : 'NT$'}${formatPrice(toNum(h.成本均價) || 0, 2)}｜券商：${h.券商}`;
+    `目前持有 ${isDeriv ? `${shares} 口 (${h.方向 || '做多'} ×${h.合約乘數 || 1})` : formatSharesDisplay(shares, isUS)}｜成本 ${isUS ? '$' : 'NT$'}${formatPrice(toNum(h.成本均價) || 0, 2)}｜帳戶：${h.券商}`;
   document.getElementById('sell-shares').value = shares;
   document.getElementById('sell-shares').max = shares;
   document.getElementById('sell-price').value = price;
@@ -2450,15 +2725,18 @@ function updateSellPreview() {
   const fee = toNum(document.getElementById('sell-fee').value) || 0;
   const cost = toNum(h.成本均價) || 0;
   const fx = isUSMarket(h.市場) ? getUsdTwdRate() : 1;
-  const isShort = String(h.交易類型 || '').trim() === '融券';
+  const tradeType = String(h.交易類型 || '現股').trim();
+  const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
+  const isShort = tradeType === '融券' || (isDeriv && String(h.方向 || '').includes('空'));
+  const mult = isDeriv ? (toNum(h.合約乘數) || 1) : 1;
 
-  const gross = isShort ? (cost - sellPrice) * sellShares * fx : (sellPrice - cost) * sellShares * fx;
+  const gross = (isShort ? (cost - sellPrice) : (sellPrice - cost)) * sellShares * mult * fx;
   const net = Math.round(gross - fee);
   const cls = net > 0 ? 'text-up' : net < 0 ? 'text-down' : '';
 
   document.getElementById('sell-pnl-preview').innerHTML = `
     <span>預估已實現損益(TWD)：<strong class="num ${cls}">${formatSignedCurrencyTwd(net)}</strong></span>
-    <span class="text-muted">賣出後將同步寫入 6_交易紀錄 並累加至「${escapeHtml(h.券商)}」累計已實現損益</span>
+    <span class="text-muted">平倉後寫入 6_交易紀錄 並累加至「${escapeHtml(h.券商)}」</span>
   `;
 }
 
@@ -2543,6 +2821,85 @@ function openStrategyModal(strategyName = '') {
   openModal('modal-strategy');
 }
 
+function setCashflowTypeUI(cfType) {
+  document.getElementById('cashflow-type').value = cfType;
+  document.getElementById('cf-type-in').classList.toggle('active', cfType === '收入');
+  document.getElementById('cf-type-out').classList.toggle('active', cfType === '支出');
+}
+
+function setCashflowCategoryUI(catLabel) {
+  document.getElementById('cashflow-category').value = catLabel;
+  document.querySelectorAll('#cashflow-category-chips .cf-cat-chip').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.cfCat === catLabel);
+  });
+}
+
+function openCashflowModal(cashflowId = '') {
+  if (!ensureAccountExistsOrPrompt()) return;
+  const form = document.getElementById('form-cashflow');
+  form.reset();
+
+  const accounts = getUserAccountsList();
+  const accSelect = document.getElementById('cashflow-account');
+  accSelect.innerHTML = accounts
+    .map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`)
+    .join('');
+
+  const delBtn = document.getElementById('btn-delete-cashflow');
+  if (!cashflowId) {
+    document.getElementById('modal-cashflow-title').textContent = '極簡資金收支記帳';
+    document.getElementById('cashflow-id').value = '';
+    document.getElementById('cashflow-row-index').value = '';
+    document.getElementById('cashflow-date').value = formatDateToday();
+    if (accounts[0]) accSelect.value = accounts[0];
+    setCashflowTypeUI('收入');
+    setCashflowCategoryUI('💰 股息入帳');
+    delBtn.classList.add('hidden');
+  } else {
+    const cf = (state.dashboard.cashflows || []).find((c) => c.ID === cashflowId);
+    if (!cf) return;
+    document.getElementById('modal-cashflow-title').textContent = '編輯資金收支';
+    document.getElementById('cashflow-id').value = cf.ID || '';
+    document.getElementById('cashflow-row-index').value = cf._rowIndex || '';
+    document.getElementById('cashflow-date').value = normalizeDateStr(cf.日期) || formatDateToday();
+    accSelect.value = cf.帳戶名稱 || accounts[0] || '';
+    document.getElementById('cashflow-amount').value = toNum(cf.金額) || '';
+    document.getElementById('cashflow-note').value = cf.備註 || '';
+    setCashflowTypeUI(cf.收支別 || '收入');
+    setCashflowCategoryUI(cf.類別圖示 || '⚖️ 其他調整');
+    delBtn.classList.remove('hidden');
+  }
+  openModal('modal-cashflow');
+}
+
+function openJournalModal(journalId = '') {
+  const form = document.getElementById('form-journal');
+  form.reset();
+  const delBtn = document.getElementById('btn-delete-journal');
+
+  if (!journalId) {
+    document.getElementById('modal-journal-title').textContent = '寫覆盤筆記';
+    document.getElementById('journal-id').value = '';
+    document.getElementById('journal-row-index').value = '';
+    document.getElementById('journal-date').value = formatDateToday();
+    document.getElementById('journal-tag').value = '紀律執行';
+    delBtn.classList.add('hidden');
+  } else {
+    const j = (state.dashboard.journals || []).find((item) => item.ID === journalId);
+    if (!j) return;
+    document.getElementById('modal-journal-title').textContent = '編輯覆盤筆記';
+    document.getElementById('journal-id').value = j.ID || '';
+    document.getElementById('journal-row-index').value = j._rowIndex || '';
+    document.getElementById('journal-date').value = normalizeDateStr(j.日期) || formatDateToday();
+    document.getElementById('journal-title').value = j.標題 || '';
+    document.getElementById('journal-symbol').value = j.關聯標的代號 || '';
+    document.getElementById('journal-tag').value = j['心情/盤勢標籤'] || '交易心得';
+    document.getElementById('journal-content').value = j.心得內容 || '';
+    delBtn.classList.remove('hidden');
+  }
+  openModal('modal-journal');
+}
+
 // ============================ 事件綁定 & 導覽切換 ============================
 
 function switchTab(tabName) {
@@ -2555,11 +2912,8 @@ function switchTab(tabName) {
   });
 
   if (tabName === 'sectors') {
-    if (!state.sectorsLoadedOnce) {
-      loadSectorsSWR(true);
-    } else {
-      renderSectorsView();
-    }
+    if (!state.sectorsLoadedOnce) loadSectorsSWR(true);
+    else renderSectorsView();
   }
 }
 
@@ -2583,7 +2937,11 @@ function jumpToStrategyWithHolding(holdingId) {
   if (custom.breakevenPct) document.getElementById('calc-breakeven-pct').value = custom.breakevenPct;
   if (custom.tiers) document.getElementById('calc-trailing-lines').value = formatTrailingTiersToLines(custom.tiers);
 
-  document.getElementById('calc-broker').value = h.券商 || '';
+  switchTab('strategy');
+  renderStrategyView();
+
+  const brokerSelect = document.getElementById('calc-broker');
+  if (h.券商) brokerSelect.value = h.券商;
   document.getElementById('calc-market').value = isUSMarket(h.市場) ? 'US' : 'TW';
   document.getElementById('calc-trade-type').value = h.交易類型 || '現股';
   document.getElementById('calc-symbol').value = h.代號 || '';
@@ -2592,8 +2950,7 @@ function jumpToStrategyWithHolding(holdingId) {
   document.getElementById('calc-qty').value = toNum(h.股數) || '';
   if (h.建倉基數張數) document.getElementById('calc-base-lots').value = h.建倉基數張數;
 
-  switchTab('strategy');
-  renderStrategyView();
+  renderStrategyCalculatorUI();
 }
 
 function bindEvents() {
@@ -2601,8 +2958,15 @@ function bindEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
+  document.getElementById('btn-quick-cashflow').addEventListener('click', () => openCashflowModal(''));
   document.getElementById('btn-refresh').addEventListener('click', handleManualRefreshPrices);
   document.getElementById('btn-settings').addEventListener('click', openSettingsModal);
+
+  document.getElementById('btn-goto-add-account').addEventListener('click', () => {
+    closeModal('modal-require-account');
+    switchTab('portfolio');
+    openFundModal('');
+  });
 
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
@@ -2613,7 +2977,7 @@ function bindEvents() {
     });
   });
 
-  // 總覽互動
+  // 總覽互動（含智慧單提醒勾選排序）
   document.getElementById('view-dashboard').addEventListener('click', (e) => {
     const brokerBtn = e.target.closest('[data-dash-broker]');
     if (brokerBtn) {
@@ -2637,7 +3001,14 @@ function bindEvents() {
     }
   });
 
-  // 持股 & 資金 & 交易紀錄互動
+  document.getElementById('view-dashboard').addEventListener('change', (e) => {
+    if (e.target.matches('[data-alert-check]')) {
+      toggleTodayAlertCheck(e.target.dataset.alertCheck, e.target.checked);
+      renderDashboardView();
+    }
+  });
+
+  // 資產、部位、交易紀錄與收支流水互動
   document.getElementById('view-portfolio').addEventListener('click', (e) => {
     const subBtn = e.target.closest('[data-port-subtab]');
     if (subBtn) {
@@ -2663,38 +3034,37 @@ function bindEvents() {
       renderPortfolioView();
       return;
     }
+    const cfAccBtn = e.target.closest('[data-cf-account]');
+    if (cfAccBtn) {
+      state.cashflowAccountFilter = cfAccBtn.dataset.cfAccount;
+      renderPortfolioView();
+      return;
+    }
     const editFund = e.target.closest('[data-edit-fund]');
-    if (editFund) {
-      openFundModal(editFund.dataset.editFund);
-      return;
-    }
+    if (editFund) { openFundModal(editFund.dataset.editFund); return; }
     const editHold = e.target.closest('[data-edit-holding]');
-    if (editHold) {
-      openHoldingModal(editHold.dataset.editHolding);
-      return;
-    }
+    if (editHold) { openHoldingModal(editHold.dataset.editHolding); return; }
     const sellHold = e.target.closest('[data-sell-holding]');
-    if (sellHold) {
-      openSellModal(sellHold.dataset.sellHolding);
-      return;
-    }
+    if (sellHold) { openSellModal(sellHold.dataset.sellHolding); return; }
     const delTx = e.target.closest('[data-delete-tx]');
-    if (delTx) {
-      openDeleteTxModal(delTx.dataset.deleteTx);
-      return;
-    }
+    if (delTx) { openDeleteTxModal(delTx.dataset.deleteTx); return; }
+    const editCf = e.target.closest('[data-edit-cashflow]');
+    if (editCf) { openCashflowModal(editCf.dataset.editCashflow); return; }
     const jumpBtn = e.target.closest('[data-jump-strategy]');
-    if (jumpBtn) {
-      jumpToStrategyWithHolding(jumpBtn.dataset.jumpStrategy);
-    }
+    if (jumpBtn) jumpToStrategyWithHolding(jumpBtn.dataset.jumpStrategy);
   });
 
   document.getElementById('btn-add-fund').addEventListener('click', () => openFundModal(''));
   document.getElementById('btn-add-holding').addEventListener('click', () => openHoldingModal(''));
+  document.getElementById('btn-add-cashflow-inline').addEventListener('click', () => openCashflowModal(''));
   document.getElementById('btn-add-strategy').addEventListener('click', () => openStrategyModal(''));
+  document.getElementById('btn-add-journal').addEventListener('click', () => openJournalModal(''));
 
-  // 持股 Modal：融資/融券動態欄位 + 台股代碼名稱自動完成
-  document.getElementById('holding-trade-type').addEventListener('change', toggleHoldingTradeFields);
+  // 部位 Modal 動態切換與合約乘數快選
+  document.getElementById('holding-trade-type').addEventListener('change', () => {
+    toggleHoldingTradeFields();
+    renderStockAutocomplete('symbol');
+  });
   document.getElementById('holding-market').addEventListener('change', () => {
     document.getElementById('holding-symbol-suggest').classList.add('hidden');
     document.getElementById('holding-name-suggest').classList.add('hidden');
@@ -2707,15 +3077,149 @@ function bindEvents() {
     if (pick) {
       document.getElementById('holding-symbol').value = pick.dataset.pickStock;
       document.getElementById('holding-name').value = pick.dataset.pickName;
-      if (pick.dataset.pickPrice) {
-        document.getElementById('holding-price').value = pick.dataset.pickPrice;
-      }
+      if (pick.dataset.pickPrice) document.getElementById('holding-price').value = pick.dataset.pickPrice;
       document.getElementById('holding-symbol-suggest').classList.add('hidden');
       document.getElementById('holding-name-suggest').classList.add('hidden');
+      return;
+    }
+    const multBtn = e.target.closest('[data-mult-preset]');
+    if (multBtn) {
+      document.getElementById('holding-multiplier').value = multBtn.dataset.multPreset;
     }
   });
 
-  // 賣出 Modal 即時預估損益
+  // 一個記帳極簡流水互動
+  document.getElementById('modal-cashflow').addEventListener('click', (e) => {
+    const typeBtn = e.target.closest('[data-cf-type]');
+    if (typeBtn) {
+      setCashflowTypeUI(typeBtn.dataset.cfType);
+      return;
+    }
+    const catBtn = e.target.closest('[data-cf-cat]');
+    if (catBtn) {
+      setCashflowCategoryUI(catBtn.dataset.cfCat);
+      if (catBtn.dataset.cfDefaultType) setCashflowTypeUI(catBtn.dataset.cfDefaultType);
+    }
+  });
+
+  document.getElementById('form-cashflow').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('cashflow-id').value.trim();
+    const rowIndex = document.getElementById('cashflow-row-index').value.trim();
+    const data = {
+      日期: document.getElementById('cashflow-date').value,
+      帳戶名稱: document.getElementById('cashflow-account').value,
+      收支別: document.getElementById('cashflow-type').value,
+      類別圖示: document.getElementById('cashflow-category').value,
+      金額: toNum(document.getElementById('cashflow-amount').value) || 0,
+      備註: document.getElementById('cashflow-note').value.trim(),
+    };
+    try {
+      await apiPost({
+        operation: 'saveCashflow',
+        id: id || undefined,
+        rowIndex: rowIndex ? Number(rowIndex) : undefined,
+        data,
+      });
+      closeModal('modal-cashflow');
+      await loadDashboardSWR(true);
+      showToast('已記帳並同步更新帳戶可用現金！', 'ok');
+    } catch (err) {
+      showToast(`記帳失敗：${err.message}`, 'err');
+    }
+  });
+
+  document.getElementById('btn-delete-cashflow').addEventListener('click', async () => {
+    const id = document.getElementById('cashflow-id').value.trim();
+    const rowIndex = document.getElementById('cashflow-row-index').value.trim();
+    if (!id || !confirm('確定要刪除這筆資金收支紀錄嗎？')) return;
+    try {
+      await apiPost({
+        operation: 'deleteCashflow',
+        id,
+        rowIndex: rowIndex ? Number(rowIndex) : undefined,
+      });
+      closeModal('modal-cashflow');
+      await loadDashboardSWR(true);
+      showToast('已刪除收支紀錄', 'ok');
+    } catch (err) {
+      showToast(`刪除失敗：${err.message}`, 'err');
+    }
+  });
+
+  // 覆盤筆記互動
+  const jSearch = document.getElementById('journal-search-input');
+  const jClear = document.getElementById('btn-clear-journal-search');
+  jSearch.addEventListener('input', () => {
+    state.journalSearch = jSearch.value;
+    jClear.classList.toggle('hidden', !state.journalSearch);
+    renderJournalView();
+  });
+  jClear.addEventListener('click', () => {
+    state.journalSearch = '';
+    jSearch.value = '';
+    jClear.classList.add('hidden');
+    renderJournalView();
+  });
+
+  document.getElementById('view-journal').addEventListener('click', (e) => {
+    const tagBtn = e.target.closest('[data-journal-tag]');
+    if (tagBtn) {
+      state.journalTagFilter = tagBtn.dataset.journalTag;
+      renderJournalView();
+      return;
+    }
+    const editBtn = e.target.closest('[data-edit-journal]');
+    if (editBtn) {
+      openJournalModal(editBtn.dataset.editJournal);
+    }
+  });
+
+  document.getElementById('form-journal').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('journal-id').value.trim();
+    const rowIndex = document.getElementById('journal-row-index').value.trim();
+    const data = {
+      日期: document.getElementById('journal-date').value,
+      標題: document.getElementById('journal-title').value.trim(),
+      關聯標的代號: document.getElementById('journal-symbol').value.trim().toUpperCase(),
+      '心情/盤勢標籤': document.getElementById('journal-tag').value,
+      心得內容: document.getElementById('journal-content').value.trim(),
+    };
+    try {
+      await apiPost({
+        operation: 'saveJournal',
+        id: id || undefined,
+        rowIndex: rowIndex ? Number(rowIndex) : undefined,
+        data,
+      });
+      closeModal('modal-journal');
+      await loadDashboardSWR(true);
+      showToast(id ? '覆盤筆記已更新' : '已儲存覆盤筆記！', 'ok');
+    } catch (err) {
+      showToast(`儲存失敗：${err.message}`, 'err');
+    }
+  });
+
+  document.getElementById('btn-delete-journal').addEventListener('click', async () => {
+    const id = document.getElementById('journal-id').value.trim();
+    const rowIndex = document.getElementById('journal-row-index').value.trim();
+    if (!id || !confirm('確定要刪除這則覆盤筆記嗎？')) return;
+    try {
+      await apiPost({
+        operation: 'deleteJournal',
+        id,
+        rowIndex: rowIndex ? Number(rowIndex) : undefined,
+      });
+      closeModal('modal-journal');
+      await loadDashboardSWR(true);
+      showToast('已刪除覆盤筆記', 'ok');
+    } catch (err) {
+      showToast(`刪除失敗：${err.message}`, 'err');
+    }
+  });
+
+  // 賣出 / 平倉 Modal
   ['sell-shares', 'sell-price', 'sell-fee'].forEach((id) => {
     document.getElementById(id).addEventListener('input', updateSellPreview);
   });
@@ -2740,11 +3244,10 @@ function bindEvents() {
       const pnl = res.result && res.result.realizedPnLTwd;
       showToast(`平倉成功！已實現損益 ${pnl !== undefined ? formatSignedCurrencyTwd(pnl) : ''}`, 'ok');
     } catch (err) {
-      showToast(`賣出失敗：${err.message}`, 'err');
+      showToast(`平倉失敗：${err.message}`, 'err');
     }
   });
 
-  // 刪除交易紀錄（僅刪除 vs 刪除並回溯損益）
   const execDeleteTx = async (revertPnL) => {
     const id = document.getElementById('delete-tx-id').value;
     const rowIndex = document.getElementById('delete-tx-row-index').value;
@@ -2867,13 +3370,14 @@ function bindEvents() {
         },
       });
       await loadDashboardSWR(true);
-      showToast('已更新該筆持股的策略與智慧單參數！', 'ok');
+      showToast('已更新該部位的策略與智慧單參數！', 'ok');
     } catch (err) {
       showToast(`更新失敗：${err.message}`, 'err');
     }
   });
 
   document.getElementById('btn-confirm-buy-holding').addEventListener('click', async () => {
+    if (!ensureAccountExistsOrPrompt()) return;
     const broker = document.getElementById('calc-broker').value.trim();
     const market = document.getElementById('calc-market').value;
     const tradeType = document.getElementById('calc-trade-type').value;
@@ -2883,10 +3387,11 @@ function bindEvents() {
     const qty = toNum(document.getElementById('calc-qty').value);
 
     if (!broker || !symbol || !price || !qty) {
-      showToast('請完整填寫券商、代號、買進價與股數！', 'warn');
+      showToast('請完整填寫帳戶、代號、買進價與數量！', 'warn');
       return;
     }
 
+    const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
     try {
       await apiPost({
         sheet: '1_持股明細',
@@ -2901,19 +3406,21 @@ function bindEvents() {
           現價: market === 'US' ? '' : price,
           '漲跌幅%': 0,
           交易類型: tradeType,
+          方向: isDeriv ? '做多/買方' : '',
+          合約乘數: isDeriv ? 50 : '',
+          占用保證金: isDeriv ? 0 : '',
           '融資成數%': tradeType === '融資' ? 60 : '',
           '融券成數%': tradeType === '融券' ? 90 : '',
           '融資利率%': tradeType === '融資' ? 6.25 : '',
           採用策略: state.selectedStrategyName,
           建倉基數張數: toNum(document.getElementById('calc-base-lots').value) || '',
-          買進後最高價: price,
           智慧單參數JSON: JSON.stringify(buildSmartOrderParamsPayload()),
           智慧單設定紀錄: buildSmartOrderSummaryText(),
         },
       });
       state.checklistChecked = {};
       await loadDashboardSWR(true);
-      showToast(`已依策略紀律寫入 ${symbol} 至持股明細！`, 'ok');
+      showToast(`已依策略紀律寫入 ${symbol}！`, 'ok');
     } catch (err) {
       showToast(`寫入失敗：${err.message}`, 'err');
     }
@@ -2990,7 +3497,7 @@ function bindEvents() {
       const res = await fetch(`${inputUrl}${sep}action=getDashboard&_t=${Date.now()}`);
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || '回傳失敗');
-      statusEl.textContent = `連線成功！已讀取 ${(json.data.holdings || []).length} 筆持股、${(json.data.stockLookup || []).length} 檔台股字典與即時匯率 ${json.data.meta ? json.data.meta.usdTwd : ''}`;
+      statusEl.textContent = `連線成功！已讀取 ${(json.data.funds || []).length} 個帳戶、${(json.data.holdings || []).length} 筆部位與 ${(json.data.stockLookup || []).length} 檔台股字典`;
       statusEl.classList.add('is-ok');
     } catch (err) {
       statusEl.textContent = `連線失敗：${err.message}（請確認 Web App 部署權限為「所有人」）`;
@@ -3032,17 +3539,15 @@ function bindEvents() {
     showToast('已重置展示模式假資料', 'ok');
   });
 
-  // Modal：持股 CRUD 表單
+  // Modal：部位 CRUD 表單
   document.getElementById('form-holding').addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = document.getElementById('holding-id').value.trim();
     const rowIndex = document.getElementById('holding-row-index').value.trim();
     const market = document.getElementById('holding-market').value;
     const tradeType = document.getElementById('holding-trade-type').value;
+    const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
     const priceRaw = document.getElementById('holding-price').value.trim();
-    const cost = toNum(document.getElementById('holding-cost').value) || 0;
-    const price = priceRaw === '' ? '' : toNum(priceRaw);
-    const highInput = toNum(document.getElementById('holding-high-price').value) || 0;
 
     const data = {
       券商: document.getElementById('holding-broker').value.trim(),
@@ -3050,15 +3555,17 @@ function bindEvents() {
       代號: document.getElementById('holding-symbol').value.trim().toUpperCase(),
       名稱: document.getElementById('holding-name').value.trim(),
       股數: toNum(document.getElementById('holding-shares').value) || 0,
-      成本均價: cost,
-      現價: price,
+      成本均價: toNum(document.getElementById('holding-cost').value) || 0,
+      現價: priceRaw === '' ? '' : toNum(priceRaw),
       交易類型: tradeType,
+      方向: isDeriv ? document.getElementById('holding-direction').value : '',
+      合約乘數: isDeriv ? (toNum(document.getElementById('holding-multiplier').value) || 1) : '',
+      占用保證金: isDeriv ? (toNum(document.getElementById('holding-occupied-margin').value) || 0) : '',
       '融資成數%': tradeType === '融資' ? (toNum(document.getElementById('holding-margin-ratio').value) ?? 60) : '',
       '融券成數%': tradeType === '融券' ? (toNum(document.getElementById('holding-short-ratio').value) ?? 90) : '',
       '融資利率%': tradeType === '融資' ? (toNum(document.getElementById('holding-margin-rate').value) ?? 6.25) : '',
       採用策略: document.getElementById('holding-strategy').value,
       建倉基數張數: toNum(document.getElementById('holding-base-lots').value) || '',
-      買進後最高價: Math.max(highInput, toNum(price) || 0, cost) || '',
       智慧單設定紀錄: document.getElementById('holding-smart-note').value.trim(),
     };
 
@@ -3072,7 +3579,7 @@ function bindEvents() {
       });
       closeModal('modal-holding');
       await loadDashboardSWR(true);
-      showToast(id ? '持股已更新' : '已新增持股', 'ok');
+      showToast(id ? '部位已更新' : '已新增部位', 'ok');
     } catch (err) {
       showToast(`儲存失敗：${err.message}`, 'err');
     }
@@ -3081,7 +3588,7 @@ function bindEvents() {
   document.getElementById('btn-delete-holding').addEventListener('click', async () => {
     const id = document.getElementById('holding-id').value.trim();
     const rowIndex = document.getElementById('holding-row-index').value.trim();
-    if (!id || !confirm('確定要刪除這筆持股紀錄嗎？')) return;
+    if (!id || !confirm('確定要刪除這筆部位紀錄嗎？')) return;
     try {
       await apiPost({
         sheet: '1_持股明細',
@@ -3091,19 +3598,20 @@ function bindEvents() {
       });
       closeModal('modal-holding');
       await loadDashboardSWR(true);
-      showToast('已刪除持股紀錄', 'ok');
+      showToast('已刪除部位紀錄', 'ok');
     } catch (err) {
       showToast(`刪除失敗：${err.message}`, 'err');
     }
   });
 
-  // Modal：券商資金 CRUD 表單（僅傳送手動欄位）
+  // Modal：全資產帳戶 CRUD 表單
   document.getElementById('form-fund').addEventListener('submit', async (e) => {
     e.preventDefault();
     const origBroker = document.getElementById('fund-original-broker').value.trim();
     const rowIndex = document.getElementById('fund-row-index').value.trim();
     const data = {
       券商: document.getElementById('fund-broker').value.trim(),
+      帳戶類型: document.getElementById('fund-account-type').value,
       總本金含貸款: toNum(document.getElementById('fund-principal').value) || 0,
       貸款金額: toNum(document.getElementById('fund-loan-amount').value) || 0,
       '貸款利率%': toNum(document.getElementById('fund-loan-rate').value) || 0,
@@ -3121,7 +3629,7 @@ function bindEvents() {
       });
       closeModal('modal-fund');
       await loadDashboardSWR(true);
-      showToast(origBroker ? '券商資金已更新' : '已新增券商資金', 'ok');
+      showToast(origBroker ? '帳戶已更新' : '已新增資金帳戶', 'ok');
     } catch (err) {
       showToast(`儲存失敗：${err.message}`, 'err');
     }
@@ -3130,7 +3638,7 @@ function bindEvents() {
   document.getElementById('btn-delete-fund').addEventListener('click', async () => {
     const origBroker = document.getElementById('fund-original-broker').value.trim();
     const rowIndex = document.getElementById('fund-row-index').value.trim();
-    if (!origBroker || !confirm(`確定要刪除「${origBroker}」的資金紀錄嗎？`)) return;
+    if (!origBroker || !confirm(`確定要刪除「${origBroker}」帳戶紀錄嗎？`)) return;
     try {
       await apiPost({
         sheet: '2_資金與槓桿',
@@ -3140,7 +3648,7 @@ function bindEvents() {
       });
       closeModal('modal-fund');
       await loadDashboardSWR(true);
-      showToast('已刪除券商資金帳戶', 'ok');
+      showToast('已刪除帳戶', 'ok');
     } catch (err) {
       showToast(`刪除失敗：${err.message}`, 'err');
     }

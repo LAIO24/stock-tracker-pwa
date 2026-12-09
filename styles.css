@@ -88,23 +88,23 @@ textarea {
   max-width: 980px;
   margin: 0 auto;
   height: var(--header-height);
-  padding: 0 14px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .brand-area {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
 }
 
 .brand-logo {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
   flex-shrink: 0;
 }
@@ -116,12 +116,12 @@ textarea {
 .brand-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .brand-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -130,9 +130,9 @@ textarea {
 }
 
 .mode-badge {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 999px;
   white-space: nowrap;
   flex-shrink: 0;
@@ -153,8 +153,8 @@ textarea {
 .brand-meta-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
+  gap: 5px;
+  font-size: 11px;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -168,7 +168,7 @@ textarea {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -176,10 +176,10 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 36px;
-  min-width: 36px;
-  padding: 0 10px;
+  gap: 5px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 9px;
   border-radius: 10px;
   background: var(--bg-card);
   border: 1px solid var(--border);
@@ -202,8 +202,8 @@ textarea {
 }
 
 .icon-svg {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
 }
 
 .btn-label-desktop {
@@ -284,7 +284,8 @@ textarea {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 12px;
 }
 
@@ -327,6 +328,18 @@ textarea {
   border-color: rgba(56, 189, 248, 0.45);
 }
 
+.pill-btn-xs {
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+.quick-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .segmented-row {
   display: inline-flex;
   align-self: flex-start;
@@ -341,7 +354,7 @@ textarea {
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  padding: 5px 12px;
+  padding: 5px 11px;
   border-radius: 7px;
   font-size: 12.5px;
   font-weight: 600;
@@ -449,8 +462,13 @@ textarea {
   color: var(--warn-soft);
 }
 
-.badge-pledge {
-  background: var(--danger-bg);
+.badge-warrant {
+  background: rgba(168, 85, 247, 0.18);
+  color: #c084fc;
+}
+
+.badge-deriv {
+  background: rgba(249, 115, 22, 0.18);
   color: #fb923c;
 }
 
@@ -490,7 +508,7 @@ textarea {
 
 .hero-value {
   margin: 4px 0 6px;
-  font-size: 28px;
+  font-size: 27px;
   font-weight: 800;
   letter-spacing: -0.02em;
   line-height: 1.15;
@@ -499,7 +517,7 @@ textarea {
 .hero-subline {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 12px;
   font-size: 12.5px;
   color: var(--text-secondary);
 }
@@ -647,39 +665,72 @@ textarea {
   font-weight: 700;
 }
 
-/* 資產配置條 */
+/* Percento 資產配置圓餅圖 & 比例條 */
+.asset-donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 6px 0 12px;
+}
+
+.asset-donut {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.asset-donut-center {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--bg-card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+.asset-donut-legend {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+.asset-legend-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
 .stacked-bar {
   display: flex;
-  height: 12px;
+  height: 10px;
   border-radius: 999px;
   overflow: hidden;
   background: rgba(148, 163, 184, 0.14);
-  margin: 10px 0;
+  margin: 8px 0 12px;
 }
 
-.stack-tw { background: #38bdf8; }
-.stack-us { background: #818cf8; }
+.stack-invest { background: #38bdf8; }
 .stack-cash { background: #2dd4bf; }
-
-.legend-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  margin-bottom: 14px;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
+.stack-debt { background: #f59e0b; }
 
 .legend-dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
+  display: inline-block;
 }
 
 .top-holding-row {
@@ -692,11 +743,11 @@ textarea {
   font-size: 13px;
 }
 
-/* 智慧單提醒卡片 */
+/* 可勾選智慧單提醒清單 */
 .alert-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .alert-item {
@@ -708,6 +759,7 @@ textarea {
   border-radius: 12px;
   background: var(--bg-input);
   border: 1px solid var(--border);
+  transition: opacity 0.2s ease, background 0.2s ease;
 }
 
 .alert-item.alert-stop {
@@ -725,6 +777,34 @@ textarea {
   background: rgba(56, 189, 248, 0.08);
 }
 
+.alert-item.is-checked {
+  opacity: 0.52;
+  background: rgba(14, 24, 41, 0.55);
+  border-color: var(--border);
+}
+
+.alert-item.is-checked .alert-title,
+.alert-item.is-checked .alert-desc {
+  text-decoration: line-through;
+}
+
+.alert-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.alert-checkbox {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--accent-strong);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .alert-title {
   font-size: 13.5px;
   font-weight: 700;
@@ -736,7 +816,7 @@ textarea {
   color: var(--text-secondary);
 }
 
-/* ==================== 分頁二：持股與資金管理 ==================== */
+/* ==================== 分頁二：資產帳戶、持股與流水 ==================== */
 .summary-strip {
   display: flex;
   flex-wrap: wrap;
@@ -773,6 +853,7 @@ textarea {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 8px;
 }
 
@@ -910,6 +991,68 @@ textarea {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+/* 一個記帳極簡流水 */
+.cashflow-type-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cf-toggle-btn {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.cf-toggle-btn.is-in.active {
+  background: var(--up-bg);
+  color: var(--up-soft);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.cf-toggle-btn.is-out.active {
+  background: var(--down-bg);
+  color: var(--down-soft);
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.cf-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cf-cat-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.cf-cat-chip.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.cf-emoji {
+  font-size: 19px;
 }
 
 /* ==================== 自動完成下拉選單 ==================== */
@@ -1341,6 +1484,43 @@ textarea {
   font-weight: 700;
 }
 
+/* ==================== 分頁五：心得與覆盤筆記 ==================== */
+.journal-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.journal-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 15px;
+  box-shadow: var(--shadow-card);
+}
+
+.journal-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.journal-title {
+  margin: 4px 0 0;
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+.journal-content {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
 /* ==================== 表單控制項 ==================== */
 .form-group {
   margin-bottom: 11px;
@@ -1418,7 +1598,7 @@ textarea.input-control {
   border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
-/* ==================== 底部導覽列 ==================== */
+/* ==================== 底部導覽列（5 大分頁） ==================== */
 .bottom-nav {
   position: fixed;
   left: 0;
@@ -1435,18 +1615,23 @@ textarea.input-control {
   grid-template-columns: repeat(4, 1fr);
 }
 
+.bottom-nav.bottom-nav-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+
 .nav-item {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   background: transparent;
   border: none;
   color: var(--text-muted);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+  padding: 0 2px;
   transition: color 0.15s ease;
 }
 
@@ -1455,8 +1640,8 @@ textarea.input-control {
 }
 
 .nav-icon {
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
 }
 
 /* ==================== Modals ==================== */
@@ -1629,6 +1814,10 @@ textarea.input-control {
   }
 
   .holding-mid-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cf-chip-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

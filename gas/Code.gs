@@ -26,6 +26,8 @@ const SHEET_NAMES = {
   SECTORS: '5_類股與成分股',
   TRANSACTIONS: '6_交易紀錄',
   BENCHMARKS: '7_比較基準設定',
+  CASHFLOWS: '8_資金收支流水',
+  JOURNALS: '9_心得覆盤紀錄',
 };
 
 const SHEET_ALIAS_MAP = {
@@ -43,17 +45,22 @@ const SHEET_ALIAS_MAP = {
   transactions: SHEET_NAMES.TRANSACTIONS,
   '7_比較基準設定': SHEET_NAMES.BENCHMARKS,
   benchmarks: SHEET_NAMES.BENCHMARKS,
+  '8_資金收支流水': SHEET_NAMES.CASHFLOWS,
+  cashflows: SHEET_NAMES.CASHFLOWS,
+  '9_心得覆盤紀錄': SHEET_NAMES.JOURNALS,
+  journals: SHEET_NAMES.JOURNALS,
 };
 
-// 七個分頁標準表頭
+// 九個分頁標準表頭
 const HEADERS = {
   [SHEET_NAMES.HOLDINGS]: [
     'ID', '券商', '市場', '代號', '名稱', '股數', '成本均價',
-    '現價', '漲跌幅%', '交易類型', '融資成數%', '融券成數%', '融資利率%',
-    '採用策略', '建倉基數張數', '買進後最高價', '智慧單參數JSON', '智慧單設定紀錄', '更新時間',
+    '現價', '漲跌幅%', '交易類型', '方向', '合約乘數', '占用保證金',
+    '融資成數%', '融券成數%', '融資利率%',
+    '採用策略', '建倉基數張數', '智慧單參數JSON', '智慧單設定紀錄', '更新時間',
   ],
   [SHEET_NAMES.FUNDS]: [
-    '券商', '總本金含貸款', '貸款金額', '貸款利率%', '累計已實現損益', '備註',
+    '券商', '帳戶類型', '總本金含貸款', '貸款金額', '貸款利率%', '累計已實現損益', '備註',
   ],
   [SHEET_NAMES.NAV_HISTORY]: [
     '日期', '合併總淨值TWD', '台股淨值TWD', '美股淨值USD', '美股淨值TWD',
@@ -77,6 +84,12 @@ const HEADERS = {
   [SHEET_NAMES.BENCHMARKS]: [
     '代號', '顯示名稱', '市場別', '月初收盤', '季初收盤',
     '年初收盤', '最新收盤', '當月報酬%', '當季報酬%', '當年報酬%',
+  ],
+  [SHEET_NAMES.CASHFLOWS]: [
+    'ID', '日期', '帳戶名稱', '收支別', '類別圖示', '金額', '備註',
+  ],
+  [SHEET_NAMES.JOURNALS]: [
+    'ID', '日期', '標題', '關聯標的代號', '心情/盤勢標籤', '心得內容', '更新時間',
   ],
 };
 
@@ -143,7 +156,7 @@ const TW_INDUSTRY_MAP = {
 // ============================================================================
 
 /**
- * 一鍵安全初始化 / 升級 7 個工作表：
+ * 一鍵安全初始化 / 升級 9 個工作表：
  * - 工作表不存在時：建立工作表並寫入完整表頭與預設通用範本。
  * - 工作表已存在時：僅檢查第一列表頭，向右補齊缺少的欄位，絕不清空或覆蓋現有資料。
  */
@@ -161,6 +174,8 @@ function setupSheets() {
     SHEET_NAMES.SECTORS,
     SHEET_NAMES.TRANSACTIONS,
     SHEET_NAMES.BENCHMARKS,
+    SHEET_NAMES.CASHFLOWS,
+    SHEET_NAMES.JOURNALS,
   ];
 
   const migrationLogs = [];
@@ -183,6 +198,8 @@ function setupSheets() {
   setupSectorsFormatting_(ss.getSheetByName(SHEET_NAMES.SECTORS));
   setupTransactionsFormatting_(ss.getSheetByName(SHEET_NAMES.TRANSACTIONS));
   setupDefaultBenchmarksIfEmpty_(ss.getSheetByName(SHEET_NAMES.BENCHMARKS));
+  setupCashflowsFormatting_(ss.getSheetByName(SHEET_NAMES.CASHFLOWS));
+  setupJournalsFormatting_(ss.getSheetByName(SHEET_NAMES.JOURNALS));
 
   // 自動移除完全空白的預設工作表（工作表1 / Sheet1）
   ['工作表1', 'Sheet1'].forEach((defaultName) => {
@@ -196,7 +213,7 @@ function setupSheets() {
   Logger.log('✅ setupSheets 安全建表與升級完成：' + (migrationLogs.length ? migrationLogs.join(' | ') : '所有欄位皆已最新'));
   return {
     ok: true,
-    message: '試算表安全建表/欄位升級完成（現有資料已完整保留）',
+    message: '試算表安全建表/欄位升級完成（9 個分頁已就緒，現有資料完整保留）',
     migrationLogs,
   };
 }
@@ -271,11 +288,12 @@ function setupHoldingsFormatting_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '成本均價', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '現價', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '漲跌幅%', maxRows, '0.00');
+  setColFormatIfPresent_(sheet, colMap, '合約乘數', maxRows, '#,##0.##');
+  setColFormatIfPresent_(sheet, colMap, '占用保證金', maxRows, '#,##0');
   setColFormatIfPresent_(sheet, colMap, '融資成數%', maxRows, '0.##');
   setColFormatIfPresent_(sheet, colMap, '融券成數%', maxRows, '0.##');
   setColFormatIfPresent_(sheet, colMap, '融資利率%', maxRows, '0.00');
   setColFormatIfPresent_(sheet, colMap, '建倉基數張數', maxRows, '#,##0.####');
-  setColFormatIfPresent_(sheet, colMap, '買進後最高價', maxRows, '#,##0.##');
 }
 
 function setupFundsExtras_(sheet) {
@@ -324,7 +342,7 @@ function setupDefaultStrategiesIfEmpty_(sheet) {
   const headers = getSheetHeaders_(sheet);
   const templates = [
     {
-      策略名稱: '無策略（純紀錄）',
+      策略名稱: '無策略',
       策略類型: 'none',
       初始基數設定: '',
       '網格間距%': '',
@@ -333,59 +351,10 @@ function setupDefaultStrategiesIfEmpty_(sheet) {
       '保本啟動獲利%': '',
       階梯移動停利JSON: '',
       買進前檢查項目JSON: '[]',
-      備註: '僅記錄買賣價格與損益，不產生任何智慧單提醒。',
+      備註: '僅記錄買賣價格與損益，不產生智慧單提醒。',
     },
     {
-      策略名稱: '長線存股／定期定額',
-      策略類型: 'dividend',
-      初始基數設定: '',
-      '網格間距%': '',
-      每階買賣張數: '',
-      '防守停損%': '',
-      '保本啟動獲利%': '',
-      階梯移動停利JSON: '',
-      買進前檢查項目JSON: JSON.stringify([
-        '確認公司產業競爭力與配息穩定度',
-        '確認為長期閒置資金且未過度槓桿',
-      ]),
-      備註: '長期持有領息與複利成長，買進前核對檢查清單即可，盤後不跳停損或網格提醒。',
-    },
-    {
-      策略名稱: '一般波段交易',
-      策略類型: 'swing',
-      初始基數設定: '',
-      '網格間距%': '',
-      每階買賣張數: '',
-      '防守停損%': 8,
-      '保本啟動獲利%': '',
-      階梯移動停利JSON: '[]',
-      買進前檢查項目JSON: JSON.stringify([
-        '確認大盤與族群位階順風',
-        '確認防守停損價與單筆最大虧損額',
-        '確認停利目標與風險報酬比',
-      ]),
-      備註: '通用波段交易範本，預設防守停損 8%，可依需求自行調整或新增移動停利。',
-    },
-    {
-      策略名稱: '趨勢移動停利',
-      策略類型: 'swing',
-      初始基數設定: '',
-      '網格間距%': '',
-      每階買賣張數: '',
-      '防守停損%': 10,
-      '保本啟動獲利%': 10,
-      階梯移動停利JSON: JSON.stringify([
-        { minProfitPct: 10, pullbackPct: 10 },
-      ]),
-      買進前檢查項目JSON: JSON.stringify([
-        '確認股價突破關鍵平台或趨勢轉強',
-        '確認成交量與法人買盤同步配合',
-        '設定初始 10% 停損與移動停利階梯',
-      ]),
-      備註: '趨勢波段範本：獲利達 10% 啟動保本與高點回檔 10% 移動停利，可自訂多段階梯。',
-    },
-    {
-      策略名稱: '網格分批（通用版）',
+      策略名稱: '存股策略',
       策略類型: 'grid',
       初始基數設定: '',
       '網格間距%': '',
@@ -394,16 +363,63 @@ function setupDefaultStrategiesIfEmpty_(sheet) {
       '保本啟動獲利%': '',
       階梯移動停利JSON: '',
       買進前檢查項目JSON: JSON.stringify([
-        '確認所屬產業處於相對低位階或輪動起漲區',
-        '確認分批資金總上限與可加碼階數',
-        '依網格間距設定券商雙向智慧單',
+        '確認所屬產業與資金輪動位階',
+        '確認分批資金上限與可加碼階數',
+        '依試算價格於券商設定雙向網格智慧單',
       ]),
-      備註: '通用存股網格範本：網格間距%、初始基數與每階買賣張數留白供個人於試算表或 APP 自訂。',
+      備註: '網格分批買賣策略（無停損），網格間距%與張數由個人依標的自行填寫。',
+    },
+    {
+      策略名稱: '波段策略',
+      策略類型: 'swing',
+      初始基數設定: '',
+      '網格間距%': '',
+      每階買賣張數: '',
+      '防守停損%': '',
+      '保本啟動獲利%': '',
+      階梯移動停利JSON: '[]',
+      買進前檢查項目JSON: JSON.stringify([
+        '確認大盤趨勢與族群強弱位階',
+        '確認防守停損點與單筆最大虧損承受度',
+        '確認保本門檻與階梯移動停利設定',
+      ]),
+      備註: '波段交易策略（無網格），停損%、保本%與階梯移動停利皆可於試算表或 APP 自訂。',
+    },
+    {
+      策略名稱: '長線存股',
+      策略類型: 'dividend',
+      初始基數設定: '',
+      '網格間距%': '',
+      每階買賣張數: '',
+      '防守停損%': '',
+      '保本啟動獲利%': '',
+      階梯移動停利JSON: '',
+      買進前檢查項目JSON: JSON.stringify([
+        '確認公司基本面競爭力與現金流穩定',
+        '確認為長期閒置資金且未過度槓桿',
+      ]),
+      備註: '長期持有領息與複利成長，買進前核對檢查清單即可，不跳停損或網格提醒。',
     },
   ];
 
   const matrix = templates.map((tpl) => headers.map((h) => (tpl[h] !== undefined ? tpl[h] : '')));
   sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
+}
+
+function setupCashflowsFormatting_(sheet) {
+  const colMap = getHeaderMap_(sheet);
+  const maxRows = Math.max(sheet.getMaxRows(), 500);
+  setColFormatIfPresent_(sheet, colMap, 'ID', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '日期', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '金額', maxRows, '#,##0');
+}
+
+function setupJournalsFormatting_(sheet) {
+  const colMap = getHeaderMap_(sheet);
+  const maxRows = Math.max(sheet.getMaxRows(), 500);
+  setColFormatIfPresent_(sheet, colMap, 'ID', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '日期', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '關聯標的代號', maxRows, '@');
 }
 
 function setupSectorsFormatting_(sheet) {
@@ -973,7 +989,7 @@ function fetchYahooBenchmarkStats_(symbol, market, logs) {
 /**
  * 每日排程主函式（建議設於晚上 19:00-20:00 及/或 清晨 06:00-07:00）：
  * 1. 更新 5_類股與成分股（全市場台股收盤價、當日/5日/20日漲跌幅、近21日收盤紀錄）
- * 2. 更新 1_持股明細（台美股現價、漲跌幅% 及「買進後最高價」）
+ * 2. 更新 1_持股明細（台美股現價與漲跌幅%）
  * 3. 更新 7_比較基準設定（Yahoo Finance 基準報酬%）
  * 4. 計算合併/台股/美股淨值、槓桿倍數、預估月利息與各自當月/當季/當年報酬%
  * 5. 寫入或覆蓋當日紀錄至 3_每日淨值紀錄
@@ -995,6 +1011,7 @@ function updateDailyPricesAndNAV() {
     const navSheet = ss.getSheetByName(SHEET_NAMES.NAV_HISTORY);
     const sectorsSheet = ss.getSheetByName(SHEET_NAMES.SECTORS);
     const benchSheet = ss.getSheetByName(SHEET_NAMES.BENCHMARKS);
+    const cashflowsSheet = ss.getSheetByName(SHEET_NAMES.CASHFLOWS);
 
     if (!holdingsSheet || !fundsSheet || !navSheet || !sectorsSheet || !benchSheet) {
       throw new Error('缺少必要工作表，請先執行 setupSheets() 完成建表與升級。');
@@ -1006,7 +1023,7 @@ function updateDailyPricesAndNAV() {
     // 步驟 2：批次更新 5_類股與成分股（只更新台股與近21日紀錄）
     const sectorsStat = updateSectorsTableBatch_(sectorsSheet, todayStr, twQuoteMap, logs);
 
-    // 步驟 3：批次更新 1_持股明細（含現價、漲跌幅% 及「買進後最高價」）
+    // 步驟 3：批次更新 1_持股明細（含現價與漲跌幅%）
     const holdingsStat = updateHoldingsTableBatch_(holdingsSheet, startedAt, twQuoteMap, logs);
 
     // 步驟 4：更新 7_比較基準設定（Yahoo Finance 月/季/年基準報酬）
@@ -1026,6 +1043,7 @@ function updateDailyPricesAndNAV() {
       todayStr,
       holdingsSheet,
       fundsSheet,
+      cashflowsSheet,
       existingNavRows,
       benchmarkRows,
       usdTwd,
@@ -1137,7 +1155,7 @@ function fetchAllTaiwanQuotes_(logs) {
 
 /**
  * 批次更新 1_持股明細（依表頭名稱動態定位，完整相容舊版與升級版欄位）
- * 同步更新：現價、漲跌幅%、買進後最高價、更新時間
+ * 同步更新：現價、漲跌幅%、更新時間
  */
 function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
   const lastRow = sheet.getLastRow();
@@ -1154,10 +1172,8 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
 
   const idxMarket = colMap['市場'];
   const idxSymbol = colMap['代號'];
-  const idxCost = colMap['成本均價'];
   const idxPrice = colMap['現價'];
   const idxChg = colMap['漲跌幅%'];
-  const idxHigh = colMap['買進後最高價'];
   const idxUpdated = colMap['更新時間'];
 
   if (idxMarket === undefined || idxSymbol === undefined || idxPrice === undefined) {
@@ -1177,29 +1193,23 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
 
     const oldPrice = parseNumber_(row[idxPrice]);
     const oldChg = idxChg !== undefined ? parseNumber_(row[idxChg]) : null;
-    const costAvg = idxCost !== undefined ? (parseNumber_(row[idxCost]) || 0) : 0;
-    const prevHigh = idxHigh !== undefined ? (parseNumber_(row[idxHigh]) || 0) : 0;
 
     if (isUSMarket_(rawMarket)) {
       const sym = normalizeSymbol_(rawSymbol, 'US');
       values[i][idxPrice] = `=GOOGLEFINANCE("${sym}", "price")`;
       if (idxChg !== undefined) values[i][idxChg] = `=GOOGLEFINANCE("${sym}", "changepct")`;
-      usChecks.push({ idx: i, sym, oldPrice, oldChg, costAvg, prevHigh, origPriceCell: rowF[idxPrice] || row[idxPrice] });
+      usChecks.push({ idx: i, sym, oldPrice, oldChg, origPriceCell: rowF[idxPrice] || row[idxPrice] });
     } else {
       const sym = normalizeSymbol_(rawSymbol, 'TW');
       const quote = twQuoteMap[sym];
       if (quote && isValidPositiveNumber_(quote.price)) {
         values[i][idxPrice] = quote.price;
         if (idxChg !== undefined) values[i][idxChg] = quote.changePct;
-        if (idxHigh !== undefined) values[i][idxHigh] = Math.max(prevHigh, quote.price, costAvg);
         if (idxUpdated !== undefined) values[i][idxUpdated] = timeValue;
         twUpdated++;
       } else {
         if (rowF[idxPrice]) values[i][idxPrice] = rowF[idxPrice];
         if (idxChg !== undefined && rowF[idxChg]) values[i][idxChg] = rowF[idxChg];
-        if (idxHigh !== undefined && isValidPositiveNumber_(oldPrice)) {
-          values[i][idxHigh] = Math.max(prevHigh, oldPrice, costAvg);
-        }
         fallbackKept++;
       }
     }
@@ -1223,13 +1233,6 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
           calcValues[item.idx][idxChg] = item.oldChg;
           needSecondWrite = true;
         }
-        if (idxHigh !== undefined) {
-          const nextHigh = Math.max(item.prevHigh, newPrice, item.costAvg);
-          if (nextHigh !== item.prevHigh) {
-            calcValues[item.idx][idxHigh] = nextHigh;
-            needSecondWrite = true;
-          }
-        }
         if (idxUpdated !== undefined) {
           calcValues[item.idx][idxUpdated] = timeValue;
           needSecondWrite = true;
@@ -1247,7 +1250,6 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
     }
 
     if (needSecondWrite) {
-      // 將已成功算出的公式保留為公式，失敗才還原為數值
       for (let k = 0; k < usChecks.length; k++) {
         const item = usChecks[k];
         const newPrice = parseNumber_(calcValues[item.idx][idxPrice]);
@@ -1257,7 +1259,6 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
             const newChg = parseNumber_(calcValues[item.idx][idxChg]);
             values[item.idx][idxChg] = newChg !== null ? `=GOOGLEFINANCE("${item.sym}", "changepct")` : (item.oldChg !== null ? item.oldChg : '');
           }
-          if (idxHigh !== undefined) values[item.idx][idxHigh] = calcValues[item.idx][idxHigh];
           if (idxUpdated !== undefined) values[item.idx][idxUpdated] = timeValue;
         }
       }
@@ -1428,49 +1429,78 @@ function getUsdTwdRate_(fundsSheet, logs) {
 }
 
 /**
- * 計算當日合併／台股／美股淨值、槓桿、預估月利息及各市場區間報酬率
+ * 計算當日全資產總淨值、台/美股淨值、槓桿倍數、預估月利息及各市場區間報酬率
+ * - 支援帳戶類型：證券戶 / 期貨保證金戶 / 銀行活存/外幣 / 貸款/負債
+ * - 支援交易類型：現股 / 融資 / 融券 / 權證 / 期貨 / 選擇權
+ * - 整合 8_資金收支流水 淨現金流調整
  */
 function calculateDailyNavRecord_(params) {
   const {
-    todayStr, holdingsSheet, fundsSheet,
+    todayStr, holdingsSheet, fundsSheet, cashflowsSheet,
     existingNavRows, benchmarkRows, usdTwd,
   } = params;
 
   const holdings = readSheetObjects_(holdingsSheet);
   const funds = readSheetObjects_(fundsSheet);
+  const cashflows = cashflowsSheet ? readSheetObjects_(cashflowsSheet) : [];
 
-  // 1. 統計 2_資金與槓桿（總本金含貸款、貸款金額、貸款利率%、累計已實現損益）
+  // 1. 統計 8_資金收支流水 各帳戶淨收支 (收入為正、支出為負)
+  const cashflowDeltaByAccount = {};
+  let totalCashflowDelta = 0;
+  cashflows.forEach((cf) => {
+    const acc = String(cf['帳戶名稱'] || '').trim();
+    const kind = String(cf['收支別'] || '支出').trim();
+    const amt = Math.abs(parseNumber_(cf['金額']) || 0);
+    const signed = kind === '收入' ? amt : -amt;
+    totalCashflowDelta += signed;
+    if (acc) {
+      cashflowDeltaByAccount[acc] = (cashflowDeltaByAccount[acc] || 0) + signed;
+    }
+  });
+
+  // 2. 統計 2_資金與槓桿（區分帳戶類型）
   let totalBrokerPrincipal = 0;
   let totalBrokerLoan = 0;
   let totalRealizedPnL = 0;
   let brokerLoanMonthlyInterest = 0;
 
   funds.forEach((f) => {
+    const accType = String(f['帳戶類型'] || '證券戶').trim();
     const p = parseNumber_(f['總本金含貸款']) || parseNumber_(f['投入總本金']) || 0;
     const loan = parseNumber_(f['貸款金額']) || 0;
     const rate = parseNumber_(f['貸款利率%']) || 0;
     const realized = parseNumber_(f['累計已實現損益']) || 0;
 
-    totalBrokerPrincipal += p;
-    totalBrokerLoan += loan;
-    totalRealizedPnL += realized;
-    if (loan > 0 && rate > 0) {
-      brokerLoanMonthlyInterest += (loan * (rate / 100)) / 12;
+    if (accType === '貸款/負債') {
+      const liabilityAmt = loan > 0 ? loan : p;
+      totalBrokerLoan += liabilityAmt;
+      if (liabilityAmt > 0 && rate > 0) {
+        brokerLoanMonthlyInterest += (liabilityAmt * (rate / 100)) / 12;
+      }
+    } else {
+      totalBrokerPrincipal += p;
+      totalBrokerLoan += loan;
+      totalRealizedPnL += realized;
+      if (loan > 0 && rate > 0) {
+        brokerLoanMonthlyInterest += (loan * (rate / 100)) / 12;
+      }
     }
   });
 
-  // 2. 統計 1_持股明細（區分台股 / 美股，並依融資成數與融券成數自動算出部位借款與保證金）
+  // 3. 統計 1_持股明細（區分台股/美股 與 現股/融資/融券/權證/期貨/選擇權）
   let twMarketValTwd = 0;
-  let twCostAllTwd = 0;
+  let twSpotWarrantCostTwd = 0;
   let twMarginDebtTwd = 0;
   let twMarginOwnTwd = 0;
   let twShortDepositTwd = 0;
-  let twShortValueTwd = 0;
-  let twPledgeValueTwd = 0;
+  let twShortPnlTwd = 0;
+  let twDerivMarginTwd = 0;
+  let twDerivPnlTwd = 0;
 
   let usMarketValUsd = 0;
   let usCostAllUsd = 0;
-  let usUnrealizedPnlUsd = 0;
+  let usDerivMarginUsd = 0;
+  let usDerivPnlUsd = 0;
 
   let totalExposureTwd = 0;
   let marginMonthlyInterest = 0;
@@ -1483,68 +1513,71 @@ function calculateDailyNavRecord_(params) {
     const price = parseNumber_(h['現價']) || cost;
     const tradeType = String(h['交易類型'] || '現股').trim();
 
+    if (tradeType === '期貨' || tradeType === '選擇權') {
+      const dir = String(h['方向'] || '做多/買方').trim();
+      const isShortDir = dir.indexOf('空') !== -1 || dir.indexOf('賣') !== -1;
+      const mult = parseNumber_(h['合約乘數']) || 1;
+      const occMargin = parseNumber_(h['占用保證金']) || 0;
+      const pnl = (isShortDir ? (cost - price) : (price - cost)) * shares * mult;
+      const notionalTwd = price * shares * mult * fx;
+
+      totalExposureTwd += notionalTwd;
+      if (isUS) {
+        usDerivMarginUsd += occMargin;
+        usDerivPnlUsd += pnl;
+      } else {
+        twDerivMarginTwd += occMargin;
+        twDerivPnlTwd += pnl;
+      }
+      return;
+    }
+
     const marginRatio = parseNumber_(h['融資成數%']) !== null ? parseNumber_(h['融資成數%']) : 60;
     const shortRatio = parseNumber_(h['融券成數%']) !== null ? parseNumber_(h['融券成數%']) : 90;
     const marginRate = parseNumber_(h['融資利率%']) || 0;
 
     const costBasis = shares * cost;
     const marketValue = shares * price;
-    const marketValueTwd = marketValue * fx;
-
-    totalExposureTwd += marketValueTwd;
+    totalExposureTwd += marketValue * fx;
 
     if (isUS) {
       usMarketValUsd += marketValue;
       usCostAllUsd += costBasis;
-      usUnrealizedPnlUsd += tradeType === '融券' ? (costBasis - marketValue) : (marketValue - costBasis);
     } else {
       if (tradeType === '融券') {
         const deposit = costBasis * (shortRatio / 100);
         twShortDepositTwd += deposit;
-        twShortValueTwd += marketValue;
-        twCostAllTwd += costBasis;
+        twShortPnlTwd += (costBasis - marketValue);
       } else if (tradeType === '融資') {
         const debt = costBasis * (marginRatio / 100);
         twMarginDebtTwd += debt;
         twMarginOwnTwd += (costBasis - debt);
         twMarketValTwd += marketValue;
-        twCostAllTwd += costBasis;
         if (debt > 0 && marginRate > 0) {
           marginMonthlyInterest += (debt * (marginRate / 100)) / 12;
         }
       } else {
+        // 現股 / 權證
         twMarketValTwd += marketValue;
-        twCostAllTwd += costBasis;
-        if (tradeType === '質押') {
-          twPledgeValueTwd += marketValue;
-        }
+        twSpotWarrantCostTwd += costBasis;
       }
     }
   });
 
-  // 3. 混合口徑計算可用現金與各自淨值
-  const spotAndPledgeCostTwd = twCostAllTwd - (twMarginDebtTwd + twMarginOwnTwd) - (twShortDepositTwd > 0 ? twCostAllTwd - twMarginDebtTwd - twMarginOwnTwd : 0);
-  // 精確計算：非融資/非融券部位投入成本 = twCostAllTwd - (融資部位全額成本) - (融券部位全額成本)
-  let twSpotPledgeCostTwd = 0;
-  holdings.forEach((h) => {
-    if (isUSMarket_(h['市場'])) return;
-    const tradeType = String(h['交易類型'] || '現股').trim();
-    if (tradeType !== '融資' && tradeType !== '融券') {
-      twSpotPledgeCostTwd += Math.abs(parseNumber_(h['股數']) || 0) * (parseNumber_(h['成本均價']) || 0);
-    }
-  });
-
+  // 4. 全資產可用現金與淨值結算
   const usCostTwd = usCostAllUsd * usdTwd;
-  const availableCashTwd = totalBrokerPrincipal + totalRealizedPnL - twSpotPledgeCostTwd - usCostTwd - twMarginOwnTwd - twShortDepositTwd;
+  const usDerivMarginTwd = usDerivMarginUsd * usdTwd;
+  const availableCashTwd = totalBrokerPrincipal + totalRealizedPnL + totalCashflowDelta
+    - twSpotWarrantCostTwd - usCostTwd - twMarginOwnTwd - twShortDepositTwd - twDerivMarginTwd - usDerivMarginTwd;
 
-  // 合併總淨值 = 全部多頭市值(TWD) + 可用現金(TWD) + 融券保證金 + 融券未實現損益 - 融資總額 - 券商總貸款金額
-  // 等價簡化：總淨值 = (所有多頭市值TWD - 融資負債 + 融券保證金 + 融券損益 + 可用現金TWD) - 貸款金額
-  const twShortPnlTwd = (twShortDepositTwd > 0 ? (twCostAllTwd - twSpotPledgeCostTwd - twMarginDebtTwd - twMarginOwnTwd) : 0) - twShortValueTwd;
-  const usNetUsd = roundTo_(usMarketValUsd, 2);
+  const usNetUsd = roundTo_(usMarketValUsd + usDerivMarginUsd + usDerivPnlUsd, 2);
   const usNetTwd = roundTo_(usNetUsd * usdTwd, 0);
 
   const combinedNavTwd = roundTo_(
-    (twMarketValTwd - twMarginDebtTwd + twShortDepositTwd + twShortPnlTwd) + usNetTwd + availableCashTwd - totalBrokerLoan,
+    (twMarketValTwd - twMarginDebtTwd + twShortDepositTwd + twShortPnlTwd + twDerivMarginTwd + twDerivPnlTwd)
+    + usNetTwd
+    + availableCashTwd
+    - totalBrokerLoan,
     0
   );
   const twNetTwd = roundTo_(combinedNavTwd - usNetTwd, 0);
@@ -1554,7 +1587,7 @@ function calculateDailyNavRecord_(params) {
   const leverageRatio = combinedNavTwd > 0 ? roundTo_(roundedExposure / combinedNavTwd, 2) : 0;
   const estMonthlyInterest = roundTo_(brokerLoanMonthlyInterest + marginMonthlyInterest, 0);
 
-  // 4. 計算台股 / 美股各自當月、當季、當年報酬%
+  // 5. 計算台股 / 美股各自當月、當季、當年報酬%
   const year = todayStr.slice(0, 4);
   const month = Number(todayStr.slice(5, 7));
   const monthStart = `${year}-${pad2_(month)}-01`;
@@ -1751,6 +1784,8 @@ function getDashboardData_() {
     strategies: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.STRATEGIES)),
     transactions: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.TRANSACTIONS)),
     benchmarks: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.BENCHMARKS)),
+    cashflows: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.CASHFLOWS)),
+    journals: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.JOURNALS)),
     stockLookup,
     meta: {
       usdTwd: roundTo_(usdTwd, 4),
@@ -1946,11 +1981,15 @@ function finalizeReturnAccumulator_(acc) {
 
 /**
  * HTTP POST 入口（前端需用 Content-Type: text/plain;charset=utf-8 送出 JSON）
- * 支援通用 CRUD（create/update/delete/batchUpsert）與交易連動指令：
+ * 支援通用 CRUD（create/update/delete/batchUpsert）與原子操作：
  * - operation: "sellHolding"       賣出平倉並寫入 6_交易紀錄、累加至 2_資金與槓桿「累計已實現損益」
  * - operation: "deleteTransaction" 刪除 6_交易紀錄（revertPnL: true 時同步扣回累計已實現損益）
  * - operation: "saveBenchmark"     新增/更新 7_比較基準設定 並立即執行 Yahoo Finance 歷史回補
  * - operation: "deleteBenchmark"   刪除 7_比較基準設定 指定基準
+ * - operation: "saveCashflow"      新增/更新 8_資金收支流水
+ * - operation: "deleteCashflow"    刪除 8_資金收支流水
+ * - operation: "saveJournal"       新增/更新 9_心得覆盤紀錄
+ * - operation: "deleteJournal"     刪除 9_心得覆盤紀錄
  */
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -1973,6 +2012,14 @@ function doPost(e) {
       result = handleSaveBenchmark_(ss, body);
     } else if (opLower === 'deletebenchmark') {
       result = handleDeleteBenchmark_(ss, body);
+    } else if (opLower === 'savecashflow') {
+      result = handleSaveCashflow_(ss, body);
+    } else if (opLower === 'deletecashflow') {
+      result = handleDeleteCashflow_(ss, body);
+    } else if (opLower === 'savejournal') {
+      result = handleSaveJournal_(ss, body);
+    } else if (opLower === 'deletejournal') {
+      result = handleDeleteJournal_(ss, body);
     } else {
       const sheetName = SHEET_ALIAS_MAP[String(body.sheet || '').trim()];
       const editableSheets = [
@@ -1982,6 +2029,8 @@ function doPost(e) {
         SHEET_NAMES.SECTORS,
         SHEET_NAMES.TRANSACTIONS,
         SHEET_NAMES.BENCHMARKS,
+        SHEET_NAMES.CASHFLOWS,
+        SHEET_NAMES.JOURNALS,
       ];
 
       if (!sheetName || editableSheets.indexOf(sheetName) === -1) {
@@ -2065,21 +2114,30 @@ function handleSellHolding_(ss, body) {
   const usdTwd = isUS ? getUsdTwdRate_(fundsSheet, []) : 1;
   const fx = isUS ? usdTwd : 1;
   const tradeType = String(h['交易類型'] || '現股').trim();
+  const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
+  const dir = String(h['方向'] || '做多/買方').trim();
+  const isShort = tradeType === '融券' || (isDeriv && (dir.indexOf('空') !== -1 || dir.indexOf('賣') !== -1));
+  const multiplier = isDeriv ? (parseNumber_(h['合約乘數']) || 1) : 1;
 
-  const grossPnL = tradeType === '融券'
-    ? (costAvg - sellPrice) * sellShares * fx
-    : (sellPrice - costAvg) * sellShares * fx;
+  const grossPnL = isShort
+    ? (costAvg - sellPrice) * sellShares * multiplier * fx
+    : (sellPrice - costAvg) * sellShares * multiplier * fx;
   const realizedPnLTwd = roundTo_(grossPnL - feeAndTax, 0);
 
-  // 1. 更新或刪除 1_持股明細
+  // 1. 更新或刪除 1_持股明細（部分平倉若為衍生性商品同步按比例縮減占用保證金）
   const remainingShares = roundTo_(currentShares - sellShares, 4);
   if (remainingShares <= 0.0001) {
     holdingsSheet.deleteRow(targetRowIndex);
   } else {
-    updateRowByObject_(holdingsSheet, targetRowIndex, {
+    const patch = {
       股數: remainingShares,
       更新時間: getNowDateTimeString_(),
-    });
+    };
+    const oldOccMargin = parseNumber_(h['占用保證金']) || 0;
+    if (isDeriv && oldOccMargin > 0 && currentShares > 0) {
+      patch['占用保證金'] = roundTo_(oldOccMargin * (remainingShares / currentShares), 0);
+    }
+    updateRowByObject_(holdingsSheet, targetRowIndex, patch);
   }
 
   // 2. 寫入 6_交易紀錄
@@ -2091,7 +2149,7 @@ function handleSellHolding_(ss, body) {
     市場: isUS ? 'US' : 'TW',
     代號: h['代號'],
     名稱: h['名稱'],
-    買賣別: tradeType === '融券' ? '回補' : '賣出',
+    買賣別: isShort ? '平倉/回補' : '賣出',
     交易類型: tradeType,
     股數: sellShares,
     成交價: sellPrice,
@@ -2189,6 +2247,46 @@ function handleDeleteBenchmark_(ss, body) {
   const sheet = ss.getSheetByName(SHEET_NAMES.BENCHMARKS);
   if (!sheet) throw new Error(`找不到分頁 ${SHEET_NAMES.BENCHMARKS}`);
   return handleDeleteRow_(sheet, SHEET_NAMES.BENCHMARKS, body);
+}
+
+/**
+ * 8_資金收支流水：新增或更新一筆收支
+ */
+function handleSaveCashflow_(ss, body) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.CASHFLOWS) || ss.insertSheet(SHEET_NAMES.CASHFLOWS);
+  ensureSheetColumnsSafely_(sheet, HEADERS[SHEET_NAMES.CASHFLOWS]);
+  const data = body.data || {};
+  const id = String(body.id || data['ID'] || '').trim();
+  if (id || body.rowIndex) {
+    return handleUpdateRow_(sheet, SHEET_NAMES.CASHFLOWS, Object.assign({}, body, { id }));
+  }
+  return handleCreateRow_(sheet, SHEET_NAMES.CASHFLOWS, data);
+}
+
+function handleDeleteCashflow_(ss, body) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.CASHFLOWS);
+  if (!sheet) throw new Error(`找不到分頁 ${SHEET_NAMES.CASHFLOWS}`);
+  return handleDeleteRow_(sheet, SHEET_NAMES.CASHFLOWS, body);
+}
+
+/**
+ * 9_心得覆盤紀錄：新增或更新一筆覆盤筆記
+ */
+function handleSaveJournal_(ss, body) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.JOURNALS) || ss.insertSheet(SHEET_NAMES.JOURNALS);
+  ensureSheetColumnsSafely_(sheet, HEADERS[SHEET_NAMES.JOURNALS]);
+  const data = body.data || {};
+  const id = String(body.id || data['ID'] || '').trim();
+  if (id || body.rowIndex) {
+    return handleUpdateRow_(sheet, SHEET_NAMES.JOURNALS, Object.assign({}, body, { id }));
+  }
+  return handleCreateRow_(sheet, SHEET_NAMES.JOURNALS, data);
+}
+
+function handleDeleteJournal_(ss, body) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.JOURNALS);
+  if (!sheet) throw new Error(`找不到分頁 ${SHEET_NAMES.JOURNALS}`);
+  return handleDeleteRow_(sheet, SHEET_NAMES.JOURNALS, body);
 }
 
 
@@ -2375,6 +2473,8 @@ function getSheetPrimaryKeyField_(sheetName) {
     [SHEET_NAMES.SECTORS]: '代號',
     [SHEET_NAMES.TRANSACTIONS]: 'ID',
     [SHEET_NAMES.BENCHMARKS]: '代號',
+    [SHEET_NAMES.CASHFLOWS]: 'ID',
+    [SHEET_NAMES.JOURNALS]: 'ID',
   };
   return map[sheetName];
 }
@@ -2407,12 +2507,6 @@ function normalizeWriteData_(sheetName, rawData, isCreate) {
     if (data['代號'] !== undefined) {
       data['代號'] = String(data['代號']).trim().toUpperCase();
     }
-    const cost = parseNumber_(data['成本均價']) || 0;
-    const price = parseNumber_(data['現價']) || cost;
-    const prevHigh = parseNumber_(data['買進後最高價']) || 0;
-    if (isCreate || !prevHigh) {
-      data['買進後最高價'] = Math.max(prevHigh, price, cost) || '';
-    }
     if (data['智慧單參數JSON'] !== undefined && typeof data['智慧單參數JSON'] !== 'string') {
       data['智慧單參數JSON'] = JSON.stringify(data['智慧單參數JSON']);
     }
@@ -2444,6 +2538,24 @@ function normalizeWriteData_(sheetName, rawData, isCreate) {
     if (isCreate && !String(data['ID'] || '').trim()) {
       data['ID'] = 'T-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
     }
+  }
+
+  if (sheetName === SHEET_NAMES.CASHFLOWS) {
+    if (isCreate && !String(data['ID'] || '').trim()) {
+      data['ID'] = 'C-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
+    }
+    if (!data['日期']) data['日期'] = getTodayString_();
+  }
+
+  if (sheetName === SHEET_NAMES.JOURNALS) {
+    if (isCreate && !String(data['ID'] || '').trim()) {
+      data['ID'] = 'J-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
+    }
+    if (!data['日期']) data['日期'] = getTodayString_();
+    if (data['關聯標的代號'] !== undefined) {
+      data['關聯標的代號'] = String(data['關聯標的代號']).trim().toUpperCase();
+    }
+    data['更新時間'] = getNowDateTimeString_();
   }
 
   return data;
