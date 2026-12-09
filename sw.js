@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stp-shell-v1';
+const CACHE_NAME = 'stp-shell-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -34,7 +34,6 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Bypass SW cache for GAS API endpoints so localStorage SWR handles API caching cleanly
   if (
     url.hostname.includes('script.google.com') ||
     url.hostname.includes('script.googleusercontent.com')
@@ -42,7 +41,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Only handle same-origin app shell requests
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(

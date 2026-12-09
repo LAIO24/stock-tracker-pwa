@@ -273,12 +273,27 @@ textarea {
 }
 
 /* ==================== 膠囊篩選列 & 分段按鈕 ==================== */
+.dashboard-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.subtab-bar-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
 .pill-scroll-row {
   display: flex;
   align-items: center;
   gap: 8px;
   overflow-x: auto;
-  padding: 2px 0 10px;
+  padding: 2px 0 4px;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -314,6 +329,7 @@ textarea {
 
 .segmented-row {
   display: inline-flex;
+  align-self: flex-start;
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -331,6 +347,7 @@ textarea {
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .seg-btn.active {
@@ -473,7 +490,7 @@ textarea {
 
 .hero-value {
   margin: 4px 0 6px;
-  font-size: 29px;
+  font-size: 28px;
   font-weight: 800;
   letter-spacing: -0.02em;
   line-height: 1.15;
@@ -498,19 +515,9 @@ textarea {
   flex-shrink: 0;
 }
 
-.leverage-pill.is-safe {
-  border-color: rgba(56, 189, 248, 0.35);
-}
-
-.leverage-pill.is-warn {
-  border-color: rgba(245, 158, 11, 0.5);
-  background: var(--warn-bg);
-}
-
-.leverage-pill.is-high {
-  border-color: rgba(249, 115, 22, 0.6);
-  background: var(--danger-bg);
-}
+.leverage-pill.is-safe { border-color: rgba(56, 189, 248, 0.35); }
+.leverage-pill.is-warn { border-color: rgba(245, 158, 11, 0.5); background: var(--warn-bg); }
+.leverage-pill.is-high { border-color: rgba(249, 115, 22, 0.6); background: var(--danger-bg); }
 
 .leverage-num {
   font-size: 20px;
@@ -579,24 +586,30 @@ textarea {
 /* 報酬率對比大盤 */
 .period-compare-group {
   margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.08);
 }
 
 .period-compare-group:last-child {
   margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
 }
 
 .period-compare-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 6px;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 7px;
   font-size: 13px;
   font-weight: 700;
 }
 
 .bar-row {
   display: grid;
-  grid-template-columns: 62px 1fr 58px;
+  grid-template-columns: 82px 1fr 58px;
   align-items: center;
   gap: 8px;
   margin-bottom: 5px;
@@ -606,6 +619,8 @@ textarea {
 .bar-label {
   color: var(--text-secondary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bar-track {
@@ -624,6 +639,7 @@ textarea {
 
 .bar-fill.is-up { background: linear-gradient(90deg, #dc2626, #f87171); }
 .bar-fill.is-down { background: linear-gradient(90deg, #16a34a, #4ade80); }
+.bar-fill.is-us { background: linear-gradient(90deg, #6366f1, #818cf8); }
 .bar-fill.is-bench { background: linear-gradient(90deg, #334155, #64748b); }
 
 .bar-val {
@@ -772,6 +788,17 @@ textarea {
   font-size: 12px;
 }
 
+.fund-auto-strip {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.14);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
 .fund-metric-label {
   color: var(--text-muted);
   font-size: 11px;
@@ -882,6 +909,49 @@ textarea {
 .holding-actions {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ==================== 自動完成下拉選單 ==================== */
+.autocomplete-wrap {
+  position: relative;
+}
+
+.autocomplete-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  margin-top: 4px;
+  max-height: 190px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  z-index: 95;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+}
+
+.autocomplete-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 8px 11px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.autocomplete-item:last-child {
+  border-bottom: none;
+}
+
+.autocomplete-item:hover {
+  background: rgba(56, 189, 248, 0.14);
 }
 
 /* ==================== 分頁三：策略檢查表與智慧單 ==================== */
@@ -970,6 +1040,25 @@ textarea {
   margin-top: 2px;
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.tier-table {
+  margin-top: 10px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.2);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tier-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(11, 19, 32, 0.55);
 }
 
 .calc-actions-row {
@@ -1074,7 +1163,7 @@ textarea {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 2px;
+  margin-top: 6px;
 }
 
 .sector-summary-text {
@@ -1283,7 +1372,7 @@ textarea {
 
 textarea.input-control {
   resize: vertical;
-  min-height: 60px;
+  min-height: 58px;
 }
 
 .form-grid-2 {
@@ -1315,6 +1404,12 @@ textarea.input-control {
   background: var(--down-bg);
   color: var(--down-soft);
   border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.status-banner.is-info {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border: 1px solid rgba(56, 189, 248, 0.35);
 }
 
 .status-banner.is-err {
@@ -1486,6 +1581,12 @@ textarea.input-control {
 @media (min-width: 640px) {
   .btn-label-desktop {
     display: inline;
+  }
+
+  .dashboard-filter-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
   }
 
   .kpi-grid {
