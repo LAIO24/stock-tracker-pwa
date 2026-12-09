@@ -1,11 +1,10 @@
-const CACHE_NAME = 'stp-shell-v3';
+const CACHE_NAME = 'stp-shell-v4';
 const APP_SHELL = [
-  './',
-  './index.html',
-  './styles.css',
-  './app.js',
-  './manifest.json',
-  './icon.svg',
+  '/',
+  '/styles.css',
+  '/app.js',
+  '/manifest.json',
+  '/icon.svg',
 ];
 
 self.addEventListener('install', (event) => {
@@ -43,17 +42,24 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin !== self.location.origin) return;
 
+  if (url.pathname.toLowerCase().endsWith('/index.html')) {
+    return;
+  }
+
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((response) => {
-          if (response && response.ok) {
+          if (response && response.redirected && request.mode === 'navigate') {
+            return Response.redirect(response.url, 302);
+          }
+          if (response && response.ok && !response.redirected) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
           return response;
         })
-        .catch(() => cached);
+        .catch(() => cached || (request.mode === 'navigate' ? caches.match('/') : undefined));
 
       return cached || networkFetch;
     })
