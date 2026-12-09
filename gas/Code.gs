@@ -97,44 +97,44 @@ const PROP_KEYS = {
   LAST_UPDATE_SUMMARY: 'LAST_UPDATE_SUMMARY',
 };
 
-// 證交所/櫃買中心產業代碼對應表（大分類 + 細項分類）
+// 證交所/櫃買中心產業代碼預設對應表（大分類 + 細項分類，作為關鍵字細分之基準與備援）
 const TW_INDUSTRY_MAP = {
-  '01': { major: '傳產原物料', sub: '水泥工業' },
-  '02': { major: '民生消費', sub: '食品工業' },
-  '03': { major: '傳產原物料', sub: '塑膠工業' },
-  '04': { major: '傳產原物料', sub: '紡織纖維' },
-  '05': { major: '重電機械', sub: '電機機械' },
-  '06': { major: '重電機械', sub: '電器電纜' },
-  '08': { major: '傳產原物料', sub: '玻璃陶瓷' },
-  '09': { major: '傳產原物料', sub: '造紙工業' },
-  '10': { major: '傳產原物料', sub: '鋼鐵工業' },
-  '11': { major: '傳產原物料', sub: '橡膠工業' },
-  '12': { major: '汽車運輸', sub: '汽車工業' },
-  '14': { major: '營建內需', sub: '建材營造' },
-  '15': { major: '汽車運輸', sub: '航運業' },
-  '16': { major: '民生消費', sub: '觀光餐旅' },
-  '17': { major: '金融保險', sub: '金融保險' },
-  '18': { major: '民生消費', sub: '貿易百貨' },
-  '19': { major: '綜合其他', sub: '綜合' },
-  '20': { major: '綜合其他', sub: '其他業' },
-  '21': { major: '傳產原物料', sub: '化學工業' },
-  '22': { major: '生技醫療', sub: '生技醫療' },
-  '23': { major: '重電機械', sub: '油電燃氣' },
+  '01': { major: '傳產', sub: '水泥工業' },
+  '02': { major: '傳產', sub: '食品工業' },
+  '03': { major: '傳產', sub: '塑膠工業' },
+  '04': { major: '傳產', sub: '紡織纖維' },
+  '05': { major: '傳產', sub: '電機機械' },
+  '06': { major: '傳產', sub: '電器電纜' },
+  '08': { major: '傳產', sub: '玻璃陶瓷' },
+  '09': { major: '傳產', sub: '造紙工業' },
+  '10': { major: '傳產', sub: '鋼鐵工業' },
+  '11': { major: '傳產', sub: '橡膠工業' },
+  '12': { major: '傳產', sub: '汽車工業' },
+  '14': { major: '傳產', sub: '建材營造' },
+  '15': { major: '傳產', sub: '航運業' },
+  '16': { major: '傳產', sub: '觀光餐旅' },
+  '17': { major: '金融', sub: '金融保險' },
+  '18': { major: '傳產', sub: '貿易百貨' },
+  '19': { major: '傳產', sub: '綜合' },
+  '20': { major: '傳產', sub: '其他業' },
+  '21': { major: '傳產', sub: '化學工業' },
+  '22': { major: '傳產', sub: '生技醫療' },
+  '23': { major: '傳產', sub: '油電燃氣' },
   '24': { major: '電子上游', sub: '半導體' },
-  '25': { major: '電子中游', sub: '電腦及週邊設備' },
-  '26': { major: '電子上游', sub: '光電業' },
-  '27': { major: '通訊網路', sub: '通信網路' },
+  '25': { major: '電子下游', sub: '電腦及週邊設備' },
+  '26': { major: '網通光電', sub: '光電業' },
+  '27': { major: '網通光電', sub: '通信網路' },
   '28': { major: '電子上游', sub: '電子零組件' },
   '29': { major: '電子下游', sub: '電子通路' },
-  '30': { major: '軟體數位', sub: '資訊服務' },
+  '30': { major: '電子下游', sub: '資訊服務' },
   '31': { major: '電子下游', sub: '其他電子' },
-  '32': { major: '軟體數位', sub: '文化創意' },
-  '33': { major: '民生消費', sub: '農業科技' },
-  '34': { major: '電子中游', sub: '電子商務' },
-  '35': { major: '綠能環保', sub: '綠能環保' },
-  '36': { major: '軟體數位', sub: '數位雲端' },
-  '37': { major: '民生消費', sub: '運動休閒' },
-  '38': { major: '營建內需', sub: '居家生活' },
+  '32': { major: '傳產', sub: '文化創意' },
+  '33': { major: '傳產', sub: '農業科技' },
+  '34': { major: '電子下游', sub: '電子商務' },
+  '35': { major: '傳產', sub: '綠能環保' },
+  '36': { major: '電子下游', sub: '數位雲端' },
+  '37': { major: '傳產', sub: '運動休閒' },
+  '38': { major: '傳產', sub: '居家生活' },
 };
 
 
@@ -510,14 +510,14 @@ function importAllTaiwanStocks() {
         const quote = twQuoteMap[code] || null;
         const prev = existingByCode[code] || null;
 
-        const isLocked = prev
-          ? (prev['手動鎖定分類'] === true || String(prev['手動鎖定分類']).toUpperCase() === 'TRUE')
-          : false;
-
-        const defaultCat = resolveIndustryCategory_(code, meta.industryCode);
-        const majorCategory = isLocked && prev['大分類'] ? prev['大分類'] : (prev && prev['大分類'] && !meta.industryCode ? prev['大分類'] : defaultCat.major);
-        const subCategory = isLocked && prev['細項分類'] ? prev['細項分類'] : (prev && prev['細項分類'] && !meta.industryCode ? prev['細項分類'] : defaultCat.sub);
+        const rawLockVal = prev ? prev['手動鎖定分類'] : false;
+        const isLocked = isManualCategoryLocked_(rawLockVal);
         const stockName = (meta.name || (quote && quote.name) || (prev && prev['名稱']) || '').trim();
+        const biz = (meta.biz || '').trim();
+
+        const autoCat = resolveIndustryCategory_(code, meta.industryCode, stockName, biz);
+        const majorCategory = isLocked && prev['大分類'] ? prev['大分類'] : autoCat.major;
+        const subCategory = isLocked && prev['細項分類'] ? prev['細項分類'] : autoCat.sub;
 
         if (!stockName && !quote) return;
 
@@ -551,7 +551,7 @@ function importAllTaiwanStocks() {
           '5日漲跌幅%': chg5d !== null ? chg5d : '',
           '20日漲跌幅%': chg20d !== null ? chg20d : '',
           近21日收盤紀錄: hist21,
-          手動鎖定分類: isLocked,
+          手動鎖定分類: isLocked ? rawLockVal : false,
           最後更新日: updatedAt,
         };
 
@@ -593,7 +593,7 @@ function importAllTaiwanStocks() {
 }
 
 /**
- * 抓取上市 (t187ap03_L) 與上櫃 (mopsfin_t187ap03_O) 公司簡稱與產業代碼
+ * 抓取上市 (t187ap03_L) 與上櫃 (mopsfin_t187ap03_O) 公司簡稱、產業代碼與主要經營業務
  */
 function fetchTaiwanIndustryMetadata_(logs) {
   const map = {};
@@ -612,9 +612,12 @@ function fetchTaiwanIndustryMetadata_(logs) {
           const item = list[i];
           const code = normalizeSymbol_(item['公司代號'], 'TW');
           if (!code) continue;
+          const rawInd = String(item['產業別'] || '').trim();
+          const indNum = Number(rawInd);
           map[code] = {
             name: String(item['公司簡稱'] || item['公司名稱'] || '').trim(),
-            industryCode: pad2_(Number(String(item['產業別'] || '').trim())),
+            biz: String(item['主要經營業務'] || '').trim(),
+            industryCode: rawInd && Number.isFinite(indNum) ? pad2_(indNum) : '',
           };
         }
       }
@@ -630,11 +633,14 @@ function fetchTaiwanIndustryMetadata_(logs) {
       if (Array.isArray(list)) {
         for (let i = 0; i < list.length; i++) {
           const item = list[i];
-          const code = normalizeSymbol_(item.SecuritiesCompanyCode, 'TW');
+          const code = normalizeSymbol_(item.SecuritiesCompanyCode || item['公司代號'], 'TW');
           if (!code) continue;
+          const rawInd = String(item.SecuritiesIndustryCode || item['產業別'] || '').trim();
+          const indNum = Number(rawInd);
           map[code] = {
-            name: String(item.CompanyAbbreviation || item.CompanyName || '').trim(),
-            industryCode: pad2_(Number(String(item.SecuritiesIndustryCode || '').trim())),
+            name: String(item.CompanyAbbreviation || item['公司簡稱'] || item.CompanyName || '').trim(),
+            biz: String(item.MainBusiness || item['主要經營業務'] || '').trim(),
+            industryCode: rawInd && Number.isFinite(indNum) ? pad2_(indNum) : '',
           };
         }
       }
@@ -652,13 +658,159 @@ function isTaiwanStockOrEtfCode_(code) {
   return /^00\d{2,4}[A-Z]?$/.test(code) || /^[1-9]\d{3}$/.test(code);
 }
 
-function resolveIndustryCategory_(code, industryCode) {
+/**
+ * 判斷「手動鎖定分類」是否有填入有效鎖定值（任何非空白且非 FALSE/0/N/否 之值皆視為鎖定）
+ */
+function isManualCategoryLocked_(val) {
+  if (val === true) return true;
+  if (val === false || val === null || val === undefined) return false;
+  const s = String(val).trim().toUpperCase();
+  return s !== '' && s !== 'FALSE' && s !== '0' && s !== 'N' && s !== 'NO' && s !== '否';
+}
+
+function resolveIndustryCategory_(code, industryCode, name, biz) {
   if (/^00\d{2,4}[A-Z]?$/.test(code)) {
-    return { major: '台股ETF', sub: '台股ETF' };
+    return classifyTaiwanEtf_(code, name, biz);
   }
-  const hit = TW_INDUSTRY_MAP[industryCode];
-  if (hit) return hit;
-  return { major: '綜合其他', sub: '未分類' };
+  return classifyDetailedSubSectors(industryCode, name || '', biz || '');
+}
+
+function classifyTaiwanEtf_(code, name, biz) {
+  const text = `${name || ''} ${biz || ''}`;
+  if (/債|美債|公債|投資級|投資等級|金融債|非投等|高收益|國庫券/i.test(text) || /B$/i.test(code)) {
+    return { major: 'ETF', sub: 'ETF-債券型' };
+  }
+  if (/高股息|高息|股息|優息|息收|永續高息|低波/i.test(text)) {
+    return { major: 'ETF', sub: 'ETF-高股息' };
+  }
+  if (/正2|反1|槓桿|反向|2X/i.test(text) || /[LR]$/i.test(code)) {
+    return { major: 'ETF', sub: 'ETF-槓桿與反向' };
+  }
+  if (/半導體|AI|科技|5G|電動車|生技|綠能|金融|不動產|REIT/i.test(text)) {
+    return { major: 'ETF', sub: 'ETF-產業主題型' };
+  }
+  return { major: 'ETF', sub: 'ETF-市值與大盤型' };
+}
+
+/**
+ * 依【官方產業代碼 ＋ 公司簡稱 ＋ 主要經營業務關鍵字】自動細分 50+ 供應鏈次產業
+ * - 支援多標籤：同時命中多項關鍵字時以逗號 ", " 串接
+ * - 未命中關鍵字時自動保留原中文產業名稱
+ */
+function classifyDetailedSubSectors(indCode, name, biz) {
+  const code = indCode ? pad2_(Number(indCode)) : '';
+  const safeName = String(name || '').trim();
+  const safeBiz = String(biz || '').trim();
+  const text = `${safeName} ${safeBiz}`;
+  const baseCat = TW_INDUSTRY_MAP[code] || { major: '傳產', sub: '其他業' };
+
+  const tags = [];
+  const addTag = (label) => {
+    if (label && tags.indexOf(label) === -1) tags.push(label);
+  };
+
+  // --- 1. 半導體業 (24) -> 電子上游 ---
+  if (code === '24') {
+    if (/記憶體|DRAM|NAND|Flash|快閃/i.test(text)) addTag('電子上游-記憶體');
+    if (/晶圓代工|晶圓製造|砷化鎵|磊晶/i.test(text)) addTag('電子上游-晶圓代工');
+    if (/封裝|測試|封測|探針卡|測試介面/i.test(text)) addTag('電子上游-IC封測');
+    if (/設備|無塵室|化學品|光阻|矽晶圓|再生晶圓|材料/i.test(text)) addTag('電子上游-半導體設備材料');
+    if (/二極體|MOSFET|功率|整流/i.test(text)) addTag('電子上游-功率元件');
+    if (tags.length === 0 || /IC設計|矽智財|IP設計/i.test(text)) {
+      if (tags.length === 0) addTag('電子上游-IC設計');
+    }
+    return { major: '電子上游', sub: tags.join(', ') };
+  }
+
+  // --- 2. 電子零組件業 (28) -> 依上中游拆分 ---
+  if (code === '28') {
+    let hasUpstream = false;
+    if (/ABF|IC載板|載板/i.test(text)) { addTag('電子上游-ABF載板'); hasUpstream = true; }
+    if (/銅箔|基板|CCL|玻纖布|樹脂/i.test(text)) { addTag('電子上游-銅箔基板(CCL)'); hasUpstream = true; }
+    if (/印刷電路板|PCB|軟板|HDI/i.test(text)) { addTag('電子上游-PCB製造'); hasUpstream = true; }
+    if (/被動元件|電容|電阻|電感|石英元件|保護元件/i.test(text)) { addTag('電子上游-被動元件'); hasUpstream = true; }
+    if (/散熱|風扇|均熱片|水冷|液冷|導熱/i.test(text)) addTag('電子中游-散熱模組');
+    if (/連接器|連接線|線材|線束/i.test(text)) addTag('電子中游-連接器線材');
+    if (/電源供應|變壓器|UPS|不斷電/i.test(text)) addTag('電子中游-電源供應器');
+    if (tags.length === 0) addTag('電子中游-其他零組件');
+    return { major: hasUpstream ? '電子上游' : '電子中游', sub: tags.join(', ') };
+  }
+
+  // --- 3. 電腦及週邊設備業 (25) -> 依中下游拆分 ---
+  if (code === '25') {
+    let hasDownstream = false;
+    if (/機殼|導軌|滑軌|沖壓|機構件/i.test(text)) addTag('電子中游-機殼與滑軌');
+    if (/工業電腦|POS|IPC|嵌入式|自動化/i.test(text)) { addTag('電子下游-工業電腦(IPC)'); hasDownstream = true; }
+    if (/伺服器|筆電|筆記型|代工|主機板|顯示卡/i.test(text)) { addTag('電子下游-AI伺服器與PC'); hasDownstream = true; }
+    if (tags.length === 0) { addTag('電子下游-電腦週邊'); hasDownstream = true; }
+    return { major: hasDownstream ? '電子下游' : '電子中游', sub: tags.join(', ') };
+  }
+
+  // --- 4. 通信網路業 (27) -> 網通光電 ---
+  if (code === '27') {
+    if (/光通訊|光纖|光收發|雷射|矽光子/i.test(text)) addTag('網通-光通訊');
+    if (tags.length === 0 || /基地台|路由器|交換器|網通|Wi-?Fi|5G|衛星/i.test(text)) {
+      if (tags.length === 0 || /基地台|路由器|交換器|網通|Wi-?Fi|衛星/i.test(text)) {
+        addTag('網通-網通設備');
+      }
+    }
+    return { major: '網通光電', sub: tags.join(', ') };
+  }
+
+  // --- 5. 光電業 (26) -> 網通光電 ---
+  if (code === '26') {
+    if (/面板|顯示器|LCD|OLED|LED|背光/i.test(text)) addTag('光電-面板與LED');
+    if (/鏡頭|光學|鏡片/i.test(text)) addTag('光電-光學鏡頭');
+    if (/太陽能|光電模組/i.test(text)) addTag('綠能-太陽能');
+    if (tags.length === 0) addTag('光電-其他光電');
+    return { major: '網通光電', sub: tags.join(', ') };
+  }
+
+  // --- 6. 金融保險業 (17) -> 金融 ---
+  if (code === '17') {
+    const isFhc = /金控|金融控股/.test(text) || /金$/.test(safeName);
+    if (isFhc) addTag('金融-金控');
+    else if (/銀行|企銀/.test(text)) addTag('金融-銀行');
+    else if (/證券|期貨/.test(text)) addTag('金融-證券');
+    else if (/產險|人壽|保險|保$/.test(text)) addTag('金融-保險');
+    else addTag('金融-其他金融');
+    return { major: '金融', sub: tags.join(', ') };
+  }
+
+  // --- 7. 航運業 (15) -> 傳產 ---
+  if (code === '15') {
+    if (/貨櫃/.test(text)) addTag('航運-貨櫃航運');
+    if (/散裝/.test(text)) addTag('航運-散裝航運');
+    if (/航空|空運/.test(text)) addTag('航運-航空');
+    if (tags.length === 0) addTag('航運-物流與陸運');
+    return { major: '傳產', sub: tags.join(', ') };
+  }
+
+  // --- 8. 電機機械 (05) -> 傳產 ---
+  if (code === '05') {
+    if (/重電|變壓器|配電|電力|儲能/.test(text)) addTag('電機-重電與儲能');
+    if (/工具機|機械|機器人|軸承/.test(text)) addTag('電機-工具機與自動化');
+    if (tags.length === 0) addTag('電機機械');
+    return { major: '傳產', sub: tags.join(', ') };
+  }
+
+  // --- 9. 生技醫療 (22) -> 傳產 ---
+  if (code === '22') {
+    if (/新藥|研發|生技/.test(text)) addTag('生技-新藥研發');
+    if (/醫材|醫療器材|隱形眼鏡|保健/.test(text)) addTag('生技-醫材與保健');
+    if (tags.length === 0) addTag('生技醫療');
+    return { major: '傳產', sub: tags.join(', ') };
+  }
+
+  // --- 10. 鋼鐵工業 (10) -> 傳產 ---
+  if (code === '10') {
+    if (/不鏽鋼|不銹鋼/.test(text)) addTag('鋼鐵-不鏽鋼');
+    if (tags.length === 0) addTag('鋼鐵-一般鋼鐵');
+    return { major: '傳產', sub: tags.join(', ') };
+  }
+
+  // --- 11. 其餘產業代碼（塑膠、紡織、建材營造、觀光餐旅、電子通路等）保留中文產業名 ---
+  return { major: baseCat.major, sub: baseCat.sub };
 }
 
 
@@ -1637,7 +1789,7 @@ function getAggregatedSectorsData_() {
     const change5d = parseNumber_(r['5日漲跌幅%']);
     const change20d = parseNumber_(r['20日漲跌幅%']);
     const historyDays = parsePriceHistory_(r['近21日收盤紀錄']).length;
-    const locked = Boolean(r['手動鎖定分類'] === true || String(r['手動鎖定分類']).toUpperCase() === 'TRUE');
+    const locked = isManualCategoryLocked_(r['手動鎖定分類']);
     const updatedAt = formatDateYMD_(r['最後更新日']) || String(r['最後更新日'] || '');
 
     const subTags = splitTags_(rawSubCategory);
@@ -2189,7 +2341,7 @@ function handleBatchUpsertRows_(sheet, sheetName, inputRows) {
     if (existIdx !== undefined) {
       const prevObj = existing[existIdx];
       const isLocked = sheetName === SHEET_NAMES.SECTORS
-        && (prevObj['手動鎖定分類'] === true || String(prevObj['手動鎖定分類']).toUpperCase() === 'TRUE');
+        && isManualCategoryLocked_(prevObj['手動鎖定分類']);
       const patch = Object.assign({}, item);
       if (isLocked && patch['手動鎖定分類'] === undefined) {
         delete patch['大分類'];
