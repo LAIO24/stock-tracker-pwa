@@ -9,6 +9,23 @@
   --text-secondary: #94a3b8;
   --text-muted: #64748b;
 
+  /* 主題表面延伸變數 */
+  --bg-header: rgba(11, 19, 32, 0.9);
+  --bg-nav: rgba(11, 19, 32, 0.94);
+  --bg-hero: linear-gradient(145deg, #162640 0%, #101b2e 100%);
+  --bg-hero-border: rgba(56, 189, 248, 0.24);
+  --bg-leverage-pill: rgba(11, 19, 32, 0.6);
+  --bg-smart-panel: linear-gradient(145deg, rgba(14, 165, 233, 0.1), rgba(19, 31, 51, 0.9));
+  --bg-smart-card: rgba(11, 19, 32, 0.72);
+  --bg-check-row: rgba(19, 31, 51, 0.7);
+  --bg-tier-row: rgba(11, 19, 32, 0.55);
+  --bg-sector-head: rgba(27, 43, 68, 0.65);
+  --bg-sector-hover: rgba(27, 43, 68, 0.45);
+  --bg-modal-backdrop: rgba(2, 6, 23, 0.72);
+  --bg-modal-footer: rgba(11, 19, 32, 0.45);
+  --bg-toast: #1e293b;
+  --text-journal: #cbd5e1;
+
   /* 台股紅漲綠跌 */
   --up: #ef4444;
   --up-soft: #f87171;
@@ -34,6 +51,257 @@
   --nav-height: 64px;
   --header-height: 64px;
   --shadow-card: 0 8px 24px rgba(2, 6, 23, 0.36);
+}
+
+/* 主題二：極致黑金 (Obsidian Gold) */
+:root[data-theme="obsidian"] {
+  --bg-base: #08090c;
+  --bg-card: #12141a;
+  --bg-elevated: #1b1f29;
+  --bg-input: #0d0f14;
+  --border: rgba(245, 184, 65, 0.16);
+  --border-strong: rgba(245, 184, 65, 0.34);
+  --bg-header: rgba(8, 9, 12, 0.92);
+  --bg-nav: rgba(8, 9, 12, 0.95);
+  --bg-hero: linear-gradient(145deg, #1b1812 0%, #101218 100%);
+  --bg-hero-border: rgba(245, 184, 65, 0.32);
+  --bg-leverage-pill: rgba(8, 9, 12, 0.65);
+  --bg-smart-panel: linear-gradient(145deg, rgba(245, 184, 65, 0.12), rgba(18, 20, 26, 0.92));
+  --bg-smart-card: rgba(8, 9, 12, 0.72);
+  --bg-check-row: rgba(27, 31, 41, 0.72);
+  --bg-tier-row: rgba(8, 9, 12, 0.6);
+  --bg-sector-head: rgba(27, 31, 41, 0.78);
+  --bg-sector-hover: rgba(27, 31, 41, 0.45);
+  --bg-modal-footer: rgba(8, 9, 12, 0.55);
+  --bg-toast: #1b1f29;
+  --accent: #f5b841;
+  --accent-strong: #d99b1e;
+  --accent-bg: rgba(245, 184, 65, 0.16);
+}
+
+/* 主題三：翡翠墨綠 (Emerald Terminal) */
+:root[data-theme="emerald"] {
+  --bg-base: #071512;
+  --bg-card: #0f241f;
+  --bg-elevated: #16342c;
+  --bg-input: #0a1b17;
+  --border: rgba(45, 212, 191, 0.16);
+  --border-strong: rgba(45, 212, 191, 0.32);
+  --bg-header: rgba(7, 21, 18, 0.92);
+  --bg-nav: rgba(7, 21, 18, 0.95);
+  --bg-hero: linear-gradient(145deg, #133129 0%, #0b1e19 100%);
+  --bg-hero-border: rgba(45, 212, 191, 0.28);
+  --bg-leverage-pill: rgba(7, 21, 18, 0.6);
+  --bg-smart-panel: linear-gradient(145deg, rgba(45, 212, 191, 0.12), rgba(15, 36, 31, 0.92));
+  --bg-smart-card: rgba(7, 21, 18, 0.72);
+  --bg-check-row: rgba(22, 52, 44, 0.68);
+  --bg-tier-row: rgba(7, 21, 18, 0.55);
+  --bg-sector-head: rgba(22, 52, 44, 0.72);
+  --bg-sector-hover: rgba(22, 52, 44, 0.45);
+  --bg-modal-footer: rgba(7, 21, 18, 0.5);
+  --bg-toast: #16342c;
+  --accent: #2dd4bf;
+  --accent-strong: #0d9488;
+  --accent-bg: rgba(45, 212, 191, 0.15);
+}
+
+/* 主題四：午夜紫韻 (Midnight Violet) */
+:root[data-theme="violet"] {
+  --bg-base: #0d0b1a;
+  --bg-card: #18142e;
+  --bg-elevated: #231d42;
+  --bg-input: #110e22;
+  --border: rgba(167, 139, 250, 0.18);
+  --border-strong: rgba(167, 139, 250, 0.34);
+  --bg-header: rgba(13, 11, 26, 0.92);
+  --bg-nav: rgba(13, 11, 26, 0.95);
+  --bg-hero: linear-gradient(145deg, #251e48 0%, #141028 100%);
+  --bg-hero-border: rgba(167, 139, 250, 0.28);
+  --bg-leverage-pill: rgba(13, 11, 26, 0.6);
+  --bg-smart-panel: linear-gradient(145deg, rgba(167, 139, 250, 0.13), rgba(24, 20, 46, 0.92));
+  --bg-smart-card: rgba(13, 11, 26, 0.7);
+  --bg-check-row: rgba(35, 29, 66, 0.68);
+  --bg-tier-row: rgba(13, 11, 26, 0.55);
+  --bg-sector-head: rgba(35, 29, 66, 0.75);
+  --bg-sector-hover: rgba(35, 29, 66, 0.45);
+  --bg-modal-footer: rgba(13, 11, 26, 0.5);
+  --bg-toast: #231d42;
+  --accent: #a78bfa;
+  --accent-strong: #7c3aed;
+  --accent-bg: rgba(167, 139, 250, 0.16);
+}
+
+/* 主題五：清爽白晝 (Daylight Paper 淺色主題) */
+:root[data-theme="daylight"] {
+  --bg-base: #f1f5f9;
+  --bg-card: #ffffff;
+  --bg-elevated: #e2e8f0;
+  --bg-input: #f8fafc;
+  --border: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.24);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --bg-header: rgba(255, 255, 255, 0.9);
+  --bg-nav: rgba(255, 255, 255, 0.95);
+  --bg-hero: linear-gradient(145deg, #ffffff 0%, #e0f2fe 100%);
+  --bg-hero-border: rgba(2, 132, 199, 0.26);
+  --bg-leverage-pill: rgba(241, 245, 249, 0.9);
+  --bg-smart-panel: linear-gradient(145deg, rgba(14, 165, 233, 0.08), #ffffff);
+  --bg-smart-card: #f8fafc;
+  --bg-check-row: #ffffff;
+  --bg-tier-row: #f1f5f9;
+  --bg-sector-head: #f1f5f9;
+  --bg-sector-hover: #f8fafc;
+  --bg-modal-backdrop: rgba(15, 23, 42, 0.45);
+  --bg-modal-footer: #f8fafc;
+  --bg-toast: #ffffff;
+  --text-journal: #334155;
+
+  --up: #dc2626;
+  --up-soft: #dc2626;
+  --up-bg: rgba(220, 38, 38, 0.11);
+  --down: #16a34a;
+  --down-soft: #15803d;
+  --down-bg: rgba(22, 163, 74, 0.11);
+
+  --warn: #d97706;
+  --warn-soft: #b45309;
+  --warn-bg: rgba(217, 119, 6, 0.12);
+  --danger: #ea580c;
+  --danger-bg: rgba(234, 88, 12, 0.12);
+
+  --accent: #0284c7;
+  --accent-strong: #0284c7;
+  --accent-bg: rgba(2, 132, 199, 0.12);
+  --shadow-card: 0 4px 16px rgba(15, 23, 42, 0.07);
+}
+
+/* 主題六：文青拿鐵紙 (Warm Latte Paper 淺色文青) */
+:root[data-theme="cafe"] {
+  --bg-base: #f4eee4;
+  --bg-card: #fcfaf5;
+  --bg-elevated: #e9dfd0;
+  --bg-input: #f7f2e9;
+  --border: rgba(74, 55, 40, 0.13);
+  --border-strong: rgba(74, 55, 40, 0.25);
+  --text-primary: #2f261f;
+  --text-secondary: #68584a;
+  --text-muted: #8c7b6b;
+
+  --bg-header: rgba(252, 250, 245, 0.9);
+  --bg-nav: rgba(252, 250, 245, 0.95);
+  --bg-hero: linear-gradient(145deg, #fcfaf5 0%, #efe2cf 100%);
+  --bg-hero-border: rgba(156, 102, 68, 0.28);
+  --bg-leverage-pill: rgba(244, 238, 228, 0.92);
+  --bg-smart-panel: linear-gradient(145deg, rgba(156, 102, 68, 0.09), #fcfaf5);
+  --bg-smart-card: #f7f2e9;
+  --bg-check-row: #fcfaf5;
+  --bg-tier-row: #f1e9dc;
+  --bg-sector-head: #efe7da;
+  --bg-sector-hover: #f7f2e9;
+  --bg-modal-backdrop: rgba(47, 38, 31, 0.45);
+  --bg-modal-footer: #f7f2e9;
+  --bg-toast: #fcfaf5;
+  --text-journal: #463a30;
+
+  --up: #c83e37;
+  --up-soft: #b8322b;
+  --up-bg: rgba(200, 62, 55, 0.11);
+  --down: #2d7a4f;
+  --down-soft: #22633e;
+  --down-bg: rgba(45, 122, 79, 0.11);
+
+  --warn: #c47620;
+  --warn-soft: #9e5a10;
+  --warn-bg: rgba(196, 118, 32, 0.12);
+  --danger: #d14924;
+  --danger-bg: rgba(209, 73, 36, 0.12);
+
+  --accent: #9c6644;
+  --accent-strong: #7f5539;
+  --accent-bg: rgba(156, 102, 68, 0.14);
+  --shadow-card: 0 4px 18px rgba(74, 55, 40, 0.07);
+}
+
+/* 主題七：莫蘭迪茶室 (Morandi Matcha Tea 淺色淡雅) */
+:root[data-theme="matcha"] {
+  --bg-base: #edf0ea;
+  --bg-card: #f8faf6;
+  --bg-elevated: #dce3d7;
+  --bg-input: #f2f5ef;
+  --border: rgba(34, 48, 38, 0.12);
+  --border-strong: rgba(34, 48, 38, 0.24);
+  --text-primary: #223026;
+  --text-secondary: #536358;
+  --text-muted: #76857a;
+
+  --bg-header: rgba(248, 250, 246, 0.9);
+  --bg-nav: rgba(248, 250, 246, 0.95);
+  --bg-hero: linear-gradient(145deg, #f8faf6 0%, #dfe8da 100%);
+  --bg-hero-border: rgba(79, 115, 88, 0.28);
+  --bg-leverage-pill: rgba(237, 240, 234, 0.92);
+  --bg-smart-panel: linear-gradient(145deg, rgba(79, 115, 88, 0.09), #f8faf6);
+  --bg-smart-card: #f2f5ef;
+  --bg-check-row: #f8faf6;
+  --bg-tier-row: #e6ece2;
+  --bg-sector-head: #e5ebe1;
+  --bg-sector-hover: #f2f5ef;
+  --bg-modal-backdrop: rgba(34, 48, 38, 0.42);
+  --bg-modal-footer: #f2f5ef;
+  --bg-toast: #f8faf6;
+  --text-journal: #344439;
+
+  --up: #c8433c;
+  --up-soft: #b5342d;
+  --up-bg: rgba(200, 67, 60, 0.11);
+  --down: #277950;
+  --down-soft: #1d623f;
+  --down-bg: rgba(39, 121, 80, 0.11);
+
+  --warn: #c47d24;
+  --warn-soft: #9c6014;
+  --warn-bg: rgba(196, 125, 36, 0.12);
+  --danger: #cc4e28;
+  --danger-bg: rgba(204, 78, 40, 0.12);
+
+  --accent: #4f7358;
+  --accent-strong: #3b5942;
+  --accent-bg: rgba(79, 115, 88, 0.14);
+  --shadow-card: 0 4px 18px rgba(34, 48, 38, 0.06);
+}
+
+/* 主題八：深夜咖啡館 (Midnight Bookshop & Espresso 深色文青) */
+:root[data-theme="bookshop"] {
+  --bg-base: #181411;
+  --bg-card: #231d18;
+  --bg-elevated: #312821;
+  --bg-input: #1d1814;
+  --border: rgba(226, 200, 170, 0.14);
+  --border-strong: rgba(226, 200, 170, 0.28);
+  --text-primary: #f4ede4;
+  --text-secondary: #c2b3a3;
+  --text-muted: #938272;
+
+  --bg-header: rgba(24, 20, 17, 0.88);
+  --bg-nav: rgba(29, 24, 20, 0.94);
+  --bg-hero: linear-gradient(145deg, #28211b 0%, #3a2b20 100%);
+  --bg-hero-border: rgba(212, 154, 106, 0.34);
+  --bg-leverage-pill: rgba(24, 20, 17, 0.65);
+  --bg-smart-panel: linear-gradient(145deg, rgba(212, 154, 106, 0.12), rgba(35, 29, 24, 0.94));
+  --bg-smart-card: rgba(24, 20, 17, 0.78);
+  --bg-check-row: rgba(24, 20, 17, 0.62);
+  --bg-tier-row: rgba(24, 20, 17, 0.56);
+  --bg-sector-head: rgba(49, 40, 33, 0.78);
+  --bg-sector-hover: rgba(49, 40, 33, 0.48);
+  --bg-modal-footer: rgba(24, 20, 17, 0.55);
+  --bg-toast: #312821;
+  --text-journal: #e0d4c6;
+
+  --accent: #d49a6a;
+  --accent-strong: #b87b4a;
+  --accent-bg: rgba(212, 154, 106, 0.16);
 }
 
 *,
@@ -77,7 +345,7 @@ textarea {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: rgba(11, 19, 32, 0.9);
+  background: var(--bg-header);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border);
@@ -520,8 +788,8 @@ textarea {
 
 /* ==================== 分頁一：總覽儀表板 ==================== */
 .hero-nav-card {
-  background: linear-gradient(145deg, #162640 0%, #101b2e 100%);
-  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: var(--bg-hero);
+  border: 1px solid var(--bg-hero-border);
   border-radius: var(--radius-lg);
   padding: 16px;
   margin-bottom: 12px;
@@ -563,7 +831,7 @@ textarea {
   align-items: flex-end;
   padding: 8px 12px;
   border-radius: 12px;
-  background: rgba(11, 19, 32, 0.6);
+  background: var(--bg-leverage-pill);
   border: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -1175,7 +1443,7 @@ textarea {
   cursor: pointer;
   padding: 6px 8px;
   border-radius: 8px;
-  background: rgba(19, 31, 51, 0.7);
+  background: var(--bg-check-row);
 }
 
 .check-row input[type="checkbox"] {
@@ -1187,8 +1455,8 @@ textarea {
 }
 
 .smart-order-panel {
-  background: linear-gradient(145deg, rgba(14, 165, 233, 0.1), rgba(19, 31, 51, 0.9));
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: var(--bg-smart-panel);
+  border: 1px solid var(--bg-hero-border);
   border-radius: 12px;
   padding: 12px;
   margin-bottom: 12px;
@@ -1202,7 +1470,7 @@ textarea {
 }
 
 .smart-param-card {
-  background: rgba(11, 19, 32, 0.72);
+  background: var(--bg-smart-card);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 9px 10px;
@@ -1238,17 +1506,27 @@ textarea {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   font-size: 12px;
   padding: 5px 8px;
   border-radius: 7px;
-  background: rgba(11, 19, 32, 0.55);
+  background: var(--bg-tier-row);
 }
 
+/* 策略三顆操作鈕強制縮成單一橫列 */
 .calc-actions-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.calc-actions-row .btn {
+  width: 100%;
+  padding: 8px 4px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .strategy-rules-list {
@@ -1364,7 +1642,7 @@ textarea {
   justify-content: space-between;
   align-items: center;
   padding: 11px 15px;
-  background: rgba(27, 43, 68, 0.65);
+  background: var(--bg-sector-head);
   border-bottom: 1px solid var(--border);
   font-size: 12.5px;
   font-weight: 700;
@@ -1412,7 +1690,7 @@ textarea {
 }
 
 .sector-row-btn:hover {
-  background: rgba(27, 43, 68, 0.45);
+  background: var(--bg-sector-hover);
 }
 
 .sector-row-left {
@@ -1556,7 +1834,7 @@ textarea {
 .journal-content {
   margin: 8px 0 0;
   font-size: 13.5px;
-  color: #cbd5e1;
+  color: var(--text-journal);
   white-space: pre-wrap;
   line-height: 1.55;
 }
@@ -1647,7 +1925,7 @@ textarea.input-control {
   z-index: 45;
   height: calc(var(--nav-height) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
-  background: rgba(11, 19, 32, 0.94);
+  background: var(--bg-nav);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-top: 1px solid var(--border);
@@ -1689,7 +1967,7 @@ textarea.input-control {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(2, 6, 23, 0.72);
+  background: var(--bg-modal-backdrop);
   backdrop-filter: blur(5px);
   display: flex;
   align-items: flex-end;
@@ -1751,7 +2029,7 @@ textarea.input-control {
   gap: 8px;
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
-  background: rgba(11, 19, 32, 0.45);
+  background: var(--bg-modal-footer);
 }
 
 .modal-footer-split {
@@ -1787,14 +2065,14 @@ textarea.input-control {
 }
 
 .toast {
-  background: #1e293b;
+  background: var(--bg-toast);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
   padding: 10px 14px;
   border-radius: 12px;
   font-size: 13px;
   font-weight: 600;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
   animation: fadeIn 0.16s ease-out;
 }
 
@@ -2028,4 +2306,126 @@ textarea.input-control {
     padding: 5px 8px;
     font-size: 12px;
   }
+}
+
+/* ==================== 多風格主題面板、動態網格模擬列 & 淺色主題微調 ==================== */
+.theme-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.theme-swatch-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.theme-swatch-card.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.theme-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.theme-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.grid-sim-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.grid-sim-bar .btn {
+  width: 100%;
+  padding: 7px 4px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-ladder-preview {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+@media (min-width: 480px) {
+  .calc-actions-row .btn {
+    padding: 9px 10px;
+    font-size: 13px;
+  }
+}
+
+@media (min-width: 520px) {
+  .theme-picker-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+:root[data-theme="daylight"] .ratio-safe,
+:root[data-theme="cafe"] .ratio-safe,
+:root[data-theme="matcha"] .ratio-safe { color: #15803d; }
+:root[data-theme="daylight"] .ratio-danger,
+:root[data-theme="cafe"] .ratio-danger,
+:root[data-theme="matcha"] .ratio-danger { color: #b91c1c; background: rgba(239, 68, 68, 0.14); }
+:root[data-theme="daylight"] .badge-pledge,
+:root[data-theme="cafe"] .badge-pledge,
+:root[data-theme="matcha"] .badge-pledge { color: #6d28d9; background: rgba(139, 92, 246, 0.14); }
+:root[data-theme="daylight"] .fund-pledge-link-btn,
+:root[data-theme="cafe"] .fund-pledge-link-btn,
+:root[data-theme="matcha"] .fund-pledge-link-btn { color: #6d28d9; background: rgba(139, 92, 246, 0.12); }
+:root[data-theme="daylight"] .badge-holding,
+:root[data-theme="cafe"] .badge-holding,
+:root[data-theme="matcha"] .badge-holding { color: #0369a1; }
+:root[data-theme="daylight"] .reconcile-box.is-green,
+:root[data-theme="cafe"] .reconcile-box.is-green,
+:root[data-theme="matcha"] .reconcile-box.is-green { color: #15803d; }
+:root[data-theme="daylight"] .reconcile-box.is-red,
+:root[data-theme="cafe"] .reconcile-box.is-red,
+:root[data-theme="matcha"] .reconcile-box.is-red { color: #b91c1c; }
+:root[data-theme="daylight"] .reconcile-box.is-blue,
+:root[data-theme="cafe"] .reconcile-box.is-blue,
+:root[data-theme="matcha"] .reconcile-box.is-blue { color: #0369a1; }
+:root[data-theme="daylight"] .text-danger,
+:root[data-theme="cafe"] .text-danger,
+:root[data-theme="matcha"] .text-danger { color: #c2410c; }
+
+/* 文青風格微調：標題襯線質感與柔和字距 */
+:root[data-theme="cafe"] .brand-title,
+:root[data-theme="cafe"] .card-title,
+:root[data-theme="cafe"] .journal-title,
+:root[data-theme="matcha"] .brand-title,
+:root[data-theme="matcha"] .card-title,
+:root[data-theme="matcha"] .journal-title,
+:root[data-theme="bookshop"] .brand-title,
+:root[data-theme="bookshop"] .card-title,
+:root[data-theme="bookshop"] .journal-title {
+  font-family: "Noto Serif TC", "Songti TC", "PMingLiU", Georgia, serif;
+  letter-spacing: 0.03em;
 }

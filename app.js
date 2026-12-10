@@ -21,6 +21,18 @@ const STORAGE_KEYS = {
   ALERT_CHECKS_PREFIX: 'stp_alert_checks_',
   PRIVACY_MODE: 'stp_privacy_mode',
   DEFAULT_WARN_RATIO: 'stp_default_warn_ratio',
+  UI_THEME: 'stp_ui_theme',
+};
+
+const THEME_META = {
+  navy: { label: '深藍金融', themeColor: '#0b1320' },
+  obsidian: { label: '極致黑金', themeColor: '#08090c' },
+  emerald: { label: '翡翠墨綠', themeColor: '#071512' },
+  violet: { label: '午夜紫韻', themeColor: '#0d0b1a' },
+  daylight: { label: '清爽白晝', themeColor: '#f1f5f9' },
+  cafe: { label: '文青拿鐵紙', themeColor: '#f4eee4' },
+  matcha: { label: '莫蘭迪茶室', themeColor: '#edf0ea' },
+  bookshop: { label: '深夜咖啡館', themeColor: '#181411' },
 };
 
 // ============================ 全域應用程式狀態 ============================
@@ -36,9 +48,10 @@ const state = {
   txBroker: 'ALL',
   cashflowAccountFilter: 'ALL',
 
-  // 隱私遮罩 & 維持率警示
+  // 隱私遮罩、主題與維持率警示
   privacyMode: localStorage.getItem(STORAGE_KEYS.PRIVACY_MODE) === '1',
   defaultWarnRatio: Number(localStorage.getItem(STORAGE_KEYS.DEFAULT_WARN_RATIO)) || 150,
+  uiTheme: localStorage.getItem(STORAGE_KEYS.UI_THEME) || 'navy',
 
   // 類股雷達（純台股）
   sectorMajor: 'ALL',
@@ -129,9 +142,14 @@ function createInitialDemoDB() {
       '融券成數%': '',
       '融資利率%': '',
       採用策略: '存股策略',
-      建倉基數張數: 3,
-      智慧單參數JSON: JSON.stringify({ gridPct: 5, tierLots: 1 }),
-      智慧單設定紀錄: '網格 5% 每階1張｜買進 184.3元｜賣出 203.7元',
+      智慧單參數JSON: JSON.stringify({
+        gridPct: 5,
+        anchorPrice: 194,
+        lastTradePrice: 194,
+        trendDir: 'none',
+        trendStep: 0,
+      }),
+      智慧單設定紀錄: '動態網格 5%（基準 194元）｜買進 184.3元｜賣出 203.7元',
       是否質押: false,
       質押股數: 0,
       更新時間: '2026-12-09 14:35:00',
@@ -1618,11 +1636,22 @@ function buildSmartOrderAlerts(holdings, brokerSnaps = []) {
 
     if (sType === 'grid') {
       const gridPct = toNum(customParams.gridPct) ?? toNum(strat['網格間距%']);
-      const tierLots = toNum(customParams.tierLots) ?? toNum(strat.每階買賣張數) ?? 1;
       if (!gridPct || gridPct <= 0) return;
 
-      const buyTrigger = isShort ? cost * (1 + gridPct / 100) : cost * (1 - gridPct / 100);
-      const sellTrigger = isShort ? cost * (1 - gridPct / 100) : cost * (1 + gridPct / 100);
+      const anchor = toNum(customParams.anchorPrice) || cost;
+      const lastTrade = toNum(customParams.lastTradePrice) || anchor;
+      const trendDir = customParams.trendDir || 'none';
+      const trendStep = toNum(customParams.trendStep) || 0;
+      const lv = computeDynamicGridLevels({
+        anchorPrice: anchor,
+        lastTradePrice: lastTrade,
+        gridPct,
+        trendDir,
+        trendStep,
+      });
+
+      const buyTrigger = isShort ? lv.nextSell : lv.nextBuy;
+      const sellTrigger = isShort ? lv.nextBuy : lv.nextSell;
       const distBuy = ((price - buyTrigger) / buyTrigger) * 100;
       const distSell = ((sellTrigger - price) / sellTrigger) * 100;
 
@@ -1635,8 +1664,8 @@ function buildSmartOrderAlerts(holdings, brokerSnaps = []) {
           type: 'grid',
           priority: hit ? 2 : 3,
           holdingId: h.ID,
-          title: `${h.代號} ${h.名稱} — ${hit ? '已觸及這階網格買進價' : '接近這階網格買進區'}`,
-          desc: `現價 ${formatPrice(price, 2)}（買進觸發 ${formatPrice(buyTrigger, 2)}，距 ${Math.abs(distBuy).toFixed(1)}%），建議買進 ${tierLots} 張。`,
+          title: `${h.代號} ${h.名稱} — ${hit ? '已觸及網格買進點' : '接近網格買進區'}`,
+          desc: `現價 ${formatPrice(price, 2)}（買進觸發 ${formatPrice(buyTrigger, 2)}，距 ${Math.abs(distBuy).toFixed(1)}%｜${lv.buyBasisNote}），請依當下部位彈性買進。`,
         });
       } else if ((!isShort && price >= sellTrigger * 0.98) || (isShort && price <= sellTrigger * 1.02)) {
         const hit = !isShort ? price >= sellTrigger : price <= sellTrigger;
@@ -1647,8 +1676,8 @@ function buildSmartOrderAlerts(holdings, brokerSnaps = []) {
           type: 'trail',
           priority: hit ? 2 : 3,
           holdingId: h.ID,
-          title: `${h.代號} ${h.名稱} — ${hit ? '已觸及這階網格賣出價' : '接近這階網格賣出區'}`,
-          desc: `現價 ${formatPrice(price, 2)}（賣出觸發 ${formatPrice(sellTrigger, 2)}，距 ${Math.abs(distSell).toFixed(1)}%），建議賣出 ${tierLots} 張。`,
+          title: `${h.代號} ${h.名稱} — ${hit ? '已觸及網格賣出點' : '接近網格賣出區'}`,
+          desc: `現價 ${formatPrice(price, 2)}（賣出觸發 ${formatPrice(sellTrigger, 2)}，距 ${Math.abs(distSell).toFixed(1)}%｜${lv.sellBasisNote}），請依當下部位彈性減碼。`,
         });
       }
       return;
@@ -2404,13 +2433,165 @@ function renderStrategyView() {
   renderStrategyRulesList();
 }
 
+function applyTheme(themeKey) {
+  const key = THEME_META[themeKey] ? themeKey : 'navy';
+  state.uiTheme = key;
+  document.documentElement.dataset.theme = key;
+  localStorage.setItem(STORAGE_KEYS.UI_THEME, key);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', THEME_META[key].themeColor);
+  document.querySelectorAll('#theme-picker-grid [data-theme-pick]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.themePick === key);
+  });
+}
+
+/**
+ * 動態網格核心算式（順勢沿用原始基準價，反轉改用最後一次成交價作為新基準）
+ */
+function computeDynamicGridLevels({ anchorPrice, lastTradePrice, gridPct, trendDir, trendStep }) {
+  const pct = Number(gridPct) || 0;
+  const step = Math.max(0, Math.floor(Number(trendStep) || 0));
+  const dir = (trendDir === 'up' || trendDir === 'down') ? trendDir : 'none';
+  const anchor = Number(anchorPrice) || 0;
+  const lastTrade = Number(lastTradePrice) || anchor;
+
+  if (!anchor || !pct) {
+    return {
+      anchorPrice: anchor,
+      lastTradePrice: lastTrade,
+      gridPct: pct,
+      trendDir: dir,
+      trendStep: step,
+      nextSell: null,
+      nextSell2: null,
+      nextSell3: null,
+      nextBuy: null,
+      nextBuy2: null,
+      nextBuy3: null,
+      sellStepNum: 1,
+      buyStepNum: 1,
+      sellBasisNote: '',
+      buyBasisNote: '',
+    };
+  }
+
+  // 向上賣出判斷：若目前是上漲連段或尚未觸發，沿用 anchorPrice 的第 step+1 階；若原本在下跌中，屬於反轉，改以 lastTradePrice 重算 +1 階
+  const sellIsCont = dir === 'up' || dir === 'none';
+  const sellBase = sellIsCont ? anchor : lastTrade;
+  const sellStartStep = dir === 'up' ? step + 1 : 1;
+  const nextSell = roundTo(sellBase * (1 + (sellStartStep * pct) / 100), 4);
+  const nextSell2 = roundTo(sellBase * (1 + ((sellStartStep + 1) * pct) / 100), 4);
+  const nextSell3 = roundTo(sellBase * (1 + ((sellStartStep + 2) * pct) / 100), 4);
+  const sellBasisNote = sellIsCont
+    ? `順勢第 ${sellStartStep} 格（基準 ${formatPrice(sellBase, 2)}）`
+    : `反轉重設第 1 格（前低買價 ${formatPrice(sellBase, 2)}）`;
+
+  // 向下買進判斷：若目前是下跌連段或尚未觸發，沿用 anchorPrice 的第 step+1 階；若原本在上漲中，屬於反轉，改以 lastTradePrice 重算 -1 階
+  const buyIsCont = dir === 'down' || dir === 'none';
+  const buyBase = buyIsCont ? anchor : lastTrade;
+  const buyStartStep = dir === 'down' ? step + 1 : 1;
+  const calcDown = (base, k) => Math.max(0.01, roundTo(base * (1 - (k * pct) / 100), 4));
+  const nextBuy = calcDown(buyBase, buyStartStep);
+  const nextBuy2 = calcDown(buyBase, buyStartStep + 1);
+  const nextBuy3 = calcDown(buyBase, buyStartStep + 2);
+  const buyBasisNote = buyIsCont
+    ? `順勢第 ${buyStartStep} 格（基準 ${formatPrice(buyBase, 2)}）`
+    : `反轉重設第 1 格（前高賣價 ${formatPrice(buyBase, 2)}）`;
+
+  return {
+    anchorPrice: anchor,
+    lastTradePrice: lastTrade,
+    gridPct: pct,
+    trendDir: dir,
+    trendStep: step,
+    nextSell,
+    nextSell2,
+    nextSell3,
+    nextBuy,
+    nextBuy2,
+    nextBuy3,
+    sellStepNum: sellStartStep,
+    buyStepNum: buyStartStep,
+    sellBasisNote,
+    buyBasisNote,
+  };
+}
+
+function stepDynamicGridSimulation(action) {
+  const baseInputPrice = toNum(document.getElementById('calc-price').value);
+  const anchorEl = document.getElementById('calc-anchor-price');
+  const lastEl = document.getElementById('calc-last-trade-price');
+  const dirEl = document.getElementById('calc-trend-dir');
+  const stepEl = document.getElementById('calc-trend-step');
+  const gridPct = toNum(document.getElementById('calc-grid-pct').value);
+
+  if (action === 'reset') {
+    anchorEl.value = baseInputPrice || '';
+    lastEl.value = baseInputPrice || '';
+    dirEl.value = 'none';
+    stepEl.value = 0;
+    renderStrategyCalculatorUI();
+    return;
+  }
+
+  const curAnchor = toNum(anchorEl.value) || baseInputPrice;
+  const curLast = toNum(lastEl.value) || curAnchor;
+  if (!curAnchor || !gridPct) {
+    showToast('請先填入價格與網格間距 %', 'warn');
+    return;
+  }
+
+  const curDir = dirEl.value || 'none';
+  const curStep = toNum(stepEl.value) || 0;
+  const lv = computeDynamicGridLevels({
+    anchorPrice: curAnchor,
+    lastTradePrice: curLast,
+    gridPct,
+    trendDir: curDir,
+    trendStep: curStep,
+  });
+
+  if (action === 'up') {
+    if (curDir === 'down') {
+      // 由跌反轉向上：以反轉前最後買價作為新基準，第 1 格成交
+      anchorEl.value = roundTo(curLast, 2);
+      dirEl.value = 'up';
+      stepEl.value = 1;
+      lastEl.value = roundTo(lv.nextSell, 2);
+    } else {
+      // 順勢一路向上：保留原始基準價，階數 +1
+      anchorEl.value = roundTo(curAnchor, 2);
+      dirEl.value = 'up';
+      stepEl.value = curStep + 1;
+      lastEl.value = roundTo(lv.nextSell, 2);
+    }
+  } else if (action === 'down') {
+    if (curDir === 'up') {
+      // 由漲反轉向下：以反轉前最後賣價作為新基準，第 1 格成交
+      anchorEl.value = roundTo(curLast, 2);
+      dirEl.value = 'down';
+      stepEl.value = 1;
+      lastEl.value = roundTo(lv.nextBuy, 2);
+    } else {
+      // 順勢一路向下：保留原始基準價，階數 +1
+      anchorEl.value = roundTo(curAnchor, 2);
+      dirEl.value = 'down';
+      stepEl.value = curStep + 1;
+      lastEl.value = roundTo(lv.nextBuy, 2);
+    }
+  }
+
+  renderStrategyCalculatorUI();
+}
+
 function syncCalculatorInputsFromStrategy(strat) {
   if (!strat) return;
   const sType = String(strat.策略類型 || 'none').trim().toLowerCase();
   if (sType === 'grid') {
-    document.getElementById('calc-base-lots').value = toNum(strat.初始基數設定) || '';
     document.getElementById('calc-grid-pct').value = strat['網格間距%'] !== '' && strat['網格間距%'] !== undefined ? strat['網格間距%'] : '';
-    document.getElementById('calc-tier-lots').value = strat.每階買賣張數 !== '' && strat.每階買賣張數 !== undefined ? strat.每階買賣張數 : '';
+    const p = toNum(document.getElementById('calc-price').value);
+    if (!document.getElementById('calc-anchor-price').value && p) document.getElementById('calc-anchor-price').value = p;
+    if (!document.getElementById('calc-last-trade-price').value && p) document.getElementById('calc-last-trade-price').value = p;
   } else if (sType === 'swing') {
     document.getElementById('calc-stop-pct').value = strat['防守停損%'] !== '' && strat['防守停損%'] !== undefined ? strat['防守停損%'] : '';
     document.getElementById('calc-breakeven-pct').value = strat['保本啟動獲利%'] !== '' && strat['保本啟動獲利%'] !== undefined ? strat['保本啟動獲利%'] : '';
@@ -2489,43 +2670,61 @@ function renderStrategyCalculatorUI() {
     `;
   } else if (sType === 'grid') {
     const gridPct = toNum(document.getElementById('calc-grid-pct').value);
-    const tierLots = toNum(document.getElementById('calc-tier-lots').value) || 1;
-    const baseLots = toNum(document.getElementById('calc-base-lots').value) || (qty ? qty / 1000 : 0);
+    const anchor = toNum(document.getElementById('calc-anchor-price').value) || price;
+    const lastTrade = toNum(document.getElementById('calc-last-trade-price').value) || anchor;
+    const trendDir = document.getElementById('calc-trend-dir').value || 'none';
+    const trendStep = toNum(document.getElementById('calc-trend-step').value) || 0;
+    const lv = computeDynamicGridLevels({
+      anchorPrice: anchor,
+      lastTradePrice: lastTrade,
+      gridPct,
+      trendDir,
+      trendStep,
+    });
 
-    const buy1 = price && gridPct ? price * (1 - gridPct / 100) : null;
-    const buy2 = price && gridPct ? price * (1 - (gridPct * 2) / 100) : null;
-    const sell1 = price && gridPct ? price * (1 + gridPct / 100) : null;
-    const sell2 = price && gridPct ? price * (1 + (gridPct * 2) / 100) : null;
+    const dirLabel = trendDir === 'up'
+      ? `一路上漲賣出中 (已過 ${trendStep} 格)`
+      : trendDir === 'down'
+      ? `一路下跌買進中 (已過 ${trendStep} 格)`
+      : '剛建倉（雙向皆以原基準價起算）';
 
     smartCardsEl.innerHTML = `
       <div class="checklist-header" style="margin-bottom:4px;">
-        <span>存股策略 — 雙向網格買賣試算（無停損）</span>
-        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">起手約 ${mMoney(formatCompactTwd(estAmount))} (${mQty(String(baseLots || 0))}張)</span>` : ''}
+        <span>存股策略 — 順勢沿用 / 反轉重設網格</span>
+        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">部位約 ${mMoney(formatCompactTwd(estAmount))}</span>` : ''}
       </div>
       ${
-        !gridPct
-          ? '<div class="text-warn" style="font-size:12.5px;">請輸入「網格間距 %」與「每階買賣張數」，系統將自動列出這階與下一階的買賣張數與價格。</div>'
-          : `<div class="smart-order-grid">
+        !gridPct || !anchor
+          ? '<div class="text-warn" style="font-size:12.5px;">請輸入「買進／基準價格」與「網格間距 %」，張數依您當下部位彈性決定。</div>'
+          : `<div class="kpi-sub" style="margin-bottom:6px;">
+              狀態：<strong>${dirLabel}</strong> ｜ 連段基準 <strong class="num">${formatPrice(anchor, 2)}</strong> ｜ 最後成交 <strong class="num">${formatPrice(lastTrade, 2)}</strong>
+            </div>
+            <div class="smart-order-grid">
               <div class="smart-param-card">
-                <div class="smart-param-label">這階向下買進 (-${gridPct}%)</div>
-                <div class="smart-param-val num text-down">${buy1 ? `${formatPrice(buy1, 2)} ${unitLabel}` : '--'}</div>
-                <div class="smart-param-sub">買進張數：${tierLots} 張</div>
+                <div class="smart-param-label">下一格向上賣出價</div>
+                <div class="smart-param-val num text-up">${formatPrice(lv.nextSell, 2)} ${unitLabel}</div>
+                <div class="smart-param-sub">${lv.sellBasisNote}・張數自訂</div>
               </div>
               <div class="smart-param-card">
-                <div class="smart-param-label">這階向上賣出 (+${gridPct}%)</div>
-                <div class="smart-param-val num text-up">${sell1 ? `${formatPrice(sell1, 2)} ${unitLabel}` : '--'}</div>
-                <div class="smart-param-sub">賣出張數：${tierLots} 張</div>
+                <div class="smart-param-label">下一格向下買進價</div>
+                <div class="smart-param-val num text-down">${formatPrice(lv.nextBuy, 2)} ${unitLabel}</div>
+                <div class="smart-param-sub">${lv.buyBasisNote}・張數自訂</div>
               </div>
-              <div class="smart-param-card">
-                <div class="smart-param-label">下一階向下加碼 (-${gridPct * 2}%)</div>
-                <div class="smart-param-val num text-warn">${buy2 ? `${formatPrice(buy2, 2)} ${unitLabel}` : '--'}</div>
-                <div class="smart-param-sub">買進張數：${tierLots} 張</div>
+            </div>
+            <div class="grid-ladder-preview">
+              <div class="tier-row num">
+                <span>向上連賣預測 (第${lv.sellStepNum}/${lv.sellStepNum + 1}/${lv.sellStepNum + 2}格)</span>
+                <strong class="text-up">${formatPrice(lv.nextSell, 2)} → ${formatPrice(lv.nextSell2, 2)} → ${formatPrice(lv.nextSell3, 2)}</strong>
               </div>
-              <div class="smart-param-card">
-                <div class="smart-param-label">下一階向上減碼 (+${gridPct * 2}%)</div>
-                <div class="smart-param-val num text-up">${sell2 ? `${formatPrice(sell2, 2)} ${unitLabel}` : '--'}</div>
-                <div class="smart-param-sub">賣出張數：${tierLots} 張</div>
+              <div class="tier-row num">
+                <span>向下連買預測 (第${lv.buyStepNum}/${lv.buyStepNum + 1}/${lv.buyStepNum + 2}格)</span>
+                <strong class="text-down">${formatPrice(lv.nextBuy, 2)} → ${formatPrice(lv.nextBuy2, 2)} → ${formatPrice(lv.nextBuy3, 2)}</strong>
               </div>
+            </div>
+            <div class="grid-sim-bar">
+              <button type="button" class="btn btn-secondary" data-grid-sim="up">📈 觸發上漲賣出</button>
+              <button type="button" class="btn btn-secondary" data-grid-sim="down">📉 觸發下跌買進</button>
+              <button type="button" class="btn btn-secondary" data-grid-sim="reset">↺ 重置基準</button>
             </div>`
       }
     `;
@@ -2589,11 +2788,14 @@ function buildSmartOrderSummaryText() {
   if (sType === 'dividend') return '長線存股紀律買進';
   if (sType === 'grid') {
     const gridPct = toNum(document.getElementById('calc-grid-pct').value);
-    const tierLots = toNum(document.getElementById('calc-tier-lots').value) || 1;
-    if (!price || !gridPct) return `網格 ${gridPct || '--'}%｜每階 ${tierLots} 張`;
-    const b1 = formatPrice(price * (1 - gridPct / 100), 2);
-    const s1 = formatPrice(price * (1 + gridPct / 100), 2);
-    return `網格 ${gridPct}% 每階${tierLots}張｜買進 ${b1}${unit}｜賣出 ${s1}${unit}`;
+    const anchor = toNum(document.getElementById('calc-anchor-price').value) || price;
+    const lastTrade = toNum(document.getElementById('calc-last-trade-price').value) || anchor;
+    const trendDir = document.getElementById('calc-trend-dir').value || 'none';
+    const trendStep = toNum(document.getElementById('calc-trend-step').value) || 0;
+    if (!anchor || !gridPct) return `動態網格 ${gridPct || '--'}%`;
+    const lv = computeDynamicGridLevels({ anchorPrice: anchor, lastTradePrice: lastTrade, gridPct, trendDir, trendStep });
+    const dirTxt = trendDir === 'up' ? `連漲${trendStep}格` : trendDir === 'down' ? `連跌${trendStep}格` : '基準';
+    return `動態網格 ${gridPct}% (${dirTxt} 基準${formatPrice(anchor, 2)})｜買 ${formatPrice(lv.nextBuy, 2)}${unit}｜賣 ${formatPrice(lv.nextSell, 2)}${unit}`;
   }
   const stopPct = toNum(document.getElementById('calc-stop-pct').value) || 0;
   const bePct = toNum(document.getElementById('calc-breakeven-pct').value) || 0;
@@ -2608,9 +2810,15 @@ function buildSmartOrderParamsPayload() {
   const sType = currentStrat ? String(currentStrat.策略類型 || 'none').trim().toLowerCase() : 'none';
 
   if (sType === 'grid') {
+    const price = toNum(document.getElementById('calc-price').value);
+    const anchor = toNum(document.getElementById('calc-anchor-price').value) || price || '';
+    const lastTrade = toNum(document.getElementById('calc-last-trade-price').value) || anchor || '';
     return {
       gridPct: toNum(document.getElementById('calc-grid-pct').value) || '',
-      tierLots: toNum(document.getElementById('calc-tier-lots').value) || '',
+      anchorPrice: anchor,
+      lastTradePrice: lastTrade,
+      trendDir: document.getElementById('calc-trend-dir').value || 'none',
+      trendStep: toNum(document.getElementById('calc-trend-step').value) || 0,
     };
   }
   if (sType === 'swing') {
@@ -2648,7 +2856,7 @@ function renderStrategyRulesList() {
           <div class="strategy-rule-params">
             <span class="badge badge-spot">${escapeHtml(typeLabelMap[sType] || sType)}</span>
             ${sType === 'grid' && s['網格間距%'] ? `<span class="badge badge-margin">網格 ${s['網格間距%']}%</span>` : ''}
-            ${sType === 'grid' && s.每階買賣張數 ? `<span class="badge badge-neutral">每階 ${s.每階買賣張數} 張</span>` : ''}
+            ${sType === 'grid' ? '<span class="badge badge-neutral">順勢沿用 / 反轉重設</span>' : ''}
             ${sType === 'swing' && s['防守停損%'] ? `<span class="badge badge-margin">停損 ${s['防守停損%']}%</span>` : ''}
             ${sType === 'swing' && s['保本啟動獲利%'] ? `<span class="badge badge-neutral">保本 +${s['保本啟動獲利%']}%</span>` : ''}
             ${sType === 'swing' && tiers.length ? `<span class="badge badge-neutral">移動停利 ${tiers.length} 階</span>` : ''}
@@ -2973,6 +3181,7 @@ function closeModal(id) {
 }
 
 function openSettingsModal() {
+  applyTheme(state.uiTheme);
   document.getElementById('input-gas-url').value = getApiUrl();
   document.getElementById('input-default-warn-ratio').value = state.defaultWarnRatio || 150;
   document.getElementById('settings-test-status').classList.add('hidden');
@@ -3065,7 +3274,6 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-is-pledged').checked = isSpotPledged;
     document.getElementById('holding-pledged-shares').value = isSpotPledged ? (toNum(h.質押股數) ?? '') : '';
     stratSelect.value = h.採用策略 || (strategies[0] && strategies[0].策略名稱) || '';
-    document.getElementById('holding-base-lots').value = h.建倉基數張數 ?? '';
     document.getElementById('holding-smart-note').value = h.智慧單設定紀錄 || '';
     delBtn.classList.remove('hidden');
   }
@@ -3390,9 +3598,7 @@ function openStrategyModal(strategyName = '') {
     document.getElementById('strategy-row-index').value = s._rowIndex || '';
     document.getElementById('strategy-name').value = s.策略名稱 || '';
     document.getElementById('strategy-type').value = s.策略類型 || 'none';
-    document.getElementById('strategy-base-unit').value = s.初始基數設定 || '';
     document.getElementById('strategy-grid-pct').value = s['網格間距%'] ?? '';
-    document.getElementById('strategy-tier-lots').value = s.每階買賣張數 ?? '';
     document.getElementById('strategy-stoploss-pct').value = s['防守停損%'] ?? '';
     document.getElementById('strategy-breakeven-pct').value = s['保本啟動獲利%'] ?? '';
     document.getElementById('strategy-trailing-lines').value = formatTrailingTiersToLines(s.階梯移動停利JSON);
@@ -3707,8 +3913,12 @@ function jumpToStrategyWithHolding(holdingId) {
   syncCalculatorInputsFromStrategy(strat);
 
   const custom = safeJsonParse(h.智慧單參數JSON, {});
+  const fallbackBase = toNum(h.成本均價) || toNum(h.現價) || '';
   if (custom.gridPct) document.getElementById('calc-grid-pct').value = custom.gridPct;
-  if (custom.tierLots) document.getElementById('calc-tier-lots').value = custom.tierLots;
+  document.getElementById('calc-anchor-price').value = custom.anchorPrice || fallbackBase;
+  document.getElementById('calc-last-trade-price').value = custom.lastTradePrice || custom.anchorPrice || fallbackBase;
+  document.getElementById('calc-trend-dir').value = custom.trendDir || 'none';
+  document.getElementById('calc-trend-step').value = custom.trendStep ?? 0;
   if (custom.stopPct) document.getElementById('calc-stop-pct').value = custom.stopPct;
   if (custom.breakevenPct) document.getElementById('calc-breakeven-pct').value = custom.breakevenPct;
   if (custom.tiers) document.getElementById('calc-trailing-lines').value = formatTrailingTiersToLines(custom.tiers);
@@ -3724,7 +3934,6 @@ function jumpToStrategyWithHolding(holdingId) {
   document.getElementById('calc-name').value = h.名稱 || '';
   document.getElementById('calc-price').value = toNum(h.現價) || toNum(h.成本均價) || '';
   document.getElementById('calc-qty').value = toNum(h.股數) || '';
-  if (h.建倉基數張數) document.getElementById('calc-base-lots').value = h.建倉基數張數;
 
   renderStrategyCalculatorUI();
 }
@@ -4153,11 +4362,26 @@ function bindEvents() {
 
   [
     'calc-price', 'calc-qty', 'calc-market',
-    'calc-base-lots', 'calc-grid-pct', 'calc-tier-lots',
+    'calc-grid-pct', 'calc-anchor-price', 'calc-last-trade-price', 'calc-trend-dir', 'calc-trend-step',
     'calc-stop-pct', 'calc-breakeven-pct', 'calc-trailing-lines',
   ].forEach((id) => {
     document.getElementById(id).addEventListener('input', renderStrategyCalculatorUI);
     document.getElementById(id).addEventListener('change', renderStrategyCalculatorUI);
+  });
+
+  document.getElementById('calc-smart-order-cards').addEventListener('click', (e) => {
+    const simBtn = e.target.closest('[data-grid-sim]');
+    if (simBtn) {
+      stepDynamicGridSimulation(simBtn.dataset.gridSim);
+    }
+  });
+
+  document.getElementById('theme-picker-grid').addEventListener('click', (e) => {
+    const pick = e.target.closest('[data-theme-pick]');
+    if (pick) {
+      applyTheme(pick.dataset.themePick);
+      showToast(`已切換介面主題：${THEME_META[pick.dataset.themePick]?.label || pick.dataset.themePick}`, 'ok');
+    }
   });
 
   document.getElementById('calc-checklist-container').addEventListener('change', (e) => {
@@ -4187,7 +4411,6 @@ function bindEvents() {
         id,
         data: {
           採用策略: state.selectedStrategyName,
-          建倉基數張數: toNum(document.getElementById('calc-base-lots').value) || '',
           智慧單參數JSON: JSON.stringify(buildSmartOrderParamsPayload()),
           智慧單設定紀錄: buildSmartOrderSummaryText(),
         },
@@ -4236,7 +4459,6 @@ function bindEvents() {
           '融券成數%': tradeType === '融券' ? 90 : '',
           '融資利率%': tradeType === '融資' ? 6.25 : '',
           採用策略: state.selectedStrategyName,
-          建倉基數張數: toNum(document.getElementById('calc-base-lots').value) || '',
           智慧單參數JSON: JSON.stringify(buildSmartOrderParamsPayload()),
           智慧單設定紀錄: buildSmartOrderSummaryText(),
         },
@@ -4402,7 +4624,6 @@ function bindEvents() {
       '融券成數%': tradeType === '融券' ? (toNum(document.getElementById('holding-short-ratio').value) ?? 90) : '',
       '融資利率%': tradeType === '融資' ? (toNum(document.getElementById('holding-margin-rate').value) ?? 6.25) : '',
       採用策略: document.getElementById('holding-strategy').value,
-      建倉基數張數: toNum(document.getElementById('holding-base-lots').value) || '',
       智慧單設定紀錄: document.getElementById('holding-smart-note').value.trim(),
       是否質押: isSpotPledged,
       質押股數: isSpotPledged ? pledgedShares : 0,
@@ -4668,9 +4889,9 @@ function bindEvents() {
     const data = {
       策略名稱: document.getElementById('strategy-name').value.trim(),
       策略類型: sType,
-      初始基數設定: document.getElementById('strategy-base-unit').value.trim(),
+      初始基數設定: '',
       '網格間距%': sType === 'grid' ? (toNum(document.getElementById('strategy-grid-pct').value) ?? '') : '',
-      每階買賣張數: sType === 'grid' ? (toNum(document.getElementById('strategy-tier-lots').value) ?? '') : '',
+      每階買賣張數: '',
       '防守停損%': sType === 'swing' ? (toNum(document.getElementById('strategy-stoploss-pct').value) ?? '') : '',
       '保本啟動獲利%': sType === 'swing' ? (toNum(document.getElementById('strategy-breakeven-pct').value) ?? '') : '',
       階梯移動停利JSON: sType === 'swing' ? JSON.stringify(tiers) : '',
@@ -4888,6 +5109,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ['stp_cache_sectors_v1', 'stp_cache_sectors_v2', 'stp_cache_sectors_v3', 'stp_cache_dashboard_v3'].forEach((k) => {
     localStorage.removeItem(k);
   });
+  applyTheme(state.uiTheme);
   bindEvents();
   updatePrivacyToggleUI();
   updateHeaderMeta();
