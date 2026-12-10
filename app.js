@@ -16,7 +16,7 @@ const GAS_API_URL = '';
 const STORAGE_KEYS = {
   API_URL: 'stp_gas_api_url',
   CACHE_DASHBOARD: 'stp_cache_dashboard_v4',
-  CACHE_SECTORS: 'stp_cache_sectors_v5',
+  CACHE_SECTORS: 'stp_cache_sectors_v4',
   DEMO_DB: 'stp_demo_db_v4',
   ALERT_CHECKS_PREFIX: 'stp_alert_checks_',
   PRIVACY_MODE: 'stp_privacy_mode',
@@ -955,30 +955,17 @@ function handleDemoMutation(payload) {
     );
   } else if (sheet === '1_持股明細' || sheet === 'holdings') {
     const list = db.dashboard.holdings;
-    const normalizeHolding = (raw) => {
-      const next = { ...raw };
-      const tType = String(next.交易類型 || '現股').trim();
-      if (tType === '現股') {
-        const pledged = isTruthyFlag(next.是否質押);
-        next.是否質押 = pledged;
-        next.質押股數 = pledged ? Math.max(0, toNum(next.質押股數) || 0) : 0;
-      } else {
-        next.是否質押 = false;
-        next.質押股數 = 0;
-      }
-      return next;
-    };
     if (operation === 'create') {
-      list.push(normalizeHolding({
+      list.push({
         ...data,
         ID: data.ID || `H-DEMO-${Date.now().toString().slice(-6)}`,
         _rowIndex: list.length + 2,
         更新時間: formatDateTimeNow(),
-      }));
+      });
     } else if (operation === 'update') {
       const idx = list.findIndex((h) => h.ID === id || (rowIndex && h._rowIndex === Number(rowIndex)));
       if (idx === -1) throw new Error('找不到該筆持股');
-      list[idx] = normalizeHolding({ ...list[idx], ...data, 更新時間: formatDateTimeNow() });
+      list[idx] = { ...list[idx], ...data, 更新時間: formatDateTimeNow() };
     } else if (operation === 'delete') {
       db.dashboard.holdings = list.filter((h) => h.ID !== id && (!rowIndex || h._rowIndex !== Number(rowIndex)));
     }
@@ -992,15 +979,6 @@ function handleDemoMutation(payload) {
       list[idx] = { ...list[idx], ...data };
     } else if (operation === 'delete') {
       db.dashboard.funds = list.filter((f) => f.券商 !== id && (!rowIndex || f._rowIndex !== Number(rowIndex)));
-    } else if (operation === 'batchUpsert') {
-      const rows = Array.isArray(payload.rows || data) ? (payload.rows || data) : [];
-      rows.forEach((item) => {
-        const bName = String(item.券商 || '').trim();
-        if (!bName) return;
-        const idx = list.findIndex((f) => String(f.券商 || '').trim() === bName);
-        if (idx !== -1) list[idx] = { ...list[idx], ...item };
-        else list.push({ ...item, _rowIndex: list.length + 2 });
-      });
     }
   } else if (sheet === '4_策略與智慧單規則' || sheet === 'strategies') {
     const list = db.dashboard.strategies;
@@ -1016,7 +994,8 @@ function handleDemoMutation(payload) {
   }
 
   // 展示模式同步模擬後端：當資金/部位/質押/流水變動後，若已略過帳戶的差異金額已改變，自動恢復紅燈警示
-  const shouldCheckAutoReset = operation !== 'reconcileFund';
+  const shouldCheckAutoReset = operation !== 'reconcileFund'
+    && !(sheet === '2_資金與槓桿' && data && isTruthyFlag(data.略過狀態));
   if (shouldCheckAutoReset) {
     const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
     (db.dashboard.funds || []).forEach((f) => {
@@ -1366,9 +1345,8 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledge
     : 0;
 
   // 三色對帳狀態計算（需求 7 & 8）
-  const roundedSysCash = Math.round(availableCashTwd);
   const reconcileDiff = (!isLiabilityAccount && initialCash !== null)
-    ? Math.round(initialCash - roundedSysCash)
+    ? Math.round(initialCash - availableCashTwd)
     : null;
 
   let reconcileStatus = 'none';
@@ -1680,7 +1658,6 @@ function buildSmartOrderAlerts(holdings, brokerSnaps = []) {
         type: 'stop',
         priority: 0,
         holdingId: '',
-        brokerForFund: b.broker,
         title: `🚨 ${b.broker} — 整戶融資維持率跌破警戒 (${b.brokerMarginRatio.toFixed(1)}%)`,
         desc: `已低於您設定的警示水位 ${b.warnRatio}%，請評估補足保證金或適度減碼。`,
       });
@@ -2142,8 +2119,6 @@ function renderDashboardView() {
                 ${
                   a.brokerForPledge
                     ? `<button type="button" class="btn btn-secondary btn-sm" data-manage-pledge="${escapeHtml(a.brokerForPledge)}">質押</button>`
-                    : a.brokerForFund
-                    ? `<button type="button" class="btn btn-secondary btn-sm" data-view-broker-fund="${escapeHtml(a.brokerForFund)}">檢視帳戶</button>`
                     : `<button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(a.holdingId)}">試算</button>`
                 }
               </div>`
@@ -2703,13 +2678,12 @@ function renderPortfolioView() {
           reconcileHtml = `
             <div class="reconcile-box is-red">
               <div>⚠️ <strong>帳戶金額不符，差異金額：${mMoney(signDiff)}</strong></div>
-              <div class="kpi-sub reconcile-sub">
+              <div class="kpi-sub" style="margin-top:2px;color:#fecaca;">
                 目標剩餘現金 ${mMoney(formatCurrencyTwd(b.initialCash))} vs. 系統推算 ${mMoney(formatCurrencyTwd(b.availableCashTwd))}
               </div>
               <div class="reconcile-actions">
                 <button type="button" class="btn btn-primary btn-sm" data-reconcile-apply="${escapeHtml(b.broker)}">計入已實現損益</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-reconcile-skip="${escapeHtml(b.broker)}">略過</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-edit-fund-cash="${escapeHtml(b.broker)}">更新現金</button>
               </div>
             </div>
           `;
@@ -2717,23 +2691,9 @@ function renderPortfolioView() {
           const skipTxt = b.reconcileDiff !== null
             ? `已略過差異（差異金額：${mMoney(formatSignedCurrencyTwd(b.reconcileDiff))}）`
             : '已略過期初對帳（尚未核對初始現金）';
-          reconcileHtml = `
-            <div class="reconcile-box is-blue">
-              <div>ℹ️ ${skipTxt}</div>
-              <div class="reconcile-actions">
-                <button type="button" class="btn btn-secondary btn-sm" data-edit-fund-cash="${escapeHtml(b.broker)}">更新現金</button>
-              </div>
-            </div>
-          `;
+          reconcileHtml = `<div class="reconcile-box is-blue">ℹ️ ${skipTxt}</div>`;
         } else if (b.reconcileStatus === 'unset') {
-          reconcileHtml = `
-            <div class="reconcile-box is-blue">
-              <div>ℹ️ 尚未設定帳戶剩餘現金（系統推算現金：${mMoney(formatCurrencyTwd(b.availableCashTwd))}）</div>
-              <div class="reconcile-actions">
-                <button type="button" class="btn btn-secondary btn-sm" data-edit-fund-cash="${escapeHtml(b.broker)}">更新現金</button>
-              </div>
-            </div>
-          `;
+          reconcileHtml = `<div class="reconcile-box is-blue">ℹ️ 尚未設定帳戶剩餘現金（系統推算現金：${mMoney(formatCurrencyTwd(b.availableCashTwd))}）</div>`;
         }
 
         const marginRatioBadge = b.brokerMarginRatio !== null
@@ -2775,7 +2735,7 @@ function renderPortfolioView() {
               <span>融資 / 質押借款：<strong>${mMoney(formatCompactTwd(b.marginDebtTwd))} / ${mMoney(formatCompactTwd(b.pledgeLoanTotalTwd))}</strong></span>
               <span>自備／保證金：<strong>${mMoney(formatCompactTwd(b.marginAndShortDepositTwd))}</strong></span>
             </div>
-            ${(marginRatioBadge || pledgeRatioBadge) ? `<div class="fund-ratio-row">${marginRatioBadge}${pledgeRatioBadge}<button type="button" class="ratio-warn-btn num" data-edit-fund-warn="${escapeHtml(b.broker)}" title="點擊修改維持率警示水位">警示水位 ${b.warnRatio}% ✎</button></div>` : ''}
+            ${(marginRatioBadge || pledgeRatioBadge) ? `<div class="fund-ratio-row">${marginRatioBadge}${pledgeRatioBadge}<span class="kpi-sub num">警示水位 ${b.warnRatio}%</span></div>` : ''}
             ${reconcileHtml}
           </div>
         `;
@@ -2944,7 +2904,7 @@ function renderTransactionsPanel() {
   const txs = (state.dashboard.transactions || [])
     .filter((t) => state.txBroker === 'ALL' || String(t.券商).trim() === state.txBroker)
     .slice()
-    .sort((a, b) => (normalizeDateStr(b.日期) > normalizeDateStr(a.日期) ? 1 : normalizeDateStr(b.日期) < normalizeDateStr(a.日期) ? -1 : 0));
+    .sort((a, b) => (String(b.日期 || '') > String(a.日期 || '') ? 1 : -1));
 
   const listEl = document.getElementById('transactions-list');
   if (txs.length === 0) {
@@ -3001,7 +2961,7 @@ function renderCashflowsPanel() {
   const flows = (state.dashboard.cashflows || [])
     .filter((c) => state.cashflowAccountFilter === 'ALL' || String(c.帳戶名稱).trim() === state.cashflowAccountFilter)
     .slice()
-    .sort((a, b) => (normalizeDateStr(b.日期) > normalizeDateStr(a.日期) ? 1 : normalizeDateStr(b.日期) < normalizeDateStr(a.日期) ? -1 : 0));
+    .sort((a, b) => (String(b.日期 || '') > String(a.日期 || '') ? 1 : -1));
 
   const listEl = document.getElementById('cashflows-list');
   if (flows.length === 0) {
@@ -3833,7 +3793,6 @@ function openSettingsModal() {
   applyTheme(state.uiTheme);
   document.getElementById('input-gas-url').value = getApiUrl();
   document.getElementById('input-default-warn-ratio').value = state.defaultWarnRatio || 150;
-  document.getElementById('input-apply-warn-ratio-all').checked = false;
   document.getElementById('settings-test-status').classList.add('hidden');
   openModal('modal-settings');
 }
@@ -4073,7 +4032,7 @@ function updateFundModalReconcileHint() {
   }
 }
 
-function openFundModal(brokerName = '', focusFieldId = '') {
+function openFundModal(brokerName = '') {
   const form = document.getElementById('form-fund');
   form.reset();
   const delBtn = document.getElementById('btn-delete-fund');
@@ -4128,15 +4087,6 @@ function openFundModal(brokerName = '', focusFieldId = '') {
   }
   updateFundModalReconcileHint();
   openModal('modal-fund');
-  if (focusFieldId) {
-    const targetEl = document.getElementById(focusFieldId);
-    if (targetEl) {
-      setTimeout(() => {
-        targetEl.focus();
-        if (typeof targetEl.select === 'function') targetEl.select();
-      }, 50);
-    }
-  }
 }
 
 function openSellModal(holdingId) {
@@ -4502,7 +4452,7 @@ function loadPledgeLoanIntoForm(pledgeId = '') {
               <input type="checkbox" data-pledge-check="${escapeHtml(item.holdingId)}" data-pledge-code="${escapeHtml(item.code)}" data-pledge-name="${escapeHtml(item.name)}" data-pledge-unit-price="${item.unitPriceTwd}" ${checked ? 'checked' : ''} ${item.remainingCap <= 0 && !checked ? 'disabled' : ''} />
               <div>
                 <strong>${escapeHtml(item.code)} ${escapeHtml(item.name)}</strong>
-                <div class="kpi-sub" data-pledge-cap-label="${escapeHtml(item.holdingId)}" data-total-pledged="${item.totalPledged}" data-remaining-cap="${item.remainingCap}">總質押 ${mQty(formatNum(item.totalPledged, 0))} 股 ｜ 可用餘額 ${mQty(formatNum(item.remainingCap, 0))} 股</div>
+                <div class="kpi-sub">總質押 ${mQty(formatNum(item.totalPledged, 0))} 股 ｜ 可用餘額 ${mQty(formatNum(item.remainingCap, 0))} 股</div>
               </div>
             </label>
             <input type="number" step="any" min="0" max="${item.remainingCap}" class="input-control pledge-collateral-shares-input" data-pledge-shares="${escapeHtml(item.holdingId)}" value="${val}" ${checked ? '' : 'disabled'} />
@@ -4609,12 +4559,6 @@ function bindEvents() {
     renderAllDashboardBoundViews();
     if (!document.getElementById('modal-pledge').classList.contains('hidden')) {
       renderPledgeModalContent();
-      document.querySelectorAll('#pledge-collateral-picker [data-pledge-cap-label]').forEach((el) => {
-        const tp = toNum(el.dataset.totalPledged) || 0;
-        const rc = toNum(el.dataset.remainingCap) || 0;
-        el.textContent = `總質押 ${mQty(formatNum(tp, 0))} 股 ｜ 可用餘額 ${mQty(formatNum(rc, 0))} 股`;
-      });
-      updatePledgeLivePreview();
     }
     showToast(state.privacyMode ? '已切換為隱私遮罩模式（金額與股數顯示 ****）' : '已恢復顯示完整資產金額', 'ok');
   });
@@ -4698,14 +4642,6 @@ function bindEvents() {
     const pledgeBtn = e.target.closest('[data-manage-pledge]');
     if (pledgeBtn) {
       openPledgeModal(pledgeBtn.dataset.managePledge);
-      return;
-    }
-    const fundBtn = e.target.closest('[data-view-broker-fund]');
-    if (fundBtn) {
-      state.portfolioSubTab = 'holdings';
-      state.portfolioBroker = fundBtn.dataset.viewBrokerFund;
-      switchTab('portfolio');
-      renderPortfolioView();
       return;
     }
     const jumpBtn = e.target.closest('[data-jump-strategy]');
@@ -4817,10 +4753,6 @@ function bindEvents() {
 
     const editFund = e.target.closest('[data-edit-fund]');
     if (editFund) { openFundModal(editFund.dataset.editFund); return; }
-    const editFundCash = e.target.closest('[data-edit-fund-cash]');
-    if (editFundCash) { openFundModal(editFundCash.dataset.editFundCash, 'fund-initial-cash'); return; }
-    const editFundWarn = e.target.closest('[data-edit-fund-warn]');
-    if (editFundWarn) { openFundModal(editFundWarn.dataset.editFundWarn, 'fund-warn-ratio'); return; }
     const editHold = e.target.closest('[data-edit-holding]');
     if (editHold) { openHoldingModal(editHold.dataset.editHolding); return; }
     const sellHold = e.target.closest('[data-sell-holding]');
@@ -5309,7 +5241,6 @@ function bindEvents() {
   document.getElementById('btn-save-settings').addEventListener('click', async () => {
     const newUrl = document.getElementById('input-gas-url').value.trim();
     const warnVal = toNum(document.getElementById('input-default-warn-ratio').value);
-    const applyAllWarn = document.getElementById('input-apply-warn-ratio-all').checked;
     if (warnVal && warnVal >= 100 && warnVal <= 300) {
       state.defaultWarnRatio = warnVal;
       localStorage.setItem(STORAGE_KEYS.DEFAULT_WARN_RATIO, String(warnVal));
@@ -5322,26 +5253,6 @@ function bindEvents() {
     localStorage.removeItem(STORAGE_KEYS.CACHE_SECTORS);
     state.sectors = null;
     state.sectorsLoadedOnce = false;
-
-    if (applyAllWarn && warnVal && warnVal >= 100 && warnVal <= 300) {
-      try {
-        const rows = (state.dashboard.funds || [])
-          .filter((f) => String(f.帳戶類型 || '').trim() !== '貸款/負債' && String(f.券商 || '').trim())
-          .map((f) => ({
-            券商: String(f.券商).trim(),
-            '維持率警示水位%': warnVal,
-          }));
-        if (rows.length > 0) {
-          await apiPost({
-            sheet: '2_資金與槓桿',
-            operation: 'batchUpsert',
-            rows,
-          });
-        }
-      } catch (err) {
-        showToast(`批次套用警示水位失敗：${err.message}`, 'err');
-      }
-    }
 
     closeModal('modal-settings');
     updateHeaderMeta();
@@ -5486,55 +5397,17 @@ function bindEvents() {
     const initRealizedVal = isLiability ? 0 : (toNum(rRaw) !== null ? toNum(rRaw) : '');
     const initCashVal = isLiability ? '' : (toNum(cRaw) !== null ? toNum(cRaw) : '');
     const warnRatio = toNum(document.getElementById('fund-warn-ratio').value) || state.defaultWarnRatio || 150;
-    const newBroker = document.getElementById('fund-broker').value.trim();
-
-    const existingFund = origBroker
-      ? (state.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === origBroker)
-      : null;
-    const wasSkipped = existingFund ? isTruthyFlag(existingFund.略過狀態) : false;
-    const existingSkippedDiff = existingFund ? toNum(existingFund.已略過差異金額) : null;
-
-    let projectedDiff = null;
-    if (!isLiability && initCashVal !== '') {
-      const tempFund = {
-        ...(existingFund || {}),
-        券商: origBroker || newBroker,
-        帳戶類型: accType,
-        初始本金: initPrincipalVal === '' ? 0 : initPrincipalVal,
-        初始已實現累積金額: initRealizedVal === '' ? 0 : initRealizedVal,
-        初始帳戶剩餘現金: initCashVal,
-      };
-      const snap = computeBrokerFundSnapshot(
-        tempFund,
-        state.dashboard.holdings || [],
-        state.dashboard.cashflows || [],
-        state.dashboard.pledges || [],
-        getUsdTwdRate()
-      );
-      projectedDiff = snap ? snap.reconcileDiff : null;
-    }
-
-    let skippedDiffVal = '';
-    if (!isLiability && skip) {
-      if (!origBroker || !wasSkipped) {
-        skippedDiffVal = projectedDiff !== null ? projectedDiff : '';
-      } else {
-        skippedDiffVal = existingSkippedDiff !== null
-          ? existingSkippedDiff
-          : (projectedDiff !== null ? projectedDiff : '');
-      }
-    }
 
     const data = {
-      券商: newBroker,
+      券商: document.getElementById('fund-broker').value.trim(),
       帳戶類型: accType,
       初始本金: initPrincipalVal,
       初始已實現累積金額: initRealizedVal,
       初始帳戶剩餘現金: initCashVal,
       略過狀態: !isLiability && skip,
-      已略過差異金額: skippedDiffVal,
-      總本金含貸款: initPrincipalVal,
-      累計已實現損益: initRealizedVal,
+      已略過差異金額: !isLiability && skip ? '' : '',
+      總本金含貸款: initPrincipalVal === '' ? 0 : initPrincipalVal,
+      累計已實現損益: initRealizedVal === '' ? 0 : initRealizedVal,
       貸款金額: loanAmt,
       '貸款利率%': toNum(document.getElementById('fund-loan-rate').value) || 0,
       '維持率警示水位%': warnRatio,
@@ -5937,10 +5810,7 @@ function safeJsonParse(str, fallback) {
 
 function normalizeDateStr(val) {
   if (!val) return '';
-  const str = String(val).trim().replace(/\//g, '-');
-  const m = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (m) return `${m[1]}-${pad2(Number(m[2]))}-${pad2(Number(m[3]))}`;
-  return str.slice(0, 10);
+  return String(val).slice(0, 10);
 }
 
 function pad2(n) {
@@ -5994,7 +5864,7 @@ function registerServiceWorker() {
 
 document.addEventListener('DOMContentLoaded', () => {
   // 清除舊版類股雷達 localStorage 快取，確保顯示最新細項分類結構
-  ['stp_cache_sectors_v1', 'stp_cache_sectors_v2', 'stp_cache_sectors_v3', 'stp_cache_sectors_v4', 'stp_cache_dashboard_v3'].forEach((k) => {
+  ['stp_cache_sectors_v1', 'stp_cache_sectors_v2', 'stp_cache_sectors_v3', 'stp_cache_dashboard_v3'].forEach((k) => {
     localStorage.removeItem(k);
   });
   applyTheme(state.uiTheme);

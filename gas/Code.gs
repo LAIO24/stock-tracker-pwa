@@ -874,8 +874,8 @@ function classifyDetailedSubSectors(indCode, name, biz) {
     if (/封裝|測試|封測|探針卡|測試介面/i.test(text)) addTag('電子上游-IC封測');
     if (/設備|無塵室|化學品|光阻|矽晶圓|再生晶圓|材料/i.test(text)) addTag('電子上游-半導體設備材料');
     if (/二極體|MOSFET|功率|整流/i.test(text)) addTag('電子上游-功率元件');
-    if (/IC設計|矽智財|IP設計/i.test(text) || tags.length === 0) {
-      addTag('電子上游-IC設計');
+    if (tags.length === 0 || /IC設計|矽智財|IP設計/i.test(text)) {
+      if (tags.length === 0) addTag('電子上游-IC設計');
     }
     return { major: '電子上游', sub: tags.join(', ') };
   }
@@ -2062,7 +2062,7 @@ function getAggregatedSectorsData_() {
     totalStocks++;
 
     const baseMajorCategory = String(r['大分類'] || r['主產業'] || '未分類').trim() || '未分類';
-    const rawSubCategory = String(r['細項分類'] || r['次產業'] || r['子分類'] || '').trim();
+    const rawSubCategory = String(r['細項分類'] || '').trim();
     const name = String(r['名稱'] || '').trim();
     const price = parseNumber_(r['現價']);
     const changePct = parseNumber_(r['當日漲跌幅%']);
@@ -2179,7 +2179,6 @@ function getAggregatedSectorsData_() {
     g.stocks.sort((a, b) => (b.changePct != null ? b.changePct : -999) - (a.changePct != null ? a.changePct : -999));
     return {
       subCategory: g.subCategory,
-      majorCategory: Object.keys(g.majorCategories)[0] || '未分類',
       majorCategories: Object.keys(g.majorCategories),
       count: g.count,
       avgChangePct: gAvg.avgChangePct,
@@ -2320,7 +2319,9 @@ function doPost(e) {
       }
 
       const sheet = ss.getSheetByName(sheetName) || ss.insertSheet(sheetName);
-      ensureSheetColumnsSafely_(sheet, HEADERS[sheetName]);
+      if (sheet.getLastRow() === 0) {
+        ensureSheetColumnsSafely_(sheet, HEADERS[sheetName]);
+      }
 
       if (opLower === 'create' || opLower === 'add') {
         result = handleCreateRow_(sheet, sheetName, body.data || {});
@@ -2338,10 +2339,16 @@ function doPost(e) {
         sheetName === SHEET_NAMES.HOLDINGS ||
         sheetName === SHEET_NAMES.TRANSACTIONS ||
         sheetName === SHEET_NAMES.CASHFLOWS ||
-        sheetName === SHEET_NAMES.PLEDGES ||
-        sheetName === SHEET_NAMES.FUNDS
+        sheetName === SHEET_NAMES.PLEDGES
       ) {
         shouldAutoResetSkip = true;
+        const bName = (result && result.record && (result.record['券商'] || result.record['帳戶名稱']))
+          || (body.data && (body.data['券商'] || body.data['帳戶名稱']));
+        if (bName) skipResetBrokers = [String(bName).trim()];
+      } else if (sheetName === SHEET_NAMES.FUNDS && !(body.data && isTruthyFlag_(body.data['略過狀態']))) {
+        shouldAutoResetSkip = true;
+        const bName = (result && result.record && result.record['券商']) || (body.data && body.data['券商']) || body.id;
+        if (bName) skipResetBrokers = [String(bName).trim()];
       }
     }
 
@@ -2382,8 +2389,6 @@ function handleSellHolding_(ss, body) {
     throw new Error('缺少必要工作表，請先執行 setupSheets()');
   }
 
-  ensureSheetColumnsSafely_(holdingsSheet, HEADERS[SHEET_NAMES.HOLDINGS]);
-  ensureSheetColumnsSafely_(fundsSheet, HEADERS[SHEET_NAMES.FUNDS]);
   ensureSheetColumnsSafely_(txSheet, HEADERS[SHEET_NAMES.TRANSACTIONS]);
 
   const targetRowIndex = resolveTargetRowIndex_(holdingsSheet, SHEET_NAMES.HOLDINGS, body);
@@ -2872,7 +2877,6 @@ function computeBrokerCashDiffForServer_(ss, fundRow, usdTwd) {
 function autoResetSkippedFundsIfDiffChanged_(ss, targetBrokers) {
   const fundsSheet = ss.getSheetByName(SHEET_NAMES.FUNDS);
   if (!fundsSheet) return;
-  ensureSheetColumnsSafely_(fundsSheet, HEADERS[SHEET_NAMES.FUNDS]);
   const rows = readSheetObjects_(fundsSheet);
   if (rows.length === 0) return;
 
@@ -3256,7 +3260,7 @@ function rowArrayToObject_(headers, values, rowIndex) {
     const h = headers[i];
     let val = values[i];
     if (val instanceof Date) {
-      val = (h === '日期' || h === '最後更新日' || h === '借款日期')
+      val = (h === '日期' || h === '最後更新日')
         ? Utilities.formatDate(val, TIMEZONE, 'yyyy-MM-dd')
         : Utilities.formatDate(val, TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
     }
