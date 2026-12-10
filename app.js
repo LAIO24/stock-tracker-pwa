@@ -15,10 +15,12 @@ const GAS_API_URL = '';
 
 const STORAGE_KEYS = {
   API_URL: 'stp_gas_api_url',
-  CACHE_DASHBOARD: 'stp_cache_dashboard_v3',
-  CACHE_SECTORS: 'stp_cache_sectors_v3',
-  DEMO_DB: 'stp_demo_db_v3',
+  CACHE_DASHBOARD: 'stp_cache_dashboard_v4',
+  CACHE_SECTORS: 'stp_cache_sectors_v4',
+  DEMO_DB: 'stp_demo_db_v4',
   ALERT_CHECKS_PREFIX: 'stp_alert_checks_',
+  PRIVACY_MODE: 'stp_privacy_mode',
+  DEFAULT_WARN_RATIO: 'stp_default_warn_ratio',
 };
 
 // ============================ 全域應用程式狀態 ============================
@@ -33,6 +35,10 @@ const state = {
   portfolioMarket: 'ALL',
   txBroker: 'ALL',
   cashflowAccountFilter: 'ALL',
+
+  // 隱私遮罩 & 維持率警示
+  privacyMode: localStorage.getItem(STORAGE_KEYS.PRIVACY_MODE) === '1',
+  defaultWarnRatio: Number(localStorage.getItem(STORAGE_KEYS.DEFAULT_WARN_RATIO)) || 150,
 
   // 類股雷達（純台股）
   sectorMajor: 'ALL',
@@ -51,6 +57,9 @@ const state = {
   selectedCalcHoldingId: '',
   checklistChecked: {},
 
+  // 質押管理彈窗狀態
+  activePledgeBroker: '',
+
   // 資料模型
   dashboard: {
     holdings: [],
@@ -61,6 +70,7 @@ const state = {
     benchmarks: [],
     cashflows: [],
     journals: [],
+    pledges: [],
     stockLookup: [],
     meta: { usdTwd: 32.15, lastUpdateSummary: null },
   },
@@ -96,6 +106,8 @@ function createInitialDemoDB() {
       建倉基數張數: 1,
       智慧單參數JSON: JSON.stringify({ stopPct: 8, breakevenPct: 10, tiers: [{ minProfitPct: 10, pullbackPct: 8 }] }),
       智慧單設定紀錄: '停損 864.8元｜保本 +10%｜回檔 8% 移動停利',
+      是否質押: true,
+      質押股數: 1000,
       更新時間: '2026-12-09 14:35:00',
     },
     {
@@ -120,6 +132,8 @@ function createInitialDemoDB() {
       建倉基數張數: 3,
       智慧單參數JSON: JSON.stringify({ gridPct: 5, tierLots: 1 }),
       智慧單設定紀錄: '網格 5% 每階1張｜買進 184.3元｜賣出 203.7元',
+      是否質押: false,
+      質押股數: 0,
       更新時間: '2026-12-09 14:35:00',
     },
     {
@@ -218,40 +232,56 @@ function createInitialDemoDB() {
           _rowIndex: 2,
           券商: '台股證券主帳戶',
           帳戶類型: '證券戶',
-          總本金含貸款: 2050000,
+          初始本金: 2050000,
+          初始已實現累積金額: 54200,
+          初始帳戶剩餘現金: 788986,
+          略過狀態: false,
+          已略過差異金額: '',
           貸款金額: 0,
           '貸款利率%': 0,
-          累計已實現損益: 54200,
+          '維持率警示水位%': 150,
           備註: '範例證券投資帳戶（可自行修改或刪除）',
         },
         {
           _rowIndex: 3,
           券商: '期貨保證金戶',
           帳戶類型: '期貨保證金戶',
-          總本金含貸款: 300000,
+          初始本金: 300000,
+          初始已實現累積金額: 12500,
+          初始帳戶剩餘現金: 230500,
+          略過狀態: false,
+          已略過差異金額: '',
           貸款金額: 0,
           '貸款利率%': 0,
-          累計已實現損益: 12500,
+          '維持率警示水位%': 150,
           備註: '期貨 / 選擇權保證金專戶',
         },
         {
           _rowIndex: 4,
           券商: '活存備用帳戶',
           帳戶類型: '銀行活存/外幣',
-          總本金含貸款: 480000,
+          初始本金: 480000,
+          初始已實現累積金額: 0,
+          初始帳戶剩餘現金: 515000,
+          略過狀態: false,
+          已略過差異金額: '',
           貸款金額: 0,
           '貸款利率%': 0,
-          累計已實現損益: 0,
+          '維持率警示水位%': 150,
           備註: '緊急備用金與逢低加碼預備現金',
         },
         {
           _rowIndex: 5,
           券商: '個人週轉貸款',
           帳戶類型: '貸款/負債',
-          總本金含貸款: 350000,
+          初始本金: 350000,
+          初始已實現累積金額: 0,
+          初始帳戶剩餘現金: '',
+          略過狀態: false,
+          已略過差異金額: '',
           貸款金額: 350000,
           '貸款利率%': 2.28,
-          累計已實現損益: 0,
+          '維持率警示水位%': 150,
           備註: '低利信貸總額（計算全資產淨值會自動扣除）',
         },
       ],
@@ -418,6 +448,29 @@ function createInitialDemoDB() {
           '心情/盤勢標籤': '紀律執行',
           心得內容: '今日大盤量增走高，台積電續強已觸及保本上移門檻，已於券商掛好移動停利保護單；ABF 部位接近停損線，明日開盤若跌破嚴格執行減碼，不攤平波段單。',
           更新時間: '2026-12-09 20:10:00',
+        },
+        {
+          ID: 'J-DEMO-002',
+          _rowIndex: 3,
+          日期: '2026-12-06',
+          標題: '檢討：不追高乖離過大族群，靜待網格回測接回',
+          關聯標的代號: '0050',
+          '心情/盤勢標籤': '盤勢觀察',
+          心得內容: '維持率安全是持續在市場複利的根本，使用質押資金加碼前需確認單筆與整戶維持率皆高於警示水位。',
+          更新時間: '2026-12-06 18:30:00',
+        },
+      ],
+      pledges: [
+        {
+          ID: 'P-DEMO-001',
+          _rowIndex: 2,
+          券商: '台股證券主帳戶',
+          質押借款金額: 500000,
+          '質押利率%': 2.35,
+          擔保品明細JSON: JSON.stringify([{ holdingId: 'H-DEMO-001', code: '2330', name: '台積電', shares: 1000 }]),
+          資金入交割戶: true,
+          借款日期: '2026-12-02',
+          備註: '範例股票質押借款（維持率 211%）',
         },
       ],
       stockLookup: Array.from(lookupMap.values()),
@@ -634,6 +687,10 @@ function handleDemoMutation(payload) {
       if (isDeriv && toNum(h.占用保證金)) {
         h.占用保證金 = Math.round(toNum(h.占用保證金) * (remaining / currentShares));
       }
+      if (tradeType === '現股' && toNum(h.質押股數)) {
+        h.質押股數 = Math.min(toNum(h.質押股數), remaining);
+        h.是否質押 = h.質押股數 > 0;
+      }
       h.股數 = remaining;
       h.更新時間 = formatDateTimeNow();
     }
@@ -658,7 +715,9 @@ function handleDemoMutation(payload) {
 
     const fund = db.dashboard.funds.find((f) => f.券商 === h.券商);
     if (fund) {
-      fund.累計已實現損益 = (toNum(fund.累計已實現損益) || 0) + pnl;
+      const curR = getFundFieldNum(fund, '初始已實現累積金額', ['累計已實現損益']) || 0;
+      fund.初始已實現累積金額 = curR + pnl;
+      fund.累計已實現損益 = fund.初始已實現累積金額;
     }
   } else if (operation === 'deleteTransaction') {
     const idx = db.dashboard.transactions.findIndex((t) => t.ID === id || (rowIndex && t._rowIndex === Number(rowIndex)));
@@ -668,7 +727,9 @@ function handleDemoMutation(payload) {
     if (payload.revertPnL) {
       const fund = db.dashboard.funds.find((f) => f.券商 === tx.券商);
       if (fund) {
-        fund.累計已實現損益 = (toNum(fund.累計已實現損益) || 0) - (toNum(tx.已實現損益) || 0);
+        const curR = getFundFieldNum(fund, '初始已實現累積金額', ['累計已實現損益']) || 0;
+        fund.初始已實現累積金額 = curR - (toNum(tx.已實現損益) || 0);
+        fund.累計已實現損益 = fund.初始已實現累積金額;
       }
     }
   } else if (operation === 'saveBenchmark') {
@@ -725,6 +786,67 @@ function handleDemoMutation(payload) {
     }
   } else if (operation === 'deleteJournal') {
     db.dashboard.journals = (db.dashboard.journals || []).filter((j) => j.ID !== id);
+  } else if (operation === 'savePledge') {
+    db.dashboard.pledges = db.dashboard.pledges || [];
+    const list = db.dashboard.pledges;
+    const broker = String(data.券商 || '').trim();
+    const collaterals = typeof data.擔保品明細JSON === 'string'
+      ? safeJsonParse(data.擔保品明細JSON, [])
+      : (data.擔保品明細JSON || []);
+    const capMap = {};
+    (db.dashboard.holdings || []).forEach((h) => {
+      if (String(h.券商 || '').trim() === broker && String(h.交易類型 || '現股') === '現股' && isTruthyFlag(h.是否質押)) {
+        capMap[h.ID] = toNum(h.質押股數) || 0;
+      }
+    });
+    const usedOther = {};
+    list.forEach((pl) => {
+      if (String(pl.券商 || '').trim() !== broker) return;
+      if (id && pl.ID === id) return;
+      safeJsonParse(pl.擔保品明細JSON, []).forEach((c) => {
+        if (c.holdingId) usedOther[c.holdingId] = (usedOther[c.holdingId] || 0) + (toNum(c.shares) || 0);
+      });
+    });
+    collaterals.forEach((c) => {
+      const rem = (capMap[c.holdingId] || 0) - (usedOther[c.holdingId] || 0);
+      if ((toNum(c.shares) || 0) > rem + 1e-6) {
+        throw new Error(`${c.code || c.holdingId} 分配股數超過可用質押股數 (${rem} 股)`);
+      }
+    });
+    const normalized = {
+      ...data,
+      擔保品明細JSON: JSON.stringify(collaterals),
+      資金入交割戶: data.資金入交割戶 !== false,
+    };
+    if (id) {
+      const idx = list.findIndex((p) => p.ID === id);
+      if (idx !== -1) list[idx] = { ...list[idx], ...normalized };
+    } else {
+      list.push({
+        ...normalized,
+        ID: `P-DEMO-${Date.now().toString().slice(-6)}`,
+        _rowIndex: list.length + 2,
+      });
+    }
+  } else if (operation === 'deletePledge') {
+    db.dashboard.pledges = (db.dashboard.pledges || []).filter((p) => p.ID !== id);
+  } else if (operation === 'reconcileFund') {
+    const broker = String(payload.broker || id || '').trim();
+    const hit = (db.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === broker);
+    if (!hit) throw new Error(`找不到帳戶：${broker}`);
+    const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
+    const snap = computeBrokerFundSnapshot(hit, db.dashboard.holdings || [], db.dashboard.cashflows || [], db.dashboard.pledges || [], usdTwd);
+    if (payload.mode === 'applyToRealized') {
+      if (snap.reconcileDiff === null) throw new Error('尚未填入帳戶剩餘現金');
+      const curR = getFundFieldNum(hit, '初始已實現累積金額', ['累計已實現損益']) || 0;
+      hit.初始已實現累積金額 = Math.round(curR + snap.reconcileDiff);
+      hit.累計已實現損益 = hit.初始已實現累積金額;
+      hit.略過狀態 = false;
+      hit.已略過差異金額 = '';
+    } else if (payload.mode === 'skip') {
+      hit.略過狀態 = true;
+      hit.已略過差異金額 = snap.reconcileDiff !== null ? snap.reconcileDiff : '';
+    }
   } else if (sheet === '1_持股明細' || sheet === 'holdings') {
     const list = db.dashboard.holdings;
     if (operation === 'create') {
@@ -763,6 +885,23 @@ function handleDemoMutation(payload) {
     } else if (operation === 'delete') {
       db.dashboard.strategies = list.filter((s) => s.策略名稱 !== id && (!rowIndex || s._rowIndex !== Number(rowIndex)));
     }
+  }
+
+  // 展示模式同步模擬後端：當資金/部位/質押/流水變動後，若已略過帳戶的差異金額已改變，自動恢復紅燈警示
+  const shouldCheckAutoReset = operation !== 'reconcileFund'
+    && !(sheet === '2_資金與槓桿' && data && isTruthyFlag(data.略過狀態));
+  if (shouldCheckAutoReset) {
+    const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
+    (db.dashboard.funds || []).forEach((f) => {
+      if (!isTruthyFlag(f.略過狀態)) return;
+      const snap = computeBrokerFundSnapshot(f, db.dashboard.holdings || [], db.dashboard.cashflows || [], db.dashboard.pledges || [], usdTwd);
+      if (snap.reconcileDiff === null) return;
+      const oldSkip = toNum(f.已略過差異金額);
+      if (snap.reconcileDiff === 0 || oldSkip === null || Math.round(oldSkip) !== snap.reconcileDiff) {
+        f.略過狀態 = false;
+        f.已略過差異金額 = '';
+      }
+    });
   }
 
   saveDemoDB(db);
@@ -917,14 +1056,53 @@ function getUsdTwdRate() {
   return toNum(state.dashboard.meta && state.dashboard.meta.usdTwd) || 32.0;
 }
 
+function isTruthyFlag(val) {
+  if (val === true || val === 1) return true;
+  if (val === false || val === 0 || val === null || val === undefined) return false;
+  const s = String(val).trim().toUpperCase();
+  return s === 'TRUE' || s === '1' || s === 'Y' || s === 'YES' || s === '是';
+}
+
+function getFundFieldNum(fundRow, primaryKey, fallbackKeys) {
+  const p = toNum(fundRow[primaryKey]);
+  if (p !== null) return p;
+  if (Array.isArray(fallbackKeys)) {
+    for (let i = 0; i < fallbackKeys.length; i++) {
+      const fb = toNum(fundRow[fallbackKeys[i]]);
+      if (fb !== null) return fb;
+    }
+  }
+  return null;
+}
+
+function mMoney(str) {
+  return state.privacyMode ? '****' : str;
+}
+
+function mQty(str) {
+  return state.privacyMode ? '****' : str;
+}
+
+function updatePrivacyToggleUI() {
+  const btn = document.getElementById('btn-toggle-privacy');
+  const eyeOpen = document.getElementById('icon-eye-open');
+  const eyeOff = document.getElementById('icon-eye-off');
+  if (!btn || !eyeOpen || !eyeOff) return;
+  btn.classList.toggle('is-privacy-on', state.privacyMode);
+  eyeOpen.classList.toggle('hidden', state.privacyMode);
+  eyeOff.classList.toggle('hidden', !state.privacyMode);
+  btn.title = state.privacyMode ? '目前隱藏資產金額（點擊恢復顯示）' : '隱藏資產金額（只顯示報酬率與維持率%）';
+}
+
 /**
- * 計算單一帳戶的現金流與投資部位快照
+ * 計算單一帳戶的現金流、質押、融資維持率與三色對帳狀態
  */
-function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, usdTwd) {
+function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledges, usdTwd) {
   const broker = String(fundRow.券商 || '').trim();
   const accountType = String(fundRow.帳戶類型 || '證券戶').trim();
-  const brokerHoldings = allHoldings.filter((h) => String(h.券商 || '').trim() === broker);
+  const brokerHoldings = (allHoldings || []).filter((h) => String(h.券商 || '').trim() === broker);
   const brokerCashflows = (allCashflows || []).filter((c) => String(c.帳戶名稱 || '').trim() === broker);
+  const brokerRawPledges = (allPledges || []).filter((p) => String(p.券商 || '').trim() === broker);
 
   let cashflowDelta = 0;
   brokerCashflows.forEach((cf) => {
@@ -932,26 +1110,40 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, usdTwd) {
     cashflowDelta += String(cf.收支別 || '支出').trim() === '收入' ? amt : -amt;
   });
 
-  const principal = toNum(fundRow.總本金含貸款) ?? toNum(fundRow.投入總本金) ?? 0;
+  const principal = getFundFieldNum(fundRow, '初始本金', ['總本金含貸款', '投入總本金']) ?? 0;
   const rawLoan = toNum(fundRow.貸款金額) || 0;
   const loanRate = toNum(fundRow['貸款利率%']) || 0;
-  const realizedPnL = toNum(fundRow.累計已實現損益) || 0;
+  const realizedPnL = getFundFieldNum(fundRow, '初始已實現累積金額', ['累計已實現損益']) ?? 0;
+  const initialCash = toNum(fundRow.初始帳戶剩餘現金);
+  const isSkipped = isTruthyFlag(fundRow.略過狀態);
+  const skippedDiff = toNum(fundRow.已略過差異金額);
+  const warnRatio = toNum(fundRow['維持率警示水位%']) ?? state.defaultWarnRatio ?? 150;
+
   const isLiabilityAccount = accountType === '貸款/負債';
   const effectiveLoan = isLiabilityAccount ? (rawLoan > 0 ? rawLoan : principal) : rawLoan;
 
   let spotWarrantCostTwd = 0;
   let marginDebtTwd = 0;
   let marginOwnTwd = 0;
+  let marginMarketValTwd = 0;
   let shortDepositTwd = 0;
   let occupiedMarginTwd = 0;
   let marginMonthlyInterest = 0;
+  let pledgedHoldingsMarketValTwd = 0;
+
+  const holdingById = {};
+  const holdingByCode = {};
 
   brokerHoldings.forEach((h) => {
     const isUS = isUSMarket(h.市場);
     const fx = isUS ? usdTwd : 1;
     const shares = Math.abs(toNum(h.股數) || 0);
     const cost = toNum(h.成本均價) || 0;
+    const price = toNum(h.現價) || cost;
     const tradeType = String(h.交易類型 || '現股').trim();
+
+    if (h.ID) holdingById[h.ID] = { h, price, fx, shares };
+    if (h.代號) holdingByCode[String(h.代號).trim().toUpperCase()] = { h, price, fx, shares };
 
     if (tradeType === '期貨' || tradeType === '選擇權') {
       occupiedMarginTwd += (toNum(h.占用保證金) || 0) * fx;
@@ -962,11 +1154,13 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, usdTwd) {
     const shortRatio = toNum(h['融券成數%']) !== null ? toNum(h['融券成數%']) : 90;
     const marginRate = toNum(h['融資利率%']) || 0;
     const costBasisTwd = shares * cost * fx;
+    const marketValTwd = shares * price * fx;
 
     if (tradeType === '融資') {
       const debt = costBasisTwd * (marginRatio / 100);
       marginDebtTwd += debt;
       marginOwnTwd += (costBasisTwd - debt);
+      marginMarketValTwd += marketValTwd;
       if (debt > 0 && marginRate > 0) {
         marginMonthlyInterest += (debt * (marginRate / 100)) / 12;
       }
@@ -974,16 +1168,95 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, usdTwd) {
       shortDepositTwd += costBasisTwd * (shortRatio / 100);
     } else {
       spotWarrantCostTwd += costBasisTwd;
+      if (tradeType === '現股' && isTruthyFlag(h.是否質押)) {
+        const pShares = Math.min(shares, Math.max(0, toNum(h.質押股數) || 0));
+        pledgedHoldingsMarketValTwd += pShares * price * fx;
+      }
     }
   });
 
+  // 統計該券商多筆質押借款與單筆維持率
+  let pledgeLoanTotalTwd = 0;
+  let pledgedCashInTwd = 0;
+  let pledgeMonthlyInterest = 0;
+  let allocatedCollateralValTotalTwd = 0;
+
+  const enrichedPledges = brokerRawPledges.map((pl) => {
+    const loanAmt = Math.abs(toNum(pl.質押借款金額) || 0);
+    const rate = toNum(pl['質押利率%']) || 0;
+    const rawIn = pl.資金入交割戶;
+    const intoCash = (rawIn === '' || rawIn === undefined || rawIn === null) ? true : isTruthyFlag(rawIn);
+    const collaterals = safeJsonParse(pl.擔保品明細JSON, []);
+
+    let collateralValTwd = 0;
+    const resolvedItems = (Array.isArray(collaterals) ? collaterals : []).map((c) => {
+      const info = holdingById[c.holdingId] || holdingByCode[String(c.code || '').trim().toUpperCase()] || null;
+      const sh = Math.abs(toNum(c.shares) || 0);
+      const val = info ? sh * info.price * info.fx : 0;
+      collateralValTwd += val;
+      return {
+        holdingId: c.holdingId || (info && info.h.ID) || '',
+        code: c.code || (info && info.h.代號) || '',
+        name: c.name || (info && info.h.名稱) || '',
+        shares: sh,
+        marketValTwd: val,
+      };
+    });
+
+    const maintenanceRatio = loanAmt > 0 ? (collateralValTwd / loanAmt) * 100 : null;
+    const monthlyInterest = loanAmt > 0 && rate > 0 ? (loanAmt * (rate / 100)) / 12 : 0;
+
+    pledgeLoanTotalTwd += loanAmt;
+    if (intoCash) pledgedCashInTwd += loanAmt;
+    pledgeMonthlyInterest += monthlyInterest;
+    allocatedCollateralValTotalTwd += collateralValTwd;
+
+    return {
+      ...pl,
+      _loanAmt: loanAmt,
+      _rate: rate,
+      _intoCash: intoCash,
+      _items: resolvedItems,
+      _collateralValTwd: collateralValTwd,
+      _maintenanceRatio: maintenanceRatio,
+      _isDanger: maintenanceRatio !== null && maintenanceRatio < warnRatio,
+      _monthlyInterest: monthlyInterest,
+    };
+  });
+
+  const effectivePledgeCollateralTwd = pledgedHoldingsMarketValTwd > 0
+    ? pledgedHoldingsMarketValTwd
+    : allocatedCollateralValTotalTwd;
+  const brokerPledgeRatio = pledgeLoanTotalTwd > 0 ? (effectivePledgeCollateralTwd / pledgeLoanTotalTwd) * 100 : null;
+  const brokerMarginRatio = marginDebtTwd > 0 ? (marginMarketValTwd / marginDebtTwd) * 100 : null;
+
   const availableCashTwd = isLiabilityAccount
     ? cashflowDelta
-    : (principal + realizedPnL + cashflowDelta - spotWarrantCostTwd - marginOwnTwd - shortDepositTwd - occupiedMarginTwd);
+    : (principal + realizedPnL + pledgedCashInTwd + cashflowDelta - spotWarrantCostTwd - marginOwnTwd - shortDepositTwd - occupiedMarginTwd);
 
   const loanMonthlyInterest = effectiveLoan > 0 && loanRate > 0
     ? (effectiveLoan * (loanRate / 100)) / 12
     : 0;
+
+  // 三色對帳狀態計算（需求 7 & 8）
+  const reconcileDiff = (!isLiabilityAccount && initialCash !== null)
+    ? Math.round(initialCash - availableCashTwd)
+    : null;
+
+  let reconcileStatus = 'none';
+  if (!isLiabilityAccount) {
+    if (reconcileDiff === 0) {
+      reconcileStatus = 'green';
+    } else if (isSkipped && initialCash === null) {
+      reconcileStatus = 'blue';
+    } else if (isSkipped && reconcileDiff !== null && skippedDiff !== null && Math.round(skippedDiff) === reconcileDiff) {
+      reconcileStatus = 'blue';
+    } else if (!isSkipped && initialCash === null) {
+      reconcileStatus = 'unset';
+    } else {
+      reconcileStatus = 'red';
+    }
+  }
 
   return {
     broker,
@@ -993,14 +1266,29 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, usdTwd) {
     loanAmount: effectiveLoan,
     loanRate,
     realizedPnL,
+    initialCash,
+    isSkipped,
+    skippedDiff,
+    warnRatio,
     cashflowDelta,
     marginDebtTwd,
+    marginMarketValTwd,
     marginOwnTwd,
+    brokerMarginRatio,
+    isMarginDanger: brokerMarginRatio !== null && brokerMarginRatio < warnRatio,
+    pledgedHoldingsMarketValTwd,
+    pledgeLoanTotalTwd,
+    pledgedCashInTwd,
+    brokerPledgeRatio,
+    isPledgeDanger: brokerPledgeRatio !== null && brokerPledgeRatio < warnRatio,
+    enrichedPledges,
     shortDepositTwd,
     occupiedMarginTwd,
     marginAndShortDepositTwd: marginOwnTwd + shortDepositTwd + occupiedMarginTwd,
     availableCashTwd,
-    monthlyInterest: loanMonthlyInterest + marginMonthlyInterest,
+    reconcileDiff,
+    reconcileStatus,
+    monthlyInterest: loanMonthlyInterest + marginMonthlyInterest + pledgeMonthlyInterest,
   };
 }
 
@@ -1012,11 +1300,16 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
   const allHoldings = state.dashboard.holdings || [];
   const allFunds = state.dashboard.funds || [];
   const allCashflows = state.dashboard.cashflows || [];
+  const allPledges = state.dashboard.pledges || [];
 
   const filteredFunds = allFunds.filter(
     (f) => brokerFilter === 'ALL' || String(f.券商).trim() === brokerFilter
   );
-  const brokerSnaps = filteredFunds.map((f) => computeBrokerFundSnapshot(f, allHoldings, allCashflows, usdTwd));
+  const brokerSnaps = filteredFunds.map((f) =>
+    computeBrokerFundSnapshot(f, allHoldings, allCashflows, allPledges, usdTwd)
+  );
+  const warnByBroker = {};
+  brokerSnaps.forEach((s) => { warnByBroker[s.broker] = s.warnRatio; });
 
   const holdingsByBroker = allHoldings.filter(
     (h) => brokerFilter === 'ALL' || String(h.券商).trim() === brokerFilter
@@ -1059,6 +1352,13 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
       const costBasis = shares * cost * mult;
       const marketValue = shares * price * mult;
       const marketValueTwd = marketValue * fx;
+      const marginDebtTwd = tradeType === '融資' ? costBasis * fx * (marginRatio / 100) : 0;
+      const maintRatio = tradeType === '融資' && marginDebtTwd > 0
+        ? (marketValueTwd / marginDebtTwd) * 100
+        : null;
+      const warnRatio = warnByBroker[String(h.券商 || '').trim()] ?? state.defaultWarnRatio ?? 150;
+      const isPledged = tradeType === '現股' && isTruthyFlag(h.是否質押);
+      const pledgedShares = isPledged ? Math.min(shares, Math.max(0, toNum(h.質押股數) || 0)) : 0;
 
       let pnl = 0;
       if (isDeriv) {
@@ -1120,6 +1420,12 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
         _pnl: pnl,
         _pnlTwd: pnlTwd,
         _pnlPct: pnlPct,
+        _marginDebtTwd: marginDebtTwd,
+        _maintRatio: maintRatio,
+        _warnRatio: warnRatio,
+        _isRatioDanger: maintRatio !== null && maintRatio < warnRatio,
+        _isPledged: isPledged,
+        _pledgedShares: pledgedShares,
       };
     })
     .filter((h) => marketFilter === 'ALL' || (marketFilter === 'US' ? h._isUS : !h._isUS));
@@ -1129,6 +1435,7 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
   const totalRealizedPnL = brokerSnaps.reduce((s, b) => s + b.realizedPnL, 0);
   const totalAvailableCashTwd = brokerSnaps.reduce((s, b) => s + b.availableCashTwd, 0);
   const totalMarginDebtAll = brokerSnaps.reduce((s, b) => s + b.marginDebtTwd, 0);
+  const totalPledgeLoanAll = brokerSnaps.reduce((s, b) => s + b.pledgeLoanTotalTwd, 0);
   const totalMonthlyInterest = brokerSnaps.reduce((s, b) => s + b.monthlyInterest, 0);
 
   const usNetUsd = usMarketValUsd + usDerivMarginUsd + usDerivPnlUsd;
@@ -1142,10 +1449,11 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     (twMarketValTwd - twMarginDebtTwd + twShortDepositTwd + twShortPnlTwd + twDerivMarginTwd + twDerivPnlTwd) +
     usNetTwd +
     totalAvailableCashTwd -
-    totalBrokerLoan;
+    totalBrokerLoan -
+    totalPledgeLoanAll;
 
   const twNetTwd = combinedNavTwd - usNetTwd;
-  const totalDebtAll = totalBrokerLoan + totalMarginDebtAll;
+  const totalDebtAll = totalBrokerLoan + totalMarginDebtAll + totalPledgeLoanAll;
 
   let displayNavTwd = combinedNavTwd;
   let displayUnrealizedPnlTwd = totalUnrealizedPnlTwd;
@@ -1175,6 +1483,7 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     totalPrincipalAssetAccounts,
     totalBrokerLoan,
     totalMarginDebtAll,
+    totalPledgeLoanAll,
     totalDebtAll,
     totalRealizedPnL,
     totalAvailableCashTwd,
@@ -1228,12 +1537,69 @@ function toggleTodayAlertCheck(alertId, checked) {
   localStorage.setItem(key, JSON.stringify(Array.from(set)));
 }
 
-function buildSmartOrderAlerts(holdings) {
+function buildSmartOrderAlerts(holdings, brokerSnaps = []) {
   const strategies = state.dashboard.strategies || [];
   const checkedSet = getTodayAlertChecksSet();
   const alerts = [];
 
+  // 1. 融資 / 質押維持率低於警示水位通知（需求 6）
+  (brokerSnaps || []).forEach((b) => {
+    if (b.isMarginDanger && b.brokerMarginRatio !== null) {
+      const alertId = `ratio-broker-margin::${b.broker}`;
+      alerts.push({
+        alertId,
+        checked: checkedSet.has(alertId),
+        type: 'stop',
+        priority: 0,
+        holdingId: '',
+        title: `🚨 ${b.broker} — 整戶融資維持率跌破警戒 (${b.brokerMarginRatio.toFixed(1)}%)`,
+        desc: `已低於您設定的警示水位 ${b.warnRatio}%，請評估補足保證金或適度減碼。`,
+      });
+    }
+    if (b.isPledgeDanger && b.brokerPledgeRatio !== null) {
+      const alertId = `ratio-broker-pledge::${b.broker}`;
+      alerts.push({
+        alertId,
+        checked: checkedSet.has(alertId),
+        type: 'stop',
+        priority: 0,
+        holdingId: '',
+        brokerForPledge: b.broker,
+        title: `🚨 ${b.broker} — 整體質押維持率跌破警戒 (${b.brokerPledgeRatio.toFixed(1)}%)`,
+        desc: `整體質押維持率低於 ${b.warnRatio}% 警示水位，請點擊管理質押補入擔保品或償還部分借款。`,
+      });
+    }
+    (b.enrichedPledges || []).forEach((pl, idx) => {
+      if (pl._isDanger && pl._maintenanceRatio !== null) {
+        const alertId = `ratio-pledge::${pl.ID}`;
+        alerts.push({
+          alertId,
+          checked: checkedSet.has(alertId),
+          type: 'stop',
+          priority: 0,
+          holdingId: '',
+          brokerForPledge: b.broker,
+          title: `⚠️ ${b.broker} 質押借款 #${idx + 1} 維持率過低 (${pl._maintenanceRatio.toFixed(1)}%)`,
+          desc: `單筆維持率低於警示水位 ${b.warnRatio}%（利率 ${pl._rate}%），請盡速調整擔保品或還款。`,
+        });
+      }
+    });
+  });
+
   holdings.forEach((h) => {
+    if (h._isRatioDanger && h._maintRatio !== null) {
+      const alertId = `ratio-holding::${h.ID}`;
+      alerts.push({
+        alertId,
+        checked: checkedSet.has(alertId),
+        type: 'stop',
+        priority: 0,
+        holdingId: h.ID,
+        title: `⚠️ ${h.代號} ${h.名稱} (${h.券商}) — 融資維持率 ${h._maintRatio.toFixed(1)}% 警戒`,
+        desc: `個股融資維持率低於設定水位 ${h._warnRatio}%，建議檢視風險控管或償還部分融資。`,
+      });
+    }
+
     const cost = toNum(h.成本均價);
     const price = toNum(h.現價);
     if (!cost || !price || cost <= 0) return;
@@ -1411,8 +1777,8 @@ function renderDashboardView() {
     : '全資產總淨值 (Total Net Worth)';
 
   const heroValueDisplay = state.dashboardMarket === 'US'
-    ? `$${formatNum(m.usNetUsd, 2)} <span style="font-size:15px;font-weight:600;color:var(--text-secondary);">(${formatCurrencyTwd(m.usNetTwd)})</span>`
-    : formatCurrencyTwd(m.displayNavTwd);
+    ? `${mMoney(`$${formatNum(m.usNetUsd, 2)}`)} <span style="font-size:15px;font-weight:600;color:var(--text-secondary);">(${mMoney(formatCurrencyTwd(m.usNetTwd))})</span>`
+    : mMoney(formatCurrencyTwd(m.displayNavTwd));
 
   document.getElementById('dashboard-hero-cards').innerHTML = `
     <div class="hero-nav-card">
@@ -1421,8 +1787,8 @@ function renderDashboardView() {
           <div class="hero-label">${state.dashboardBroker === 'ALL' ? '' : `${escapeHtml(state.dashboardBroker)} ・ `}${marketTitle}</div>
           <div class="hero-value num">${heroValueDisplay}</div>
           <div class="hero-subline">
-            <span>未實現損益：<strong class="num ${pnlClass}">${formatSignedCurrencyTwd(m.displayUnrealizedPnlTwd)}</strong></span>
-            <span>可用現金與活存：<strong class="num">${formatCurrencyTwd(m.totalAvailableCashTwd)}</strong></span>
+            <span>未實現損益：<strong class="num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(m.displayUnrealizedPnlTwd))}</strong></span>
+            <span>可用現金與活存：<strong class="num">${mMoney(formatCurrencyTwd(m.totalAvailableCashTwd))}</strong></span>
           </div>
         </div>
         <div class="leverage-pill ${levClass}">
@@ -1440,23 +1806,23 @@ function renderDashboardView() {
     <div class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-label">台／美部位分開結算</div>
-        <div class="kpi-val num" style="font-size:14.5px;">台 ${formatCompactTwd(m.twNetTwd)}</div>
-        <div class="kpi-sub num">美 $${formatNum(m.usNetUsd, 0)} (${formatCompactTwd(m.usNetTwd)})</div>
+        <div class="kpi-val num" style="font-size:14.5px;">台 ${mMoney(formatCompactTwd(m.twNetTwd))}</div>
+        <div class="kpi-sub num">美 ${mMoney(`$${formatNum(m.usNetUsd, 0)}`)} (${mMoney(formatCompactTwd(m.usNetTwd))})</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">投資合約曝險總值</div>
-        <div class="kpi-val num">${formatCompactTwd(m.totalExposureTwd)}</div>
+        <div class="kpi-val num">${mMoney(formatCompactTwd(m.totalExposureTwd))}</div>
         <div class="kpi-sub">含股票＋期權名目曝險</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">總負債 (貸款＋融資)</div>
-        <div class="kpi-val num ${m.totalDebtAll > 0 ? 'text-warn' : ''}">${formatCompactTwd(m.totalDebtAll)}</div>
-        <div class="kpi-sub">貸款 ${formatCompactTwd(m.totalBrokerLoan)} / 融資 ${formatCompactTwd(m.totalMarginDebtAll)}</div>
+        <div class="kpi-label">總負債 (貸款＋融資＋質押)</div>
+        <div class="kpi-val num ${m.totalDebtAll > 0 ? 'text-warn' : ''}">${mMoney(formatCompactTwd(m.totalDebtAll))}</div>
+        <div class="kpi-sub">貸款 ${mMoney(formatCompactTwd(m.totalBrokerLoan))} / 融質 ${mMoney(formatCompactTwd(m.totalMarginDebtAll + m.totalPledgeLoanAll))}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">預估月利息 / 已實現</div>
-        <div class="kpi-val num ${m.totalMonthlyInterest > 0 ? 'text-danger' : ''}">${formatCurrencyTwd(m.totalMonthlyInterest)}</div>
-        <div class="kpi-sub num">累計已實現 ${formatSignedCurrencyTwd(m.totalRealizedPnL)}</div>
+        <div class="kpi-val num ${m.totalMonthlyInterest > 0 ? 'text-danger' : ''}">${mMoney(formatCurrencyTwd(m.totalMonthlyInterest))}</div>
+        <div class="kpi-sub num">累計已實現 ${mMoney(formatSignedCurrencyTwd(m.totalRealizedPnL))}</div>
       </div>
     </div>
   `;
@@ -1562,15 +1928,15 @@ function renderDashboardView() {
       <div class="asset-donut-legend">
         <div class="asset-legend-row">
           <span><span class="legend-dot stack-invest"></span> 股票／期權部位</span>
-          <strong class="num">${formatCompactTwd(investVal)} (${pInvest.toFixed(1)}%)</strong>
+          <strong class="num">${mMoney(formatCompactTwd(investVal))} (${pInvest.toFixed(1)}%)</strong>
         </div>
         <div class="asset-legend-row">
           <span><span class="legend-dot stack-cash"></span> 現金與活存餘額</span>
-          <strong class="num">${formatCompactTwd(cashVal)} (${pCash.toFixed(1)}%)</strong>
+          <strong class="num">${mMoney(formatCompactTwd(cashVal))} (${pCash.toFixed(1)}%)</strong>
         </div>
         <div class="asset-legend-row">
-          <span><span class="legend-dot stack-debt"></span> 貸款與融資負債</span>
-          <strong class="num text-warn">${formatCompactTwd(debtVal)} (${pDebt.toFixed(1)}%)</strong>
+          <span><span class="legend-dot stack-debt"></span> 貸款、融資與質押負債</span>
+          <strong class="num text-warn">${mMoney(formatCompactTwd(debtVal))} (${pDebt.toFixed(1)}%)</strong>
         </div>
       </div>
     </div>
@@ -1594,7 +1960,7 @@ function renderDashboardView() {
                     <span class="text-muted">${escapeHtml(h.名稱)}</span>
                   </div>
                   <div class="num">
-                    <span>${formatCompactTwd(h._marketValueTwd)}</span>
+                    <span>${mMoney(formatCompactTwd(h._marketValueTwd))}</span>
                     <span class="badge badge-neutral">${weight.toFixed(1)}%</span>
                   </div>
                 </div>
@@ -1604,21 +1970,21 @@ function renderDashboardView() {
     }
   `;
 
-  // 4. 可勾選今日智慧單提醒（勾選後畫刪除線並移至最下方）
-  const alerts = buildSmartOrderAlerts(m.enrichedHoldings);
+  // 4. 可勾選今日智慧單與維持率提醒（勾選後畫刪除線並移至最下方）
+  const alerts = buildSmartOrderAlerts(m.enrichedHoldings, m.brokerSnaps);
   const doneCount = alerts.filter((a) => a.checked).length;
 
   document.getElementById('dashboard-alerts-card').innerHTML = `
     <div class="card-header-row">
       <div>
-        <h2 class="card-title">今日智慧單提醒</h2>
+        <h2 class="card-title">今日智慧單與維持率提醒</h2>
         <p class="card-subtitle">勾選已完成項目將加上刪除線並移至最下方（當日記憶不重置）</p>
       </div>
       <span class="badge badge-neutral">${doneCount} / ${alerts.length} 已處理</span>
     </div>
     ${
       alerts.length === 0
-        ? '<div class="empty-state">目前無觸發智慧單提醒的部位（無策略／長線存股不跳提醒）。</div>'
+        ? '<div class="empty-state">目前無觸發智慧單或維持率警戒的部位。</div>'
         : `<div class="alert-list">
             ${alerts
               .map(
@@ -1631,7 +1997,11 @@ function renderDashboardView() {
                     <div class="alert-desc">${escapeHtml(a.desc)}</div>
                   </div>
                 </label>
-                <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(a.holdingId)}">試算</button>
+                ${
+                  a.brokerForPledge
+                    ? `<button type="button" class="btn btn-secondary btn-sm" data-manage-pledge="${escapeHtml(a.brokerForPledge)}">質押</button>`
+                    : `<button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(a.holdingId)}">試算</button>`
+                }
               </div>`
               )
               .join('')}
@@ -1647,9 +2017,9 @@ function renderPortfolioView() {
   const snaps = allMetrics.brokerSnaps;
 
   document.getElementById('funds-summary-strip').innerHTML = `
-    <span>資產帳戶本金：<strong class="num">${formatCurrencyTwd(allMetrics.totalPrincipalAssetAccounts)}</strong></span>
-    <span>貸款＋融資：<strong class="num ${allMetrics.totalDebtAll > 0 ? 'text-warn' : ''}">${formatCurrencyTwd(allMetrics.totalDebtAll)}</strong></span>
-    <span>自動可用現金：<strong class="num">${formatCurrencyTwd(allMetrics.totalAvailableCashTwd)}</strong></span>
+    <span>資產帳戶本金：<strong class="num">${mMoney(formatCurrencyTwd(allMetrics.totalPrincipalAssetAccounts))}</strong></span>
+    <span>貸款＋融資＋質押：<strong class="num ${allMetrics.totalDebtAll > 0 ? 'text-warn' : ''}">${mMoney(formatCurrencyTwd(allMetrics.totalDebtAll))}</strong></span>
+    <span>自動可用現金：<strong class="num">${mMoney(formatCurrencyTwd(allMetrics.totalAvailableCashTwd))}</strong></span>
   `;
 
   const fundsListEl = document.getElementById('funds-list');
@@ -1660,35 +2030,75 @@ function renderPortfolioView() {
       .map((b) => {
         const cashClass = b.availableCashTwd < 0 ? 'text-danger' : 'text-primary';
         const pnlClass = b.realizedPnL > 0 ? 'text-up' : b.realizedPnL < 0 ? 'text-down' : '';
+        const showPledgeBtn = b.accountType === '證券戶' || b.pledgedHoldingsMarketValTwd > 0 || b.pledgeLoanTotalTwd > 0;
+
+        let reconcileHtml = '';
+        if (b.reconcileStatus === 'green') {
+          reconcileHtml = `<div class="reconcile-box is-green">✅ 帳戶金額已吻合（設定現金與系統推算現金一致：${mMoney(formatCurrencyTwd(b.availableCashTwd))}）</div>`;
+        } else if (b.reconcileStatus === 'red') {
+          const signDiff = formatSignedCurrencyTwd(b.reconcileDiff);
+          reconcileHtml = `
+            <div class="reconcile-box is-red">
+              <div>⚠️ <strong>帳戶金額不符，差異金額：${mMoney(signDiff)}</strong></div>
+              <div class="kpi-sub" style="margin-top:2px;color:#fecaca;">
+                目標剩餘現金 ${mMoney(formatCurrencyTwd(b.initialCash))} vs. 系統推算 ${mMoney(formatCurrencyTwd(b.availableCashTwd))}
+              </div>
+              <div class="reconcile-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-reconcile-apply="${escapeHtml(b.broker)}">計入已實現損益</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-reconcile-skip="${escapeHtml(b.broker)}">略過</button>
+              </div>
+            </div>
+          `;
+        } else if (b.reconcileStatus === 'blue') {
+          const skipTxt = b.reconcileDiff !== null
+            ? `已略過差異（差異金額：${mMoney(formatSignedCurrencyTwd(b.reconcileDiff))}）`
+            : '已略過期初對帳（尚未核對初始現金）';
+          reconcileHtml = `<div class="reconcile-box is-blue">ℹ️ ${skipTxt}</div>`;
+        } else if (b.reconcileStatus === 'unset') {
+          reconcileHtml = `<div class="reconcile-box is-blue">ℹ️ 尚未設定帳戶剩餘現金（系統推算現金：${mMoney(formatCurrencyTwd(b.availableCashTwd))}）</div>`;
+        }
+
+        const marginRatioBadge = b.brokerMarginRatio !== null
+          ? `<span class="ratio-badge num ${b.isMarginDanger ? 'ratio-danger' : 'ratio-safe'}">${b.isMarginDanger ? '⚠️ ' : ''}整戶融資維持率 ${b.brokerMarginRatio.toFixed(1)}%</span>`
+          : '';
+        const pledgeRatioBadge = b.brokerPledgeRatio !== null
+          ? `<span class="ratio-badge num ${b.isPledgeDanger ? 'ratio-danger' : 'ratio-safe'}">${b.isPledgeDanger ? '⚠️ ' : ''}整體質押維持率 ${b.brokerPledgeRatio.toFixed(1)}%</span>`
+          : '';
+
         return `
-          <div class="fund-card" data-edit-fund="${escapeHtml(b.broker)}">
+          <div class="fund-card">
             <div class="fund-card-head">
               <div>
                 <span class="fund-broker-name">${escapeHtml(b.broker)}</span>
                 <span class="badge badge-spot" style="margin-left:6px;">${escapeHtml(b.accountType)}</span>
               </div>
-              <span class="badge badge-neutral">編輯</span>
+              <div class="fund-card-actions">
+                ${showPledgeBtn ? `<button type="button" class="fund-pledge-link-btn" data-manage-pledge="${escapeHtml(b.broker)}">質押價值 ${mMoney(formatCompactTwd(b.pledgedHoldingsMarketValTwd))}</button>` : ''}
+                <button type="button" class="btn btn-secondary btn-sm" data-edit-fund="${escapeHtml(b.broker)}">編輯</button>
+              </div>
             </div>
             <div class="fund-metrics-grid">
               <div>
-                <div class="fund-metric-label">${b.isLiabilityAccount ? '負債總額' : '總本金(含貸款)'}</div>
-                <div class="fund-metric-val num ${b.isLiabilityAccount ? 'text-warn' : ''}">${formatCompactTwd(b.isLiabilityAccount ? b.loanAmount : b.principal)}</div>
+                <div class="fund-metric-label">${b.isLiabilityAccount ? '負債總額' : '初始本金'}</div>
+                <div class="fund-metric-val num ${b.isLiabilityAccount ? 'text-warn' : ''}">${mMoney(formatCompactTwd(b.isLiabilityAccount ? b.loanAmount : b.principal))}</div>
               </div>
               <div>
-                <div class="fund-metric-label">貸款金額 / 利率</div>
-                <div class="fund-metric-val num ${b.loanAmount > 0 ? 'text-warn' : ''}">${formatCompactTwd(b.loanAmount)} (${b.loanRate}%)</div>
+                <div class="fund-metric-label">貸款 / 利率</div>
+                <div class="fund-metric-val num ${b.loanAmount > 0 ? 'text-warn' : ''}">${mMoney(formatCompactTwd(b.loanAmount))} (${b.loanRate}%)</div>
               </div>
               <div>
-                <div class="fund-metric-label">累計已實現損益</div>
-                <div class="fund-metric-val num ${pnlClass}">${formatSignedCurrencyTwd(b.realizedPnL)}</div>
+                <div class="fund-metric-label">已實現累積金額</div>
+                <div class="fund-metric-val num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(b.realizedPnL))}</div>
               </div>
             </div>
             <div class="fund-auto-strip num">
-              <span>可用現金餘額：<strong class="${cashClass}">${formatCompactTwd(b.availableCashTwd)}</strong></span>
-              <span>流水淨變動：<strong class="${b.cashflowDelta >= 0 ? 'text-up' : 'text-down'}">${formatSignedCurrencyTwd(b.cashflowDelta)}</strong></span>
-              <span>融資總額：<strong>${formatCompactTwd(b.marginDebtTwd)}</strong></span>
-              <span>自備／保證金：<strong>${formatCompactTwd(b.marginAndShortDepositTwd)}</strong></span>
+              <span>系統推算現金：<strong class="${cashClass}">${mMoney(formatCompactTwd(b.availableCashTwd))}</strong></span>
+              <span>流水淨變動：<strong class="${b.cashflowDelta >= 0 ? 'text-up' : 'text-down'}">${mMoney(formatSignedCurrencyTwd(b.cashflowDelta))}</strong></span>
+              <span>融資 / 質押借款：<strong>${mMoney(formatCompactTwd(b.marginDebtTwd))} / ${mMoney(formatCompactTwd(b.pledgeLoanTotalTwd))}</strong></span>
+              <span>自備／保證金：<strong>${mMoney(formatCompactTwd(b.marginAndShortDepositTwd))}</strong></span>
             </div>
+            ${(marginRatioBadge || pledgeRatioBadge) ? `<div class="fund-ratio-row">${marginRatioBadge}${pledgeRatioBadge}<span class="kpi-sub num">警示水位 ${b.warnRatio}%</span></div>` : ''}
+            ${reconcileHtml}
           </div>
         `;
       })
@@ -1772,8 +2182,16 @@ function renderHoldingsListPanel(allMetrics) {
       if (h._isDeriv) tradeLabel = `${tradeType}・${h._direction || '做多'} (×${h._mult})`;
 
       const qtyDisplay = h._isDeriv
-        ? `${formatPrice(h._shares, 2)} 口`
-        : formatSharesDisplay(h._shares, h._isUS);
+        ? mQty(`${formatPrice(h._shares, 2)} 口`)
+        : mQty(formatSharesDisplay(h._shares, h._isUS));
+
+      const pledgeBadge = h._isPledged
+        ? `<span class="badge badge-pledge num">已質押 ${mQty(formatPrice(h._pledgedShares, 2))} 股 / 總持有 ${mQty(formatPrice(h._shares, 2))} 股</span>`
+        : '';
+
+      const maintBadge = h._maintRatio !== null
+        ? `<span class="ratio-badge num ${h._isRatioDanger ? 'ratio-danger' : 'ratio-safe'}">${h._isRatioDanger ? '⚠️ ' : ''}維持率 ${h._maintRatio.toFixed(1)}%</span>`
+        : '';
 
       return `
         <article class="holding-card">
@@ -1784,15 +2202,18 @@ function renderHoldingsListPanel(allMetrics) {
                 <span class="holding-name">${escapeHtml(h.名稱)}</span>
                 <span class="badge ${tradeBadgeClass}">${escapeHtml(tradeLabel)}</span>
                 <span class="badge badge-neutral">${escapeHtml(h.券商)}</span>
+                ${pledgeBadge}
+                ${maintBadge}
               </div>
               <div class="kpi-sub" style="margin-top:4px;">
                 曝險佔淨值 <strong class="num">${weightPct.toFixed(1)}%</strong>
                 ${dayPct !== null && !h._isDeriv ? ` ｜ 今日 <strong class="num ${dayPctClass}">${formatSignedPct(dayPct)}</strong>` : ''}
-                ${h._isDeriv && h._occMargin > 0 ? ` ｜ 保證金 <strong class="num">${formatCompactTwd(h._occMargin * h._fx)}</strong>` : ''}
+                ${h._isDeriv && h._occMargin > 0 ? ` ｜ 保證金 <strong class="num">${mMoney(formatCompactTwd(h._occMargin * h._fx))}</strong>` : ''}
+                ${h._marginDebtTwd > 0 ? ` ｜ 融資借款 <strong class="num">${mMoney(formatCompactTwd(h._marginDebtTwd))}</strong>` : ''}
               </div>
             </div>
             <div class="holding-pnl-col">
-              <div class="holding-pnl-val num ${pnlClass}">${formatSignedCurrencyTwd(h._pnlTwd)}</div>
+              <div class="holding-pnl-val num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(h._pnlTwd))}</div>
               <div class="holding-pnl-pct num ${pnlClass}">${formatSignedPct(h._pnlPct)}</div>
             </div>
           </div>
@@ -1804,15 +2225,15 @@ function renderHoldingsListPanel(allMetrics) {
             </div>
             <div>
               <div class="holding-mid-label">現價</div>
-              <div class="holding-mid-val num">${currencyPrefix}${formatPrice(h._price, 2)}</div>
+              <div class="holding-mid-val num">${mMoney(`${currencyPrefix}${formatPrice(h._price, 2)}`)}</div>
             </div>
             <div>
               <div class="holding-mid-label">成本均價</div>
-              <div class="holding-mid-val num">${currencyPrefix}${formatPrice(h._cost, 2)}</div>
+              <div class="holding-mid-val num">${mMoney(`${currencyPrefix}${formatPrice(h._cost, 2)}`)}</div>
             </div>
             <div>
               <div class="holding-mid-label">${h._isDeriv ? '名目曝險' : '市值(TWD)'}</div>
-              <div class="holding-mid-val num">${formatCompactTwd(h._marketValueTwd)}</div>
+              <div class="holding-mid-val num">${mMoney(formatCompactTwd(h._marketValueTwd))}</div>
             </div>
           </div>
 
@@ -1869,11 +2290,11 @@ function renderTransactionsPanel() {
                 <span class="badge badge-neutral">${escapeHtml(t.券商)}</span>
               </div>
               <div class="kpi-sub" style="margin-top:4px;">
-                日期 ${escapeHtml(normalizeDateStr(t.日期))} ｜ 數量 ${formatPrice(toNum(t.股數) || 0, 4)} @ ${isUS ? '$' : 'NT$'}${formatPrice(toNum(t.成交價) || 0, 2)} ｜ 費稅 ${formatNum(toNum(t.手續費與稅) || 0, 0)}
+                日期 ${escapeHtml(normalizeDateStr(t.日期))} ｜ 數量 ${mQty(formatPrice(toNum(t.股數) || 0, 4))} @ ${mMoney(`${isUS ? '$' : 'NT$'}${formatPrice(toNum(t.成交價) || 0, 2)}`)} ｜ 費稅 ${mMoney(formatNum(toNum(t.手續費與稅) || 0, 0))}
               </div>
             </div>
             <div class="holding-pnl-col">
-              <div class="holding-pnl-val num ${pnlClass}">${formatSignedCurrencyTwd(pnl)}</div>
+              <div class="holding-pnl-val num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(pnl))}</div>
               <div class="kpi-sub">已實現損益</div>
             </div>
           </div>
@@ -1928,7 +2349,7 @@ function renderCashflowsPanel() {
               </div>
             </div>
             <div class="holding-pnl-col">
-              <div class="holding-pnl-val num ${isIncome ? 'text-up' : 'text-down'}">${isIncome ? '+' : '-'}NT$ ${formatNum(amt, 0)}</div>
+              <div class="holding-pnl-val num ${isIncome ? 'text-up' : 'text-down'}">${mMoney(`${isIncome ? '+' : '-'}NT$ ${formatNum(amt, 0)}`)}</div>
               <button type="button" class="btn btn-secondary btn-sm" style="margin-top:4px;" data-edit-cashflow="${escapeHtml(c.ID)}">編輯</button>
             </div>
           </div>
@@ -2063,7 +2484,7 @@ function renderStrategyCalculatorUI() {
     smartCardsEl.innerHTML = `
       <div class="checklist-header" style="margin-bottom:0;">
         <span>${sType === 'none' ? '純紀錄模式（無智慧單參數）' : '長線存股模式（無停損／無網格）'}</span>
-        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">預計金額 ${formatCompactTwd(estAmount)}</span>` : ''}
+        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">預計金額 ${mMoney(formatCompactTwd(estAmount))}</span>` : ''}
       </div>
     `;
   } else if (sType === 'grid') {
@@ -2079,7 +2500,7 @@ function renderStrategyCalculatorUI() {
     smartCardsEl.innerHTML = `
       <div class="checklist-header" style="margin-bottom:4px;">
         <span>存股策略 — 雙向網格買賣試算（無停損）</span>
-        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">起手約 ${formatCompactTwd(estAmount)} (${baseLots || 0}張)</span>` : ''}
+        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">起手約 ${mMoney(formatCompactTwd(estAmount))} (${mQty(String(baseLots || 0))}張)</span>` : ''}
       </div>
       ${
         !gridPct
@@ -2119,7 +2540,7 @@ function renderStrategyCalculatorUI() {
     smartCardsEl.innerHTML = `
       <div class="checklist-header" style="margin-bottom:4px;">
         <span>波段策略 — 停損／保本與階梯移動停利（無網格）</span>
-        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">部位約 ${formatCompactTwd(estAmount)}</span>` : ''}
+        ${estAmount ? `<span class="num text-muted" style="font-size:12px;">部位約 ${mMoney(formatCompactTwd(estAmount))}</span>` : ''}
       </div>
       <div class="smart-order-grid">
         <div class="smart-param-card">
@@ -2254,8 +2675,47 @@ function renderSectorsView() {
     return;
   }
 
-  const majorCategories = data.majorCategories || [];
-  const allSubCount = (data.subCategoryRanking || []).length;
+  const majorOrder = ['電子上游', '電子中游', '電子下游', '網通光電', '金融', '傳產', 'ETF'];
+  const majorCategories = (data.majorCategories || []).slice().sort((a, b) => {
+    const ia = majorOrder.indexOf(a.majorCategory);
+    const ib = majorOrder.indexOf(b.majorCategory);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return String(a.majorCategory).localeCompare(String(b.majorCategory), 'zh-Hant');
+  });
+
+  // 優先使用 subCategoryRanking；若後端僅回傳 majorCategories[].subGroups，也完整展平細項分類
+  const mergedStocksBySub = {};
+  const fallbackSubMap = {};
+  majorCategories.forEach((m) => {
+    (m.subGroups || []).forEach((sg) => {
+      const subName = String(sg.subCategory || '').trim();
+      if (!subName) return;
+      if (!mergedStocksBySub[subName]) mergedStocksBySub[subName] = new Map();
+      (sg.stocks || []).forEach((st) => {
+        if (isUSMarket(st.market)) return;
+        if (!mergedStocksBySub[subName].has(st.symbol)) {
+          mergedStocksBySub[subName].set(st.symbol, st);
+        }
+      });
+      if (!fallbackSubMap[subName]) {
+        fallbackSubMap[subName] = {
+          subCategory: subName,
+          majorCategories: [m.majorCategory],
+          count: sg.count,
+          avgChangePct: sg.avgChangePct,
+          avgChange5d: sg.avgChange5d,
+          avgChange20d: sg.avgChange20d,
+        };
+      }
+    });
+  });
+
+  const rankingSource = (data.subCategoryRanking && data.subCategoryRanking.length > 0)
+    ? data.subCategoryRanking
+    : Object.values(fallbackSubMap);
+  const allSubCount = rankingSource.length;
 
   const tabDefs = [
     { key: 'ALL', label: `全部 ${allSubCount}` },
@@ -2283,29 +2743,21 @@ function renderSectorsView() {
 
   let groups = [];
   if (state.sectorMajor === 'ALL') {
-    const mergedStocksBySub = {};
-    majorCategories.forEach((m) => {
-      (m.subGroups || []).forEach((sg) => {
-        if (!mergedStocksBySub[sg.subCategory]) mergedStocksBySub[sg.subCategory] = new Map();
-        (sg.stocks || []).forEach((st) => {
-          if (isUSMarket(st.market)) return;
-          if (!mergedStocksBySub[sg.subCategory].has(st.symbol)) {
-            mergedStocksBySub[sg.subCategory].set(st.symbol, st);
-          }
-        });
-      });
+    groups = rankingSource.map((r) => {
+      const subStocks = Array.isArray(r.stocks) && r.stocks.length > 0
+        ? r.stocks.filter((st) => !isUSMarket(st.market))
+        : Array.from((mergedStocksBySub[r.subCategory] || new Map()).values());
+      return {
+        key: `ALL::${r.subCategory}`,
+        subCategory: r.subCategory,
+        majorLabel: (r.majorCategories || []).join('・'),
+        count: r.count || subStocks.length,
+        avgChangePct: r.avgChangePct,
+        avgChange5d: r.avgChange5d,
+        avgChange20d: r.avgChange20d,
+        stocks: subStocks,
+      };
     });
-
-    groups = (data.subCategoryRanking || []).map((r) => ({
-      key: `ALL::${r.subCategory}`,
-      subCategory: r.subCategory,
-      majorLabel: (r.majorCategories || []).join('・'),
-      count: r.count,
-      avgChangePct: r.avgChangePct,
-      avgChange5d: r.avgChange5d,
-      avgChange20d: r.avgChange20d,
-      stocks: Array.from((mergedStocksBySub[r.subCategory] || new Map()).values()),
-    }));
   } else {
     const hitMajor = majorCategories.find((m) => m.majorCategory === state.sectorMajor);
     groups = ((hitMajor && hitMajor.subGroups) || []).map((sg) => ({
@@ -2449,7 +2901,13 @@ function renderJournalView() {
       const da = normalizeDateStr(a.日期);
       const db = normalizeDateStr(b.日期);
       if (da !== db) return db > da ? 1 : -1;
-      return String(b.更新時間 || '') > String(a.更新時間 || '') ? 1 : -1;
+      const ua = String(a.更新時間 || '');
+      const ub = String(b.更新時間 || '');
+      if (ua !== ub) return ub > ua ? 1 : -1;
+      const ia = String(a.ID || '');
+      const ib = String(b.ID || '');
+      if (ia !== ib) return ib > ia ? 1 : -1;
+      return (b._rowIndex || 0) - (a._rowIndex || 0);
     });
 
   const tags = ['ALL', '紀律執行', '盤勢觀察', '追高檢討', '心態調整', '交易心得'];
@@ -2516,6 +2974,7 @@ function closeModal(id) {
 
 function openSettingsModal() {
   document.getElementById('input-gas-url').value = getApiUrl();
+  document.getElementById('input-default-warn-ratio').value = state.defaultWarnRatio || 150;
   document.getElementById('settings-test-status').classList.add('hidden');
   openModal('modal-settings');
 }
@@ -2531,10 +2990,15 @@ function ensureAccountExistsOrPrompt() {
 function toggleHoldingTradeFields() {
   const t = document.getElementById('holding-trade-type').value;
   const isDeriv = t === '期貨' || t === '選擇權';
+  const isSpot = t === '現股';
   document.getElementById('holding-shares-label').textContent = isDeriv ? '口數 *' : '股數 *';
   document.getElementById('holding-derivative-fields').classList.toggle('hidden', !isDeriv);
   document.getElementById('holding-margin-fields').classList.toggle('hidden', t !== '融資');
   document.getElementById('holding-short-fields').classList.toggle('hidden', t !== '融券');
+  document.getElementById('holding-pledge-fields').classList.toggle('hidden', !isSpot);
+
+  const isPledged = isSpot && document.getElementById('holding-is-pledged').checked;
+  document.getElementById('holding-pledged-shares-wrap').classList.toggle('hidden', !isPledged);
 }
 
 function openHoldingModal(holdingId = '') {
@@ -2571,6 +3035,8 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-margin-ratio').value = 60;
     document.getElementById('holding-margin-rate').value = 6.25;
     document.getElementById('holding-short-ratio').value = 90;
+    document.getElementById('holding-is-pledged').checked = false;
+    document.getElementById('holding-pledged-shares').value = '';
     delBtn.classList.add('hidden');
   } else {
     const h = (state.dashboard.holdings || []).find((item) => item.ID === holdingId);
@@ -2595,6 +3061,9 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-margin-ratio').value = toNum(h['融資成數%']) ?? 60;
     document.getElementById('holding-margin-rate').value = toNum(h['融資利率%']) ?? 6.25;
     document.getElementById('holding-short-ratio').value = toNum(h['融券成數%']) ?? 90;
+    const isSpotPledged = String(h.交易類型 || '現股').trim() === '現股' && isTruthyFlag(h.是否質押);
+    document.getElementById('holding-is-pledged').checked = isSpotPledged;
+    document.getElementById('holding-pledged-shares').value = isSpotPledged ? (toNum(h.質押股數) ?? '') : '';
     stratSelect.value = h.採用策略 || (strategies[0] && strategies[0].策略名稱) || '';
     document.getElementById('holding-base-lots').value = h.建倉基數張數 ?? '';
     document.getElementById('holding-smart-note').value = h.智慧單設定紀錄 || '';
@@ -2652,6 +3121,100 @@ function renderStockAutocomplete(fieldType) {
   targetBox.classList.remove('hidden');
 }
 
+function updateFundModalReconcileHint() {
+  const accType = document.getElementById('fund-account-type').value;
+  const initSec = document.getElementById('fund-init-section');
+  const saveBtn = document.getElementById('btn-save-fund');
+  const hintEl = document.getElementById('fund-reconcile-hint');
+  const applyBtn = document.getElementById('btn-apply-inferred-fund');
+
+  if (accType === '貸款/負債') {
+    initSec.classList.add('hidden');
+    saveBtn.disabled = false;
+    return;
+  }
+  initSec.classList.remove('hidden');
+
+  const pVal = toNum(document.getElementById('fund-initial-principal').value.trim());
+  const rVal = toNum(document.getElementById('fund-initial-realized').value.trim());
+  const cVal = toNum(document.getElementById('fund-initial-cash').value.trim());
+  const skip = document.getElementById('fund-skip-reconcile').checked;
+
+  const filledCount = [pVal, rVal, cVal].filter((v) => v !== null).length;
+
+  const origBroker = document.getElementById('fund-original-broker').value.trim();
+  let usedAndFlowNet = 0;
+  if (origBroker) {
+    const f = (state.dashboard.funds || []).find((item) => item.券商 === origBroker);
+    if (f) {
+      const snap = computeBrokerFundSnapshot(
+        f,
+        state.dashboard.holdings || [],
+        state.dashboard.cashflows || [],
+        state.dashboard.pledges || [],
+        getUsdTwdRate()
+      );
+      // availableCashTwd = p + r + pledgedCashIn + cashflowDelta - usedCapital
+      // => p + r - cash = usedCapital - pledgedCashIn - cashflowDelta
+      usedAndFlowNet = snap.principal + snap.realizedPnL - snap.availableCashTwd;
+    }
+  }
+
+  applyBtn.classList.add('hidden');
+  applyBtn.dataset.inferField = '';
+  applyBtn.dataset.inferVal = '';
+
+  if (skip) {
+    hintEl.className = 'status-banner is-info';
+    hintEl.textContent = 'ℹ️ 已勾選「暫時略過」：可直接建立或儲存帳戶（卡片將先標示藍色已略過），後續填完持股仍可隨時對帳。';
+    saveBtn.disabled = false;
+    return;
+  }
+
+  if (filledCount < 2) {
+    hintEl.className = 'status-banner is-err';
+    hintEl.textContent = `期初防呆：請至少填寫 2 個初始金額欄位（目前已填 ${filledCount}/3 欄），或勾選「暫時略過」才可建立。`;
+    saveBtn.disabled = true;
+    return;
+  }
+
+  saveBtn.disabled = false;
+  if (filledCount === 2) {
+    let inferField = '';
+    let inferVal = 0;
+    let inferLabel = '';
+    if (cVal === null) {
+      inferField = 'fund-initial-cash';
+      inferVal = Math.round(pVal + rVal - usedAndFlowNet);
+      inferLabel = '初始帳戶剩餘現金';
+    } else if (rVal === null) {
+      inferField = 'fund-initial-realized';
+      inferVal = Math.round(cVal + usedAndFlowNet - pVal);
+      inferLabel = '初始已實現累積金額';
+    } else {
+      inferField = 'fund-initial-principal';
+      inferVal = Math.round(cVal + usedAndFlowNet - rVal);
+      inferLabel = '初始本金';
+    }
+    hintEl.className = 'status-banner is-ok';
+    hintEl.textContent = `✅ 已填 2 欄！依目前部位推算「${inferLabel}」約為 ${formatCurrencyTwd(inferVal)}（可點下方按鈕自動帶入參考，或直接儲存待填完持股再對帳）。`;
+    applyBtn.textContent = `帶入推算「${inferLabel}」(${formatNum(inferVal, 0)})`;
+    applyBtn.dataset.inferField = inferField;
+    applyBtn.dataset.inferVal = String(inferVal);
+    applyBtn.classList.remove('hidden');
+  } else {
+    const estSysCash = Math.round(pVal + rVal - usedAndFlowNet);
+    const diff = Math.round(cVal - estSysCash);
+    if (diff === 0) {
+      hintEl.className = 'status-banner is-ok';
+      hintEl.textContent = '✅ 三欄齊全且設定現金與目前推算現金完全吻合！';
+    } else {
+      hintEl.className = 'status-banner is-info';
+      hintEl.textContent = `目前設定剩餘現金與推算現金差異 ${formatSignedCurrencyTwd(diff)}，儲存後可於帳戶卡片直接「計入已實現損益」或「略過」。`;
+    }
+  }
+}
+
 function openFundModal(brokerName = '') {
   const form = document.getElementById('form-fund');
   form.reset();
@@ -2663,29 +3226,49 @@ function openFundModal(brokerName = '') {
     document.getElementById('fund-original-broker').value = '';
     document.getElementById('fund-row-index').value = '';
     document.getElementById('fund-account-type').value = '證券戶';
-    previewEl.innerHTML = '<span class="text-muted">儲存後將自動依持股與收支流水計算可用現金。</span>';
+    document.getElementById('fund-initial-principal').value = '';
+    document.getElementById('fund-initial-realized').value = '';
+    document.getElementById('fund-initial-cash').value = '';
+    document.getElementById('fund-skip-reconcile').checked = false;
+    document.getElementById('fund-warn-ratio').value = state.defaultWarnRatio || 150;
+    previewEl.innerHTML = '<span class="text-muted">儲存後將自動依持股、質押與收支流水計算系統現金與對帳狀態。</span>';
     delBtn.classList.add('hidden');
   } else {
     const f = (state.dashboard.funds || []).find((item) => item.券商 === brokerName);
     if (!f) return;
-    const snap = computeBrokerFundSnapshot(f, state.dashboard.holdings || [], state.dashboard.cashflows || [], getUsdTwdRate());
+    const snap = computeBrokerFundSnapshot(
+      f,
+      state.dashboard.holdings || [],
+      state.dashboard.cashflows || [],
+      state.dashboard.pledges || [],
+      getUsdTwdRate()
+    );
     document.getElementById('modal-fund-title').textContent = `編輯帳戶：${f.券商}`;
     document.getElementById('fund-original-broker').value = f.券商 || '';
     document.getElementById('fund-row-index').value = f._rowIndex || '';
     document.getElementById('fund-broker').value = f.券商 || '';
     document.getElementById('fund-account-type').value = f.帳戶類型 || '證券戶';
-    document.getElementById('fund-principal').value = f.總本金含貸款 ?? f.投入總本金 ?? 0;
+
+    const initP = getFundFieldNum(f, '初始本金', ['總本金含貸款', '投入總本金']);
+    const initR = getFundFieldNum(f, '初始已實現累積金額', ['累計已實現損益']);
+    const initC = toNum(f.初始帳戶剩餘現金);
+    document.getElementById('fund-initial-principal').value = initP !== null ? initP : '';
+    document.getElementById('fund-initial-realized').value = initR !== null ? initR : '';
+    document.getElementById('fund-initial-cash').value = initC !== null ? initC : '';
+    document.getElementById('fund-skip-reconcile').checked = isTruthyFlag(f.略過狀態);
+
     document.getElementById('fund-loan-amount').value = f.貸款金額 ?? 0;
     document.getElementById('fund-loan-rate').value = f['貸款利率%'] ?? 0;
-    document.getElementById('fund-realized-pnl').value = f.累計已實現損益 ?? 0;
+    document.getElementById('fund-warn-ratio').value = toNum(f['維持率警示水位%']) ?? state.defaultWarnRatio ?? 150;
     document.getElementById('fund-note').value = f.備註 || '';
     previewEl.innerHTML = `
-      <span>自動可用現金：<strong class="num">${formatCurrencyTwd(snap.availableCashTwd)}</strong></span>
-      <span>流水變動：<strong class="num">${formatSignedCurrencyTwd(snap.cashflowDelta)}</strong></span>
-      <span>融資總額：<strong class="num">${formatCurrencyTwd(snap.marginDebtTwd)}</strong></span>
+      <span>系統推算現金：<strong class="num">${mMoney(formatCurrencyTwd(snap.availableCashTwd))}</strong></span>
+      <span>流水變動：<strong class="num">${mMoney(formatSignedCurrencyTwd(snap.cashflowDelta))}</strong></span>
+      <span>融資／質押借款：<strong class="num">${mMoney(formatCompactTwd(snap.marginDebtTwd + snap.pledgeLoanTotalTwd))}</strong></span>
     `;
     delBtn.classList.remove('hidden');
   }
+  updateFundModalReconcileHint();
   openModal('modal-fund');
 }
 
@@ -2900,6 +3483,199 @@ function openJournalModal(journalId = '') {
   openModal('modal-journal');
 }
 
+// ============================ 券商多筆質押借款管理視窗 ============================
+
+function getAvailablePledgeCapByHolding(broker, excludePledgeId = '') {
+  const holdings = (state.dashboard.holdings || []).filter(
+    (h) => String(h.券商 || '').trim() === broker && String(h.交易類型 || '現股').trim() === '現股' && isTruthyFlag(h.是否質押)
+  );
+  const usedOther = {};
+  (state.dashboard.pledges || []).forEach((pl) => {
+    if (String(pl.券商 || '').trim() !== broker) return;
+    if (excludePledgeId && pl.ID === excludePledgeId) return;
+    safeJsonParse(pl.擔保品明細JSON, []).forEach((c) => {
+      if (c.holdingId) {
+        usedOther[c.holdingId] = (usedOther[c.holdingId] || 0) + Math.abs(toNum(c.shares) || 0);
+      }
+    });
+  });
+
+  const usdTwd = getUsdTwdRate();
+  return holdings.map((h) => {
+    const totalPledged = Math.min(Math.abs(toNum(h.股數) || 0), Math.max(0, toNum(h.質押股數) || 0));
+    const alreadyAllocated = usedOther[h.ID] || 0;
+    const remainingCap = Math.max(0, totalPledged - alreadyAllocated);
+    const fx = isUSMarket(h.市場) ? usdTwd : 1;
+    const unitPriceTwd = (toNum(h.現價) || toNum(h.成本均價) || 0) * fx;
+    return {
+      holdingId: h.ID,
+      code: h.代號,
+      name: h.名稱,
+      totalPledged,
+      alreadyAllocated,
+      remainingCap,
+      unitPriceTwd,
+    };
+  });
+}
+
+function openPledgeModal(brokerName) {
+  if (!brokerName) return;
+  state.activePledgeBroker = brokerName;
+  loadPledgeLoanIntoForm('');
+  renderPledgeModalContent();
+  openModal('modal-pledge');
+}
+
+function renderPledgeModalContent() {
+  const broker = state.activePledgeBroker;
+  const fundRow = (state.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === broker);
+  if (!fundRow) return;
+
+  const snap = computeBrokerFundSnapshot(
+    fundRow,
+    state.dashboard.holdings || [],
+    state.dashboard.cashflows || [],
+    state.dashboard.pledges || [],
+    getUsdTwdRate()
+  );
+
+  document.getElementById('modal-pledge-title').textContent = `${broker} — 質押借款管理`;
+  const ratioTxt = snap.brokerPledgeRatio !== null ? `${snap.brokerPledgeRatio.toFixed(1)}%` : '--';
+  const ratioCls = snap.isPledgeDanger ? 'text-danger' : 'text-up';
+  document.getElementById('pledge-broker-summary').innerHTML = `
+    <span>已設質押現股總市值：<strong class="num">${mMoney(formatCurrencyTwd(snap.pledgedHoldingsMarketValTwd))}</strong></span>
+    <span>質押借款總額：<strong class="num text-warn">${mMoney(formatCurrencyTwd(snap.pledgeLoanTotalTwd))}</strong></span>
+    <span>整體質押維持率：<strong class="num ${ratioCls}">${ratioTxt}</strong> (警戒 ${snap.warnRatio}%)</span>
+  `;
+
+  const listEl = document.getElementById('pledge-loans-list');
+  const loans = snap.enrichedPledges || [];
+  if (loans.length === 0) {
+    listEl.innerHTML = '<div class="empty-state">此券商尚未建立質押借款紀錄，請使用下方表單新增。</div>';
+  } else {
+    listEl.innerHTML = loans
+      .map((pl, idx) => {
+        const mrText = pl._maintenanceRatio !== null ? `${pl._maintenanceRatio.toFixed(1)}%` : '--';
+        const itemsText = (pl._items || [])
+          .map((c) => `${escapeHtml(c.code)} ${escapeHtml(c.name)} (${mQty(formatNum(c.shares, 0))}股)`)
+          .join('、') || '無擔保品明細';
+        return `
+          <article class="pledge-loan-card">
+            <div class="holding-top">
+              <div>
+                <div class="holding-title-line">
+                  <strong>借款 #${idx + 1}</strong>
+                  <span class="badge badge-pledge num">${mMoney(formatCurrencyTwd(pl._loanAmt))}</span>
+                  <span class="badge badge-neutral num">利率 ${pl._rate}%</span>
+                  <span class="ratio-badge num ${pl._isDanger ? 'ratio-danger' : 'ratio-safe'}">${pl._isDanger ? '⚠️ ' : ''}維持率 ${mrText}</span>
+                  ${pl._intoCash ? '<span class="badge badge-holding">已入交割戶</span>' : '<span class="badge badge-neutral">未入交割戶</span>'}
+                </div>
+                <div class="kpi-sub" style="margin-top:4px;">擔保品：${itemsText}</div>
+                <div class="kpi-sub" style="margin-top:2px;">
+                  擔保品市值 <strong class="num">${mMoney(formatCurrencyTwd(pl._collateralValTwd))}</strong> ｜ 月息約 <strong class="num">${mMoney(formatCurrencyTwd(pl._monthlyInterest))}</strong>${pl.借款日期 ? ` ｜ ${escapeHtml(normalizeDateStr(pl.借款日期))}` : ''}${pl.備註 ? ` ｜ ${escapeHtml(pl.備註)}` : ''}
+                </div>
+              </div>
+              <div class="holding-actions">
+                <button type="button" class="btn btn-secondary btn-sm" data-edit-pledge="${escapeHtml(pl.ID)}">編輯</button>
+                <button type="button" class="btn btn-danger btn-sm" data-delete-pledge="${escapeHtml(pl.ID)}">刪除</button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+}
+
+function loadPledgeLoanIntoForm(pledgeId = '') {
+  const broker = state.activePledgeBroker;
+  const form = document.getElementById('form-pledge-loan');
+  form.reset();
+  document.getElementById('pledge-broker').value = broker;
+
+  const existing = pledgeId ? (state.dashboard.pledges || []).find((p) => p.ID === pledgeId) : null;
+  const cancelBtn = document.getElementById('btn-pledge-cancel-edit');
+  const pickedMap = {};
+
+  if (existing) {
+    document.getElementById('pledge-form-title').textContent = '編輯質押借款明細';
+    document.getElementById('pledge-id').value = existing.ID || '';
+    document.getElementById('pledge-row-index').value = existing._rowIndex || '';
+    document.getElementById('pledge-loan-amount').value = toNum(existing.質押借款金額) || '';
+    document.getElementById('pledge-loan-rate').value = toNum(existing['質押利率%']) ?? 2.35;
+    document.getElementById('pledge-loan-date').value = normalizeDateStr(existing.借款日期) || formatDateToday();
+    document.getElementById('pledge-note').value = existing.備註 || '';
+    const rawIn = existing.資金入交割戶;
+    document.getElementById('pledge-into-cash').checked = (rawIn === '' || rawIn === undefined || rawIn === null) ? true : isTruthyFlag(rawIn);
+    safeJsonParse(existing.擔保品明細JSON, []).forEach((c) => {
+      if (c.holdingId) pickedMap[c.holdingId] = Math.abs(toNum(c.shares) || 0);
+    });
+    cancelBtn.classList.remove('hidden');
+  } else {
+    document.getElementById('pledge-form-title').textContent = '＋ 新增一筆質押借款';
+    document.getElementById('pledge-id').value = '';
+    document.getElementById('pledge-row-index').value = '';
+    document.getElementById('pledge-loan-rate').value = 2.35;
+    document.getElementById('pledge-loan-date').value = formatDateToday();
+    document.getElementById('pledge-into-cash').checked = true;
+    cancelBtn.classList.add('hidden');
+  }
+
+  const caps = getAvailablePledgeCapByHolding(broker, pledgeId);
+  const pickerEl = document.getElementById('pledge-collateral-picker');
+  if (caps.length === 0) {
+    pickerEl.innerHTML = '<div class="empty-state" style="padding:12px;">此券商尚無勾選「質押」的現股，請先到持股編輯頁勾選質押並填入質押股數。</div>';
+  } else {
+    pickerEl.innerHTML = caps
+      .map((item) => {
+        const checked = pickedMap[item.holdingId] !== undefined;
+        const val = checked ? pickedMap[item.holdingId] : item.remainingCap;
+        return `
+          <div class="pledge-collateral-row">
+            <label class="pledge-collateral-check">
+              <input type="checkbox" data-pledge-check="${escapeHtml(item.holdingId)}" data-pledge-code="${escapeHtml(item.code)}" data-pledge-name="${escapeHtml(item.name)}" data-pledge-unit-price="${item.unitPriceTwd}" ${checked ? 'checked' : ''} ${item.remainingCap <= 0 && !checked ? 'disabled' : ''} />
+              <div>
+                <strong>${escapeHtml(item.code)} ${escapeHtml(item.name)}</strong>
+                <div class="kpi-sub">總質押 ${mQty(formatNum(item.totalPledged, 0))} 股 ｜ 可用餘額 ${mQty(formatNum(item.remainingCap, 0))} 股</div>
+              </div>
+            </label>
+            <input type="number" step="any" min="0" max="${item.remainingCap}" class="input-control pledge-collateral-shares-input" data-pledge-shares="${escapeHtml(item.holdingId)}" value="${val}" ${checked ? '' : 'disabled'} />
+          </div>
+        `;
+      })
+      .join('');
+  }
+  updatePledgeLivePreview();
+}
+
+function updatePledgeLivePreview() {
+  const broker = state.activePledgeBroker;
+  const fundRow = (state.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === broker);
+  const warnRatio = (fundRow && toNum(fundRow['維持率警示水位%'])) ?? state.defaultWarnRatio ?? 150;
+
+  let collateralVal = 0;
+  document.querySelectorAll('#pledge-collateral-picker [data-pledge-check]:checked').forEach((chk) => {
+    const hid = chk.dataset.pledgeCheck;
+    const unitP = toNum(chk.dataset.pledgeUnitPrice) || 0;
+    const shInput = document.querySelector(`#pledge-collateral-picker [data-pledge-shares="${CSS.escape(hid)}"]`);
+    const sh = Math.max(0, toNum(shInput && shInput.value) || 0);
+    collateralVal += sh * unitP;
+  });
+
+  const loanAmt = toNum(document.getElementById('pledge-loan-amount').value) || 0;
+  const rate = toNum(document.getElementById('pledge-loan-rate').value) || 0;
+  const ratio = loanAmt > 0 ? (collateralVal / loanAmt) * 100 : null;
+  const monthlyInt = loanAmt > 0 && rate > 0 ? (loanAmt * (rate / 100)) / 12 : 0;
+  const isDanger = ratio !== null && ratio < warnRatio;
+
+  document.getElementById('pledge-live-preview').innerHTML = `
+    <span>本筆擔保品市值：<strong class="num">${mMoney(formatCurrencyTwd(collateralVal))}</strong></span>
+    <span>預估單筆維持率：<strong class="num ${isDanger ? 'text-danger' : 'text-up'}">${ratio !== null ? `${ratio.toFixed(1)}%` : '--'}</strong></span>
+    <span>預估月利息：<strong class="num">${mMoney(formatCurrencyTwd(monthlyInt))}</strong></span>
+  `;
+}
+
 // ============================ 事件綁定 & 導覽切換 ============================
 
 function switchTab(tabName) {
@@ -2958,6 +3734,16 @@ function bindEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
+  document.getElementById('btn-toggle-privacy').addEventListener('click', () => {
+    state.privacyMode = !state.privacyMode;
+    localStorage.setItem(STORAGE_KEYS.PRIVACY_MODE, state.privacyMode ? '1' : '0');
+    updatePrivacyToggleUI();
+    renderAllDashboardBoundViews();
+    if (!document.getElementById('modal-pledge').classList.contains('hidden')) {
+      renderPledgeModalContent();
+    }
+    showToast(state.privacyMode ? '已切換為隱私遮罩模式（金額與股數顯示 ****）' : '已恢復顯示完整資產金額', 'ok');
+  });
   document.getElementById('btn-quick-cashflow').addEventListener('click', () => openCashflowModal(''));
   document.getElementById('btn-refresh').addEventListener('click', handleManualRefreshPrices);
   document.getElementById('btn-settings').addEventListener('click', openSettingsModal);
@@ -2993,6 +3779,11 @@ function bindEvents() {
     }
     if (e.target.closest('#btn-manage-benchmarks')) {
       openBenchmarksModal();
+      return;
+    }
+    const pledgeBtn = e.target.closest('[data-manage-pledge]');
+    if (pledgeBtn) {
+      openPledgeModal(pledgeBtn.dataset.managePledge);
       return;
     }
     const jumpBtn = e.target.closest('[data-jump-strategy]');
@@ -3040,6 +3831,29 @@ function bindEvents() {
       renderPortfolioView();
       return;
     }
+    const managePledge = e.target.closest('[data-manage-pledge]');
+    if (managePledge) { openPledgeModal(managePledge.dataset.managePledge); return; }
+
+    const reconcileApply = e.target.closest('[data-reconcile-apply]');
+    if (reconcileApply) {
+      const broker = reconcileApply.dataset.reconcileApply;
+      apiPost({ operation: 'reconcileFund', broker, mode: 'applyToRealized' })
+        .then(() => loadDashboardSWR(true))
+        .then(() => showToast(`已將「${broker}」差異計入已實現損益，帳戶金額已吻合 ✅`, 'ok'))
+        .catch((err) => showToast(`對帳更新失敗：${err.message}`, 'err'));
+      return;
+    }
+
+    const reconcileSkip = e.target.closest('[data-reconcile-skip]');
+    if (reconcileSkip) {
+      const broker = reconcileSkip.dataset.reconcileSkip;
+      apiPost({ operation: 'reconcileFund', broker, mode: 'skip' })
+        .then(() => loadDashboardSWR(true))
+        .then(() => showToast(`已暫時略過「${broker}」期初差異`, 'ok'))
+        .catch((err) => showToast(`略過失敗：${err.message}`, 'err'));
+      return;
+    }
+
     const editFund = e.target.closest('[data-edit-fund]');
     if (editFund) { openFundModal(editFund.dataset.editFund); return; }
     const editHold = e.target.closest('[data-edit-holding]');
@@ -3064,6 +3878,15 @@ function bindEvents() {
   document.getElementById('holding-trade-type').addEventListener('change', () => {
     toggleHoldingTradeFields();
     renderStockAutocomplete('symbol');
+  });
+  document.getElementById('holding-is-pledged').addEventListener('change', (e) => {
+    toggleHoldingTradeFields();
+    if (e.target.checked && !document.getElementById('holding-pledged-shares').value) {
+      document.getElementById('holding-pledged-shares').value = document.getElementById('holding-shares').value || '';
+    }
+  });
+  document.getElementById('btn-pledge-all-shares').addEventListener('click', () => {
+    document.getElementById('holding-pledged-shares').value = document.getElementById('holding-shares').value || 0;
   });
   document.getElementById('holding-market').addEventListener('change', () => {
     document.getElementById('holding-symbol-suggest').classList.add('hidden');
@@ -3507,6 +4330,12 @@ function bindEvents() {
 
   document.getElementById('btn-save-settings').addEventListener('click', async () => {
     const newUrl = document.getElementById('input-gas-url').value.trim();
+    const warnVal = toNum(document.getElementById('input-default-warn-ratio').value);
+    if (warnVal && warnVal >= 100 && warnVal <= 300) {
+      state.defaultWarnRatio = warnVal;
+      localStorage.setItem(STORAGE_KEYS.DEFAULT_WARN_RATIO, String(warnVal));
+    }
+
     if (newUrl) localStorage.setItem(STORAGE_KEYS.API_URL, newUrl);
     else localStorage.removeItem(STORAGE_KEYS.API_URL);
 
@@ -3519,7 +4348,7 @@ function bindEvents() {
     updateHeaderMeta();
     await loadDashboardSWR(true);
     if (state.activeTab === 'sectors') await loadSectorsSWR(true);
-    showToast(newUrl ? '已儲存 Web App URL 並同步試算表' : '已切換為展示模式', 'ok');
+    showToast(newUrl ? '已儲存 Web App URL 並同步試算表' : '已儲存設定（展示模式）', 'ok');
   });
 
   document.getElementById('btn-clear-cache').addEventListener('click', () => {
@@ -3548,13 +4377,21 @@ function bindEvents() {
     const tradeType = document.getElementById('holding-trade-type').value;
     const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
     const priceRaw = document.getElementById('holding-price').value.trim();
+    const shares = toNum(document.getElementById('holding-shares').value) || 0;
+    const isSpotPledged = tradeType === '現股' && document.getElementById('holding-is-pledged').checked;
+    const pledgedShares = isSpotPledged ? (toNum(document.getElementById('holding-pledged-shares').value) ?? 0) : 0;
+
+    if (isSpotPledged && (pledgedShares < 0 || pledgedShares > shares + 1e-6)) {
+      showToast(`質押股數 (${pledgedShares}) 必須介於 0 與持有股數 (${shares}) 之間！`, 'err');
+      return;
+    }
 
     const data = {
       券商: document.getElementById('holding-broker').value.trim(),
       市場: market,
       代號: document.getElementById('holding-symbol').value.trim().toUpperCase(),
       名稱: document.getElementById('holding-name').value.trim(),
-      股數: toNum(document.getElementById('holding-shares').value) || 0,
+      股數: shares,
       成本均價: toNum(document.getElementById('holding-cost').value) || 0,
       現價: priceRaw === '' ? '' : toNum(priceRaw),
       交易類型: tradeType,
@@ -3567,6 +4404,8 @@ function bindEvents() {
       採用策略: document.getElementById('holding-strategy').value,
       建倉基數張數: toNum(document.getElementById('holding-base-lots').value) || '',
       智慧單設定紀錄: document.getElementById('holding-smart-note').value.trim(),
+      是否質押: isSpotPledged,
+      質押股數: isSpotPledged ? pledgedShares : 0,
     };
 
     try {
@@ -3604,18 +4443,65 @@ function bindEvents() {
     }
   });
 
-  // Modal：全資產帳戶 CRUD 表單
+  // Modal：全資產帳戶 CRUD 與三選二即時檢核
+  [
+    'fund-account-type',
+    'fund-initial-principal',
+    'fund-initial-realized',
+    'fund-initial-cash',
+    'fund-skip-reconcile',
+  ].forEach((elId) => {
+    document.getElementById(elId).addEventListener('input', updateFundModalReconcileHint);
+    document.getElementById(elId).addEventListener('change', updateFundModalReconcileHint);
+  });
+
+  document.getElementById('btn-apply-inferred-fund').addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.inferField && btn.dataset.inferVal !== undefined) {
+      document.getElementById(btn.dataset.inferField).value = btn.dataset.inferVal;
+      updateFundModalReconcileHint();
+    }
+  });
+
   document.getElementById('form-fund').addEventListener('submit', async (e) => {
     e.preventDefault();
     const origBroker = document.getElementById('fund-original-broker').value.trim();
     const rowIndex = document.getElementById('fund-row-index').value.trim();
+    const accType = document.getElementById('fund-account-type').value;
+    const isLiability = accType === '貸款/負債';
+
+    const pRaw = document.getElementById('fund-initial-principal').value.trim();
+    const rRaw = document.getElementById('fund-initial-realized').value.trim();
+    const cRaw = document.getElementById('fund-initial-cash').value.trim();
+    const skip = document.getElementById('fund-skip-reconcile').checked;
+    const loanAmt = toNum(document.getElementById('fund-loan-amount').value) || 0;
+
+    if (!isLiability) {
+      const filledCount = [toNum(pRaw), toNum(rRaw), toNum(cRaw)].filter((v) => v !== null).length;
+      if (!skip && filledCount < 2) {
+        showToast('請至少填寫 2 個初始金額欄位，或勾選「暫時略過」', 'err');
+        return;
+      }
+    }
+
+    const initPrincipalVal = isLiability ? loanAmt : (toNum(pRaw) !== null ? toNum(pRaw) : '');
+    const initRealizedVal = isLiability ? 0 : (toNum(rRaw) !== null ? toNum(rRaw) : '');
+    const initCashVal = isLiability ? '' : (toNum(cRaw) !== null ? toNum(cRaw) : '');
+    const warnRatio = toNum(document.getElementById('fund-warn-ratio').value) || state.defaultWarnRatio || 150;
+
     const data = {
       券商: document.getElementById('fund-broker').value.trim(),
-      帳戶類型: document.getElementById('fund-account-type').value,
-      總本金含貸款: toNum(document.getElementById('fund-principal').value) || 0,
-      貸款金額: toNum(document.getElementById('fund-loan-amount').value) || 0,
+      帳戶類型: accType,
+      初始本金: initPrincipalVal,
+      初始已實現累積金額: initRealizedVal,
+      初始帳戶剩餘現金: initCashVal,
+      略過狀態: !isLiability && skip,
+      已略過差異金額: !isLiability && skip ? '' : '',
+      總本金含貸款: initPrincipalVal === '' ? 0 : initPrincipalVal,
+      累計已實現損益: initRealizedVal === '' ? 0 : initRealizedVal,
+      貸款金額: loanAmt,
       '貸款利率%': toNum(document.getElementById('fund-loan-rate').value) || 0,
-      累計已實現損益: toNum(document.getElementById('fund-realized-pnl').value) || 0,
+      '維持率警示水位%': warnRatio,
       備註: document.getElementById('fund-note').value.trim(),
     };
 
@@ -3630,6 +4516,117 @@ function bindEvents() {
       closeModal('modal-fund');
       await loadDashboardSWR(true);
       showToast(origBroker ? '帳戶已更新' : '已新增資金帳戶', 'ok');
+    } catch (err) {
+      showToast(`儲存失敗：${err.message}`, 'err');
+    }
+  });
+
+  // Modal：質押借款多筆管理
+  document.getElementById('modal-pledge').addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-edit-pledge]');
+    if (editBtn) {
+      loadPledgeLoanIntoForm(editBtn.dataset.editPledge);
+      return;
+    }
+    const delBtn = e.target.closest('[data-delete-pledge]');
+    if (delBtn) {
+      const pid = delBtn.dataset.deletePledge;
+      if (!confirm('確定要刪除這筆質押借款紀錄嗎？')) return;
+      try {
+        await apiPost({ operation: 'deletePledge', id: pid });
+        await loadDashboardSWR(true);
+        loadPledgeLoanIntoForm('');
+        renderPledgeModalContent();
+        showToast('已刪除該筆質押借款', 'ok');
+      } catch (err) {
+        showToast(`刪除失敗：${err.message}`, 'err');
+      }
+    }
+  });
+
+  document.getElementById('modal-pledge').addEventListener('change', (e) => {
+    if (e.target.matches('[data-pledge-check]')) {
+      const hid = e.target.dataset.pledgeCheck;
+      const shInput = document.querySelector(`#pledge-collateral-picker [data-pledge-shares="${CSS.escape(hid)}"]`);
+      if (shInput) shInput.disabled = !e.target.checked;
+      updatePledgeLivePreview();
+    }
+  });
+
+  document.getElementById('modal-pledge').addEventListener('input', (e) => {
+    if (
+      e.target.matches('[data-pledge-shares]') ||
+      e.target.id === 'pledge-loan-amount' ||
+      e.target.id === 'pledge-loan-rate'
+    ) {
+      updatePledgeLivePreview();
+    }
+  });
+
+  document.getElementById('btn-pledge-cancel-edit').addEventListener('click', () => {
+    loadPledgeLoanIntoForm('');
+  });
+
+  document.getElementById('form-pledge-loan').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('pledge-id').value.trim();
+    const rowIndex = document.getElementById('pledge-row-index').value.trim();
+    const broker = document.getElementById('pledge-broker').value.trim();
+    const loanAmt = toNum(document.getElementById('pledge-loan-amount').value) || 0;
+    const rate = toNum(document.getElementById('pledge-loan-rate').value) || 0;
+    const loanDate = document.getElementById('pledge-loan-date').value || formatDateToday();
+    const note = document.getElementById('pledge-note').value.trim();
+    const intoCash = document.getElementById('pledge-into-cash').checked;
+
+    const collaterals = [];
+    let validErr = '';
+    document.querySelectorAll('#pledge-collateral-picker [data-pledge-check]:checked').forEach((chk) => {
+      const hid = chk.dataset.pledgeCheck;
+      const shInput = document.querySelector(`#pledge-collateral-picker [data-pledge-shares="${CSS.escape(hid)}"]`);
+      const maxCap = toNum(shInput && shInput.max) || 0;
+      const sh = Math.abs(toNum(shInput && shInput.value) || 0);
+      if (sh <= 0) {
+        validErr = `${chk.dataset.pledgeCode} 的質押股數必須大於 0`;
+      } else if (sh > maxCap + 1e-6) {
+        validErr = `${chk.dataset.pledgeCode} 撥入 ${sh} 股超過可用質押餘額 ${maxCap} 股`;
+      } else {
+        collaterals.push({
+          holdingId: hid,
+          code: chk.dataset.pledgeCode || '',
+          name: chk.dataset.pledgeName || '',
+          shares: sh,
+        });
+      }
+    });
+
+    if (validErr) {
+      showToast(validErr, 'err');
+      return;
+    }
+    if (collaterals.length === 0) {
+      showToast('請至少勾選一檔擔保品現股並輸入撥入股數', 'warn');
+      return;
+    }
+
+    try {
+      await apiPost({
+        operation: 'savePledge',
+        id: id || undefined,
+        rowIndex: rowIndex ? Number(rowIndex) : undefined,
+        data: {
+          券商: broker,
+          質押借款金額: loanAmt,
+          '質押利率%': rate,
+          擔保品明細JSON: JSON.stringify(collaterals),
+          資金入交割戶: intoCash,
+          借款日期: loanDate,
+          備註: note,
+        },
+      });
+      await loadDashboardSWR(true);
+      loadPledgeLoanIntoForm('');
+      renderPledgeModalContent();
+      showToast(id ? '已更新質押借款明細' : '已新增質押借款紀錄', 'ok');
     } catch (err) {
       showToast(`儲存失敗：${err.message}`, 'err');
     }
@@ -3887,7 +4884,12 @@ function registerServiceWorker() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  // 清除舊版類股雷達 localStorage 快取，確保顯示最新細項分類結構
+  ['stp_cache_sectors_v1', 'stp_cache_sectors_v2', 'stp_cache_sectors_v3', 'stp_cache_dashboard_v3'].forEach((k) => {
+    localStorage.removeItem(k);
+  });
   bindEvents();
+  updatePrivacyToggleUI();
   updateHeaderMeta();
   loadDashboardSWR(true);
   registerServiceWorker();

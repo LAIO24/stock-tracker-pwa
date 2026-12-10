@@ -38,6 +38,16 @@
       </div>
 
       <div class="header-actions">
+        <button id="btn-toggle-privacy" type="button" class="icon-btn" title="隱藏 / 顯示資產金額" aria-label="切換資產顯示或隱藏">
+          <svg id="icon-eye-open" class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+          <svg id="icon-eye-off" class="icon-svg hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+            <line x1="1" y1="1" x2="23" y2="23"></line>
+          </svg>
+        </button>
         <button id="btn-quick-cashflow" type="button" class="btn btn-primary btn-sm" title="極簡資金收支記帳">
           ＋記帳
         </button>
@@ -391,6 +401,11 @@
           <input id="input-gas-url" type="url" class="input-control" placeholder="https://script.google.com/macros/s/.../exec" />
           <p class="form-hint">留空即為「展示模式」；貼上您的 `/exec` 網址並儲存即可同步個人試算表。</p>
         </div>
+        <div class="form-group">
+          <label for="input-default-warn-ratio">預設維持率警示水位 %（預設 150%）</label>
+          <input id="input-default-warn-ratio" type="number" step="1" min="100" max="300" class="input-control" value="150" />
+          <p class="form-hint">融資與質押維持率低於此水位時將標示紅橘警告，並於總覽頁發出提醒。</p>
+        </div>
         <div id="settings-test-status" class="status-banner hidden"></div>
         <div class="modal-utility-actions">
           <button id="btn-test-connection" type="button" class="btn btn-secondary btn-sm">測試連線</button>
@@ -541,6 +556,21 @@
           <input id="holding-short-ratio" type="number" step="1" min="0" max="120" class="input-control" value="90" />
         </div>
 
+        <!-- 現股專用：局部質押設定 -->
+        <div id="holding-pledge-fields" class="pledge-inline-box hidden">
+          <label class="inline-checkbox-row" for="holding-is-pledged">
+            <input id="holding-is-pledged" type="checkbox" />
+            <span>此檔現股已設定為券商<strong>質押擔保品</strong></span>
+          </label>
+          <div id="holding-pledged-shares-wrap" class="pledged-shares-row hidden">
+            <div class="form-group" style="margin-bottom:0;flex:1;">
+              <label for="holding-pledged-shares">質押股數（不可大於持有股數）</label>
+              <input id="holding-pledged-shares" type="number" step="any" min="0" class="input-control" placeholder="例如：1000" />
+            </div>
+            <button id="btn-pledge-all-shares" type="button" class="btn btn-secondary btn-sm">全部質押</button>
+          </div>
+        </div>
+
         <div class="form-group">
           <label for="holding-base-lots">建倉基數張數</label>
           <input id="holding-base-lots" type="number" step="any" min="0" class="input-control" placeholder="選填，供網格策略參考" />
@@ -589,25 +619,49 @@
           </div>
         </div>
 
-        <div class="form-grid-2">
-          <div class="form-group">
-            <label for="fund-principal">總本金（含貸款，TWD）</label>
-            <input id="fund-principal" type="number" step="any" min="0" class="input-control" value="0" />
+        <div id="fund-init-section">
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="fund-initial-principal">初始本金 (TWD)</label>
+              <input id="fund-initial-principal" type="number" step="any" min="0" class="input-control" placeholder="例如：1500000" />
+            </div>
+            <div class="form-group">
+              <label for="fund-initial-realized">初始已實現累積金額</label>
+              <input id="fund-initial-realized" type="number" step="any" class="input-control" placeholder="例如：50000" />
+            </div>
+            <div class="form-group">
+              <label for="fund-initial-cash">初始帳戶剩餘現金</label>
+              <input id="fund-initial-cash" type="number" step="any" class="input-control" placeholder="目前交割戶餘額" />
+            </div>
           </div>
-          <div class="form-group">
-            <label for="fund-realized-pnl">累計已實現損益 (TWD)</label>
-            <input id="fund-realized-pnl" type="number" step="any" class="input-control" value="0" />
+
+          <div class="pledge-inline-box" style="margin-bottom:10px;">
+            <label class="inline-checkbox-row" for="fund-skip-reconcile">
+              <input id="fund-skip-reconcile" type="checkbox" />
+              <span><strong>暫時略過</strong>期初三選二對帳（先建立帳戶，稍後再核對金額）</span>
+            </label>
+          </div>
+
+          <div id="fund-reconcile-hint" class="status-banner is-info">
+            請填寫上方至少 2 個初始金額欄位（或勾選「暫時略過」），系統會自動核對與推算現金差異。
+          </div>
+          <div style="margin:-4px 0 10px;display:flex;justify-content:flex-end;">
+            <button id="btn-apply-inferred-fund" type="button" class="btn btn-secondary btn-sm hidden">套用推算第 3 欄數值</button>
           </div>
         </div>
 
-        <div class="form-grid-2">
+        <div class="form-grid-3">
           <div class="form-group">
-            <label for="fund-loan-amount">貸款金額 (TWD)</label>
+            <label for="fund-loan-amount">額外信用貸款 (TWD)</label>
             <input id="fund-loan-amount" type="number" step="any" min="0" class="input-control" value="0" />
           </div>
           <div class="form-group">
             <label for="fund-loan-rate">貸款利率 %</label>
             <input id="fund-loan-rate" type="number" step="0.01" min="0" class="input-control" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="fund-warn-ratio">維持率警示水位 %</label>
+            <input id="fund-warn-ratio" type="number" step="1" min="100" max="300" class="input-control" value="150" />
           </div>
         </div>
 
@@ -943,6 +997,78 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 11：券商多筆質押借款管理 ==================== -->
+  <div id="modal-pledge" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-pledge-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="modal-pledge-title" class="modal-title">券商質押借款管理</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-pledge" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="pledge-broker-summary" class="summary-strip"></div>
+
+        <div class="section-block">
+          <div class="checklist-header" style="margin-bottom:6px;">
+            <span>已建立之質押借款明細（可多筆獨立管理）</span>
+          </div>
+          <div id="pledge-loans-list" class="holdings-list"></div>
+        </div>
+
+        <form id="form-pledge-loan" class="pledge-form-section">
+          <input id="pledge-id" type="hidden" />
+          <input id="pledge-row-index" type="hidden" />
+          <input id="pledge-broker" type="hidden" />
+
+          <div class="card-header-row" style="margin-bottom:8px;">
+            <strong id="pledge-form-title" style="font-size:14px;">＋ 新增一筆質押借款</strong>
+            <button id="btn-pledge-cancel-edit" type="button" class="btn btn-secondary btn-sm hidden">取消編輯</button>
+          </div>
+
+          <div class="form-group">
+            <label>勾選擔保品現股與撥入股數（僅顯示已勾選質押的現股）</label>
+            <div id="pledge-collateral-picker" class="pledge-collateral-list"></div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="pledge-loan-amount">質押借款金額 (TWD) *</label>
+              <input id="pledge-loan-amount" type="number" step="any" min="1" class="input-control" required placeholder="例如：300000" />
+            </div>
+            <div class="form-group">
+              <label for="pledge-loan-rate">質押利率 % *</label>
+              <input id="pledge-loan-rate" type="number" step="0.01" min="0" class="input-control" required value="2.35" />
+            </div>
+            <div class="form-group">
+              <label for="pledge-loan-date">借款日期</label>
+              <input id="pledge-loan-date" type="date" class="input-control" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="pledge-note">備註</label>
+            <input id="pledge-note" type="text" class="input-control" placeholder="例如：第一筆週轉質押，18個月期" />
+          </div>
+
+          <div class="pledge-inline-box" style="margin-bottom:10px;">
+            <label class="inline-checkbox-row" for="pledge-into-cash">
+              <input id="pledge-into-cash" type="checkbox" checked />
+              <span>借款資金已轉入本券商交割戶現金（推算可用現金時自動加回此借款金額）</span>
+            </label>
+          </div>
+
+          <div id="pledge-live-preview" class="summary-strip" style="margin-bottom:10px;"></div>
+
+          <div style="display:flex;justify-content:flex-end;">
+            <button id="btn-save-pledge" type="submit" class="btn btn-primary">儲存此筆質押借款</button>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="modal-pledge">關閉</button>
+      </div>
     </div>
   </div>
 
