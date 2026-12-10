@@ -111,6 +111,7 @@ const API_ENDPOINTS = {
   TPEX_STOCK_ALL: 'https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes',
   TPEX_COMPANY_INFO: 'https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O',
   YAHOO_CHART_BASE: 'https://query1.finance.yahoo.com/v8/finance/chart/',
+  REMOTE_SUBSECTORS_URL: 'https://raw.githubusercontent.com/LAIO24/stock-tracker-pwa/main/data/tw-subsectors.json',
 };
 
 const PROP_KEYS = {
@@ -581,6 +582,8 @@ function importAllTaiwanStocks() {
     const logs = [];
     const twQuoteMap = fetchAllTaiwanQuotes_(logs);
     const industryMetaMap = fetchTaiwanIndustryMetadata_(logs);
+    const remoteRes = fetchRemoteSubSectorsMap_(logs);
+    const remoteMap = remoteRes.stocks || {};
 
     // 讀取既有 5_類股與成分股 以保留手動分類與 21 日歷史價格
     const existingRows = readSheetObjects_(sheet);
@@ -605,6 +608,7 @@ function importAllTaiwanStocks() {
     const headers = getSheetHeaders_(sheet);
     const mergedRecords = [];
     const isWeekend = isWeekendTaipei_();
+    let remoteMatchedCount = 0;
 
     Object.keys(allCodesMap)
       .sort()
@@ -616,11 +620,24 @@ function importAllTaiwanStocks() {
         const rawLockVal = prev ? prev['手動鎖定分類'] : false;
         const isLocked = isManualCategoryLocked_(rawLockVal);
         const stockName = (meta.name || (quote && quote.name) || (prev && prev['名稱']) || '').trim();
-        const biz = (meta.biz || '').trim();
+        const bizText = `${meta.fullName || ''} ${meta.biz || ''}`.trim();
 
-        const autoCat = resolveIndustryCategory_(code, meta.industryCode, stockName, biz);
-        const majorCategory = isLocked && prev['大分類'] ? prev['大分類'] : autoCat.major;
-        const subCategory = isLocked && prev['細項分類'] ? prev['細項分類'] : autoCat.sub;
+        const isEtf = /^00\d{2,4}[A-Z]?$/.test(code);
+        const remoteItem = !isEtf ? remoteMap[code] : null;
+        const fallbackCat = resolveIndustryCategory_(code, meta.industryCode, stockName, bizText);
+
+        let majorCategory = fallbackCat.major;
+        let subCategory = fallbackCat.sub;
+
+        // 三層分類優先權：1. 手動鎖定分類 -> 2. 官方產業價值鏈雲端字典 (ic.tpex.org.tw) -> 3. OpenAPI 關鍵字與 ETF 保底
+        if (isLocked && (prev['大分類'] || prev['細項分類'])) {
+          majorCategory = prev['大分類'] || majorCategory;
+          subCategory = prev['細項分類'] || subCategory;
+        } else if (remoteItem && Array.isArray(remoteItem.s) && remoteItem.s.length > 0) {
+          majorCategory = remoteItem.m || fallbackCat.major;
+          subCategory = remoteItem.s.join(', ');
+          remoteMatchedCount++;
+        }
 
         if (!stockName && !quote) return;
 
@@ -681,10 +698,12 @@ function importAllTaiwanStocks() {
     }
 
     SpreadsheetApp.flush();
-    Logger.log(`✅ importAllTaiwanStocks 匯入完成：共 ${mergedRecords.length} 檔台股`);
+    Logger.log(`✅ importAllTaiwanStocks 匯入完成：共 ${mergedRecords.length} 檔台股（官方細分類套用 ${remoteMatchedCount} 檔）`);
     return {
       ok: true,
       importedCount: mergedRecords.length,
+      remoteMatchedCount,
+      remoteUpdatedAt: remoteRes.updatedAt || '',
       logs,
     };
   } catch (err) {
@@ -692,6 +711,32 @@ function importAllTaiwanStocks() {
     return { ok: false, error: err.message };
   } finally {
     lock.releaseLock();
+  }
+}
+
+/**
+ * 讀取 GitHub 託管的官方產業價值鏈細分類 JSON（data/tw-subsectors.json）
+ */
+function fetchRemoteSubSectorsMap_(logs) {
+  try {
+    const res = UrlFetchApp.fetch(`${API_ENDPOINTS.REMOTE_SUBSECTORS_URL}?t=${Date.now()}`, {
+      muteHttpExceptions: true,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (res.getResponseCode() !== 200) {
+      throw new Error(`HTTP ${res.getResponseCode()}`);
+    }
+    const json = JSON.parse(res.getContentText());
+    if (!json || !json.stocks || Object.keys(json.stocks).length < 100) {
+      throw new Error('雲端次產業字典內容為空或格式無效');
+    }
+    return {
+      stocks: json.stocks,
+      updatedAt: String(json.updatedAt || ''),
+    };
+  } catch (err) {
+    logs.push(`[WARN] 雲端次產業字典讀取失敗，改用本地 OpenAPI 關鍵字備援: ${err.message}`);
+    return { stocks: {}, updatedAt: '' };
   }
 }
 
@@ -728,6 +773,7 @@ function fetchTaiwanIndustryMetadata_(logs) {
           const rawInd = String(item['產業別'] || item['產業類別'] || '').trim();
           map[code] = {
             name: String(item['公司簡稱'] || item['公司名稱'] || '').trim(),
+            fullName: String(item['公司名稱'] || '').trim(),
             biz: String(item['主要經營業務'] || item['主要營業項目'] || item['營業項目'] || '').trim(),
             industryCode: resolveIndustryCodeFromRaw_(rawInd),
           };
@@ -750,6 +796,7 @@ function fetchTaiwanIndustryMetadata_(logs) {
           const rawInd = String(item.SecuritiesIndustryCode || item['產業別'] || item['產業類別'] || '').trim();
           map[code] = {
             name: String(item.CompanyAbbreviation || item['公司簡稱'] || item.CompanyName || '').trim(),
+            fullName: String(item.CompanyName || item['公司名稱'] || '').trim(),
             biz: String(item.MainBusiness || item['主要經營業務'] || item['主要營業項目'] || item['營業項目'] || '').trim(),
             industryCode: resolveIndustryCodeFromRaw_(rawInd),
           };
@@ -1843,6 +1890,16 @@ function doGet(e) {
       }, callback);
     }
 
+    if (action === 'importSectors') {
+      const res = importAllTaiwanStocks();
+      return createJsonOutput_({
+        ok: res.ok,
+        action: 'importSectors',
+        timestamp: getNowDateTimeString_(),
+        result: res,
+      }, callback);
+    }
+
     return createJsonOutput_({
       ok: false,
       error: `不支援的 GET action: ${action}`,
@@ -1913,13 +1970,72 @@ function getDashboardData_() {
 
 function inferMajorFromSubTag_(subTag, fallbackMajor) {
   const s = String(subTag || '').trim();
-  if (s.indexOf('電子上游-') === 0) return '電子上游';
-  if (s.indexOf('電子中游-') === 0) return '電子中游';
-  if (s.indexOf('電子下游-') === 0) return '電子下游';
-  if (s.indexOf('網通-') === 0 || s.indexOf('光電-') === 0 || s.indexOf('綠能-') === 0) return '網通光電';
+  if (
+    s.indexOf('電子上游-') === 0 ||
+    s.indexOf('半導體-') === 0 ||
+    s.indexOf('印刷電路板-') === 0 ||
+    s.indexOf('被動元件-') === 0
+  ) return '電子上游';
+  if (
+    s.indexOf('電子中游-') === 0 ||
+    s.indexOf('連接器-') === 0 ||
+    s.indexOf('能源元件-') === 0 ||
+    s.indexOf('自動化-') === 0 ||
+    s.indexOf('電動車') === 0
+  ) return '電子中游';
+  if (
+    s.indexOf('電子下游-') === 0 ||
+    s.indexOf('電腦週邊-') === 0 ||
+    s.indexOf('電腦及週邊設備-') === 0 ||
+    s.indexOf('人工智慧-') === 0 ||
+    s.indexOf('雲端運算-') === 0 ||
+    s.indexOf('資通訊安全-') === 0 ||
+    s.indexOf('大數據-') === 0 ||
+    s.indexOf('區塊鏈-') === 0 ||
+    s.indexOf('金融科技-') === 0 ||
+    s.indexOf('體驗科技-') === 0 ||
+    s.indexOf('運動科技-') === 0 ||
+    s.indexOf('軟體服務-') === 0 ||
+    s.indexOf('電子商務-') === 0
+  ) return '電子下游';
+  if (
+    s.indexOf('網通-') === 0 ||
+    s.indexOf('光電-') === 0 ||
+    s.indexOf('綠能-') === 0 ||
+    s.indexOf('通信網路-') === 0 ||
+    s.indexOf('平面顯示器-') === 0 ||
+    s.indexOf('觸控面板-') === 0 ||
+    s.indexOf('LED') === 0 ||
+    s.indexOf('太陽能') === 0 ||
+    s.indexOf('太空衛星科技-') === 0
+  ) return '網通光電';
   if (s.indexOf('金融-') === 0) return '金融';
   if (s.indexOf('ETF-') === 0) return 'ETF';
-  if (s.indexOf('航運-') === 0 || s.indexOf('電機-') === 0 || s.indexOf('生技-') === 0 || s.indexOf('鋼鐵-') === 0) return '傳產';
+  if (
+    s.indexOf('航運-') === 0 ||
+    s.indexOf('交通運輸及航運-') === 0 ||
+    s.indexOf('電機') === 0 ||
+    s.indexOf('生技') === 0 ||
+    s.indexOf('製藥-') === 0 ||
+    s.indexOf('醫療器材-') === 0 ||
+    s.indexOf('再生醫療-') === 0 ||
+    s.indexOf('食品') === 0 ||
+    s.indexOf('鋼鐵-') === 0 ||
+    s.indexOf('水泥-') === 0 ||
+    s.indexOf('石化及塑橡膠-') === 0 ||
+    s.indexOf('紡織-') === 0 ||
+    s.indexOf('造紙-') === 0 ||
+    s.indexOf('汽車-') === 0 ||
+    s.indexOf('建材營造-') === 0 ||
+    s.indexOf('貿易百貨-') === 0 ||
+    s.indexOf('油電燃氣-') === 0 ||
+    s.indexOf('文化創意') === 0 ||
+    s.indexOf('休閒娛樂-') === 0 ||
+    s.indexOf('智慧電網-') === 0 ||
+    s.indexOf('汽電共生-') === 0 ||
+    s.indexOf('風力發電-') === 0 ||
+    s.indexOf('其他-') === 0
+  ) return '傳產';
   return fallbackMajor || '未分類';
 }
 
