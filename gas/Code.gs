@@ -874,8 +874,8 @@ function classifyDetailedSubSectors(indCode, name, biz) {
     if (/封裝|測試|封測|探針卡|測試介面/i.test(text)) addTag('電子上游-IC封測');
     if (/設備|無塵室|化學品|光阻|矽晶圓|再生晶圓|材料/i.test(text)) addTag('電子上游-半導體設備材料');
     if (/二極體|MOSFET|功率|整流/i.test(text)) addTag('電子上游-功率元件');
-    if (tags.length === 0 || /IC設計|矽智財|IP設計/i.test(text)) {
-      if (tags.length === 0) addTag('電子上游-IC設計');
+    if (/IC設計|矽智財|IP設計/i.test(text) || tags.length === 0) {
+      addTag('電子上游-IC設計');
     }
     return { major: '電子上游', sub: tags.join(', ') };
   }
@@ -2062,7 +2062,7 @@ function getAggregatedSectorsData_() {
     totalStocks++;
 
     const baseMajorCategory = String(r['大分類'] || r['主產業'] || '未分類').trim() || '未分類';
-    const rawSubCategory = String(r['細項分類'] || '').trim();
+    const rawSubCategory = String(r['細項分類'] || r['次產業'] || r['子分類'] || '').trim();
     const name = String(r['名稱'] || '').trim();
     const price = parseNumber_(r['現價']);
     const changePct = parseNumber_(r['當日漲跌幅%']);
@@ -2179,6 +2179,7 @@ function getAggregatedSectorsData_() {
     g.stocks.sort((a, b) => (b.changePct != null ? b.changePct : -999) - (a.changePct != null ? a.changePct : -999));
     return {
       subCategory: g.subCategory,
+      majorCategory: Object.keys(g.majorCategories)[0] || '未分類',
       majorCategories: Object.keys(g.majorCategories),
       count: g.count,
       avgChangePct: gAvg.avgChangePct,
@@ -2243,6 +2244,8 @@ function finalizeReturnAccumulator_(acc) {
  * - operation: "savePledge"        新增/更新 10_質押借款紀錄（含擔保品股數上限檢核）
  * - operation: "deletePledge"      刪除 10_質押借款紀錄
  * - operation: "reconcileFund"     對帳操作（applyToRealized 計入已實現損益 / skip 略過差異）
+ * - operation: "saveNavSnapshot"   補登/更新 3_每日淨值紀錄 歷史快照
+ * - operation: "deleteNavSnapshot" 刪除 3_每日淨值紀錄 指定日期快照
  */
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -2294,6 +2297,10 @@ function doPost(e) {
       shouldAutoResetSkip = true;
     } else if (opLower === 'reconcilefund') {
       result = handleReconcileFund_(ss, body);
+    } else if (opLower === 'savenavsnapshot') {
+      result = handleSaveNavSnapshot_(ss, body);
+    } else if (opLower === 'deletenavsnapshot') {
+      result = handleDeleteNavSnapshot_(ss, body);
     } else {
       const sheetName = SHEET_ALIAS_MAP[String(body.sheet || '').trim()];
       const editableSheets = [
@@ -2313,9 +2320,7 @@ function doPost(e) {
       }
 
       const sheet = ss.getSheetByName(sheetName) || ss.insertSheet(sheetName);
-      if (sheet.getLastRow() === 0) {
-        ensureSheetColumnsSafely_(sheet, HEADERS[sheetName]);
-      }
+      ensureSheetColumnsSafely_(sheet, HEADERS[sheetName]);
 
       if (opLower === 'create' || opLower === 'add') {
         result = handleCreateRow_(sheet, sheetName, body.data || {});
@@ -2333,16 +2338,10 @@ function doPost(e) {
         sheetName === SHEET_NAMES.HOLDINGS ||
         sheetName === SHEET_NAMES.TRANSACTIONS ||
         sheetName === SHEET_NAMES.CASHFLOWS ||
-        sheetName === SHEET_NAMES.PLEDGES
+        sheetName === SHEET_NAMES.PLEDGES ||
+        sheetName === SHEET_NAMES.FUNDS
       ) {
         shouldAutoResetSkip = true;
-        const bName = (result && result.record && (result.record['券商'] || result.record['帳戶名稱']))
-          || (body.data && (body.data['券商'] || body.data['帳戶名稱']));
-        if (bName) skipResetBrokers = [String(bName).trim()];
-      } else if (sheetName === SHEET_NAMES.FUNDS && !(body.data && isTruthyFlag_(body.data['略過狀態']))) {
-        shouldAutoResetSkip = true;
-        const bName = (result && result.record && result.record['券商']) || (body.data && body.data['券商']) || body.id;
-        if (bName) skipResetBrokers = [String(bName).trim()];
       }
     }
 
@@ -2383,6 +2382,8 @@ function handleSellHolding_(ss, body) {
     throw new Error('缺少必要工作表，請先執行 setupSheets()');
   }
 
+  ensureSheetColumnsSafely_(holdingsSheet, HEADERS[SHEET_NAMES.HOLDINGS]);
+  ensureSheetColumnsSafely_(fundsSheet, HEADERS[SHEET_NAMES.FUNDS]);
   ensureSheetColumnsSafely_(txSheet, HEADERS[SHEET_NAMES.TRANSACTIONS]);
 
   const targetRowIndex = resolveTargetRowIndex_(holdingsSheet, SHEET_NAMES.HOLDINGS, body);
@@ -2733,6 +2734,76 @@ function handleReconcileFund_(ss, body) {
 }
 
 /**
+ * 3_每日淨值紀錄：手動補登或修改歷史資產快照（依日期 upsert，未填槓桿則自動依曝險÷淨值推算）
+ */
+function handleSaveNavSnapshot_(ss, body) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.NAV_HISTORY) || ss.insertSheet(SHEET_NAMES.NAV_HISTORY);
+  ensureSheetColumnsSafely_(sheet, HEADERS[SHEET_NAMES.NAV_HISTORY]);
+
+  const data = Object.assign({}, body.data || {});
+  const targetDate = formatDateYMD_(data['日期'] || body.id);
+  if (!targetDate) throw new Error('請填寫正確的快照日期 (YYYY-MM-DD)');
+
+  const combinedNav = parseNumber_(data['合併總淨值TWD']);
+  if (combinedNav === null) throw new Error('請填寫合併總淨值 (TWD)');
+
+  const exposure = parseNumber_(data['總持股曝險市值']);
+  let leverage = parseNumber_(data['槓桿倍數']);
+  if (leverage === null && exposure !== null && combinedNav > 0) {
+    leverage = roundTo_(exposure / combinedNav, 2);
+  }
+
+  const normalized = {
+    日期: targetDate,
+    合併總淨值TWD: roundTo_(combinedNav, 0),
+    台股淨值TWD: data['台股淨值TWD'] !== '' && data['台股淨值TWD'] !== undefined ? roundTo_(parseNumber_(data['台股淨值TWD']) || 0, 0) : '',
+    美股淨值USD: data['美股淨值USD'] !== '' && data['美股淨值USD'] !== undefined ? roundTo_(parseNumber_(data['美股淨值USD']) || 0, 2) : '',
+    美股淨值TWD: data['美股淨值TWD'] !== '' && data['美股淨值TWD'] !== undefined ? roundTo_(parseNumber_(data['美股淨值TWD']) || 0, 0) : '',
+    總投入本金: data['總投入本金'] !== '' && data['總投入本金'] !== undefined ? roundTo_(parseNumber_(data['總投入本金']) || 0, 0) : '',
+    總持股曝險市值: exposure !== null ? roundTo_(exposure, 0) : '',
+    槓桿倍數: leverage !== null ? roundTo_(leverage, 2) : '',
+    預估月利息: data['預估月利息'] !== '' && data['預估月利息'] !== undefined ? roundTo_(parseNumber_(data['預估月利息']) || 0, 0) : '',
+  };
+
+  const rows = readSheetObjects_(sheet);
+  const origDate = formatDateYMD_(body.id || data['origDate']);
+  let existing = rows.find((r) => formatDateYMD_(r['日期']) === targetDate);
+  if (!existing && origDate) {
+    existing = rows.find((r) => formatDateYMD_(r['日期']) === origDate);
+  }
+  if (!existing && body.rowIndex) {
+    existing = rows.find((r) => r._rowIndex === Number(body.rowIndex));
+  }
+
+  if (existing) {
+    applyTextFormatsBeforeWrite_(sheet, SHEET_NAMES.NAV_HISTORY, existing._rowIndex);
+    updateRowByObject_(sheet, existing._rowIndex, normalized);
+    return { rowIndex: existing._rowIndex, record: Object.assign({}, existing, normalized) };
+  }
+
+  return handleCreateRow_(sheet, SHEET_NAMES.NAV_HISTORY, normalized);
+}
+
+/**
+ * 3_每日淨值紀錄：刪除指定日期的歷史快照
+ */
+function handleDeleteNavSnapshot_(ss, body) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.NAV_HISTORY);
+  if (!sheet) throw new Error(`找不到分頁 ${SHEET_NAMES.NAV_HISTORY}`);
+
+  const rows = readSheetObjects_(sheet);
+  const targetDate = formatDateYMD_(body.id || (body.data && body.data['日期']));
+  let hit = targetDate ? rows.find((r) => formatDateYMD_(r['日期']) === targetDate) : null;
+  if (!hit && body.rowIndex) {
+    hit = rows.find((r) => r._rowIndex === Number(body.rowIndex));
+  }
+  if (!hit) throw new Error('找不到要刪除的歷史快照列');
+
+  sheet.deleteRow(hit._rowIndex);
+  return { deletedDate: formatDateYMD_(hit['日期']) || hit['日期'], deletedRowIndex: hit._rowIndex };
+}
+
+/**
  * 計算單一帳戶的系統推算現金與使用者設定「初始帳戶剩餘現金」差額
  */
 function computeBrokerCashDiffForServer_(ss, fundRow, usdTwd) {
@@ -2801,6 +2872,7 @@ function computeBrokerCashDiffForServer_(ss, fundRow, usdTwd) {
 function autoResetSkippedFundsIfDiffChanged_(ss, targetBrokers) {
   const fundsSheet = ss.getSheetByName(SHEET_NAMES.FUNDS);
   if (!fundsSheet) return;
+  ensureSheetColumnsSafely_(fundsSheet, HEADERS[SHEET_NAMES.FUNDS]);
   const rows = readSheetObjects_(fundsSheet);
   if (rows.length === 0) return;
 
@@ -3009,6 +3081,7 @@ function getSheetPrimaryKeyField_(sheetName) {
   const map = {
     [SHEET_NAMES.HOLDINGS]: 'ID',
     [SHEET_NAMES.FUNDS]: '券商',
+    [SHEET_NAMES.NAV_HISTORY]: '日期',
     [SHEET_NAMES.STRATEGIES]: '策略名稱',
     [SHEET_NAMES.SECTORS]: '代號',
     [SHEET_NAMES.TRANSACTIONS]: 'ID',
@@ -3183,7 +3256,7 @@ function rowArrayToObject_(headers, values, rowIndex) {
     const h = headers[i];
     let val = values[i];
     if (val instanceof Date) {
-      val = (h === '日期' || h === '最後更新日')
+      val = (h === '日期' || h === '最後更新日' || h === '借款日期')
         ? Utilities.formatDate(val, TIMEZONE, 'yyyy-MM-dd')
         : Utilities.formatDate(val, TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
     }
