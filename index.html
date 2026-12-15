@@ -55,13 +55,13 @@
         <button id="btn-quick-cashflow" type="button" class="btn btn-primary btn-sm" title="極簡資金收支記帳">
           ＋記帳
         </button>
-        <button id="btn-refresh" type="button" class="icon-btn" title="手動刷新股價與淨值" aria-label="手動刷新股價">
+        <button id="btn-refresh" type="button" class="icon-btn" title="立即同步最新台美股收盤價與淨值" aria-label="立即同步最新收盤價">
           <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="23 4 23 10 17 10"></polyline>
             <polyline points="1 20 1 14 7 14"></polyline>
             <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
           </svg>
-          <span class="btn-label-desktop">刷新</span>
+          <span class="btn-label-desktop">同步</span>
         </button>
         <button id="btn-settings" type="button" class="icon-btn" title="API 與系統設定" aria-label="設定">
           <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -77,6 +77,11 @@
   <main class="app-main">
     <!-- ==================== 分頁一：總覽儀表板 ==================== -->
     <section id="view-dashboard" class="tab-view active" aria-label="總覽儀表板">
+      <div id="dashboard-quote-bar" class="quote-status-bar">
+        <span id="dashboard-quote-text" class="quote-status-text num">報價基準日：--/--/--（最後同步：--:--）</span>
+        <button id="btn-sync-now-inline" type="button" class="btn btn-secondary btn-xs">立即同步</button>
+      </div>
+
       <div class="dashboard-filter-bar">
         <div id="dashboard-broker-pills" class="pill-scroll-row" role="tablist" aria-label="帳戶篩選"></div>
         <div id="dashboard-market-pills" class="segmented-row" role="tablist" aria-label="市場帳戶切換">
@@ -1150,14 +1155,19 @@
         <input id="nav-snap-orig-date" type="hidden" />
         <input id="nav-snap-row-index" type="hidden" />
 
+        <div class="form-group">
+          <label for="nav-snap-date">紀錄日期 *</label>
+          <input id="nav-snap-date" type="date" class="input-control" required />
+        </div>
+
         <div class="form-grid-2">
           <div class="form-group">
-            <label for="nav-snap-date">紀錄日期 *</label>
-            <input id="nav-snap-date" type="date" class="input-control" required />
+            <label for="nav-snap-combined">全資產淨值 (TWD) *</label>
+            <input id="nav-snap-combined" type="number" step="any" class="input-control" required placeholder="例如：2816200" />
           </div>
           <div class="form-group">
-            <label for="nav-snap-combined">合併總淨值 (TWD) *</label>
-            <input id="nav-snap-combined" type="number" step="any" class="input-control" required placeholder="例如：2816200" />
+            <label for="nav-snap-invest">投資部位淨值 (TWD)</label>
+            <input id="nav-snap-invest" type="number" step="any" class="input-control" placeholder="選填，例如：2686200" />
           </div>
         </div>
 
@@ -1190,7 +1200,7 @@
         <div class="form-grid-2">
           <div class="form-group">
             <label for="nav-snap-leverage">槓桿倍數</label>
-            <input id="nav-snap-leverage" type="number" step="0.01" min="0" class="input-control" placeholder="留空將自動依曝險÷淨值推算" />
+            <input id="nav-snap-leverage" type="number" step="0.01" min="0" class="input-control" placeholder="留空自動依 曝險÷投資部位淨值 推算" />
           </div>
           <div class="form-group">
             <label for="nav-snap-interest">預估月利息 (TWD)</label>
@@ -1206,6 +1216,20 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 13：槓桿倍數計算說明 ==================== -->
+  <div id="modal-leverage-help" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-leverage-help-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-leverage-help-title" class="modal-title">槓桿倍數計算說明</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-leverage-help" aria-label="關閉">✕</button>
+      </div>
+      <div id="leverage-help-body" class="modal-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close-modal="modal-leverage-help">我知道了</button>
+      </div>
     </div>
   </div>
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stp-shell-v8';
+const CACHE_NAME = 'stp-shell-v9';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -28,17 +28,18 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  const reqUrl = event.request.url || '';
+  if (
+    reqUrl.includes('script.google.com') ||
+    reqUrl.includes('script.googleusercontent.com')
+  ) {
+    return;
+  }
+
   const { request } = event;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-
-  if (
-    url.hostname.includes('script.google.com') ||
-    url.hostname.includes('script.googleusercontent.com')
-  ) {
-    return;
-  }
 
   if (url.origin !== self.location.origin) return;
 
