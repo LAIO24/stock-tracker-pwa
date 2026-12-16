@@ -97,6 +97,8 @@ const state = {
   sectors: null,
   lastUpdatedText: '尚未更新',
   isRefreshing: false,
+  isImportingSectors: false,
+  activeFormulaHelpType: 'leverage',
 };
 
 // ============================ 公開通用展示模式假資料 ============================
@@ -704,45 +706,74 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function classifyApiError(err, status = 0, rawText = '') {
+function extractErrorSnippet(rawText, maxLen = 80) {
+  if (!rawText) return '';
+  const cleaned = String(rawText)
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
+}
+
+function classifyApiError(err, status = 0, rawText = '', timeoutMs = 25000) {
+  if (err && err.isClassified) return err;
+
+  const snippet = extractErrorSnippet(rawText, 80);
+
   if (err && err.name === 'AbortError') {
-    const e = new Error('API 連線逾時');
+    const sec = Math.round((timeoutMs || 25000) / 1000);
+    const e = new Error(`API 連線逾時（超過 ${sec} 秒）`);
     e.retryable = true;
+    e.isClassified = true;
     return e;
   }
   if (status === 401 || status === 403) {
-    const e = new Error('權限錯誤（請確認 GAS Web App 部署為「所有人」）');
+    const detail = snippet ? `｜回應：${snippet}` : '';
+    const e = new Error(`權限錯誤 (HTTP ${status})，請確認 GAS 部署權限為「所有人」${detail}`);
     e.retryable = false;
+    e.isClassified = true;
+    return e;
+  }
+  if (status > 0 && status !== 200) {
+    const detail = snippet ? `：${snippet}` : '';
+    const e = new Error(`HTTP ${status} 錯誤${detail}`);
+    e.retryable = status === 429 || status >= 500;
+    e.isClassified = true;
     return e;
   }
   if (rawText && String(rawText).trim().startsWith('<')) {
-    const e = new Error('權限錯誤（GAS 回傳登入頁或權限不足，請部署為「所有人」）');
+    const e = new Error(`GAS 回傳 HTML 非 JSON（可能為權限或指令碼錯誤）：${snippet}`);
     e.retryable = false;
+    e.isClassified = true;
     return e;
   }
-  if (status === 429 || status === 503) {
-    const e = new Error('GAS 併發忙碌，請稍後再試');
+  if (err && err.isJsonParseError) {
+    const e = new Error(`JSON 解析失敗 (${err.message})｜回應：${snippet || '(空字串)'}`);
     e.retryable = true;
-    return e;
-  }
-  if (status >= 500) {
-    const e = new Error(`伺服器錯誤 (HTTP ${status})`);
-    e.retryable = true;
+    e.isClassified = true;
     return e;
   }
   if (err && (err.name === 'TypeError' || /failed to fetch|networkerror|load failed/i.test(String(err.message || '')))) {
-    const e = new Error('網路連線異常或 API 連線中斷');
+    const detail = err.message ? err.message : 'NetworkError';
+    const e = new Error(`Fetch 失敗 (${detail})：請檢查網路、CORS 或 GAS 部署狀態`);
     e.retryable = true;
+    e.isClassified = true;
     return e;
   }
-  if (err instanceof Error) return err;
-  return new Error(String(err || '未知錯誤'));
+  if (err instanceof Error) {
+    err.isClassified = true;
+    return err;
+  }
+  const e = new Error(String(err || '未知錯誤'));
+  e.isClassified = true;
+  return e;
 }
 
 async function apiGet(action, options = {}) {
   const url = getApiUrl();
   if (!url) throw new Error('尚未設定 GAS Web App URL');
-  const timeoutMs = options.timeoutMs ?? (action === 'syncNow' || action === 'refreshPrices' ? 55000 : 25000);
+  const timeoutMs = options.timeoutMs ?? (action === 'importSectors' ? 90000 : action === 'syncPortfolioFast' || action === 'syncNow' || action === 'refreshPrices' ? 25000 : 25000);
   const retries = options.retries ?? 1;
   const retryDelayMs = options.retryDelayMs ?? 800;
 
@@ -753,6 +784,8 @@ async function apiGet(action, options = {}) {
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let lastStatus = 0;
+    let lastRawText = '';
     try {
       const sep = url.includes('?') ? '&' : '?';
       const res = await fetch(`${url}${sep}action=${encodeURIComponent(action)}&_t=${Date.now()}`, {
@@ -760,29 +793,31 @@ async function apiGet(action, options = {}) {
         cache: 'no-store',
         signal: controller.signal,
       });
-      const rawText = await res.text();
+      lastStatus = res.status;
+      lastRawText = await res.text();
       if (!res.ok) {
-        throw classifyApiError(null, res.status, rawText);
+        throw classifyApiError(null, res.status, lastRawText, timeoutMs);
       }
-      if (rawText.trim().startsWith('<')) {
-        throw classifyApiError(null, 403, rawText);
+      if (lastRawText.trim().startsWith('<')) {
+        throw classifyApiError(null, 200, lastRawText, timeoutMs);
       }
       let json;
       try {
-        json = JSON.parse(rawText);
-      } catch (_) {
-        const parseErr = new Error('後端回應格式非有效 JSON');
-        parseErr.retryable = true;
-        throw parseErr;
+        json = JSON.parse(lastRawText);
+      } catch (parseErr) {
+        parseErr.isJsonParseError = true;
+        throw classifyApiError(parseErr, res.status, lastRawText, timeoutMs);
       }
       if (!json.ok) {
-        const apiErr = new Error(json.error || '後端回傳錯誤');
+        const errSnippet = extractErrorSnippet(json.error || lastRawText, 80);
+        const apiErr = new Error(errSnippet || '後端回傳錯誤 (ok=false)');
         apiErr.retryable = /忙碌|lock|timeout|逾時/i.test(apiErr.message);
+        apiErr.isClassified = true;
         throw apiErr;
       }
       return json;
     } catch (err) {
-      const classified = classifyApiError(err);
+      const classified = classifyApiError(err, lastStatus, lastRawText, timeoutMs);
       lastErr = classified;
       if (attempt < retries && classified.retryable !== false) {
         continue;
@@ -805,6 +840,8 @@ async function apiPost(payload, options = {}) {
   const timeoutMs = options.timeoutMs ?? 30000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let lastStatus = 0;
+  let lastRawText = '';
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -812,18 +849,30 @@ async function apiPost(payload, options = {}) {
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
-    const rawText = await res.text();
+    lastStatus = res.status;
+    lastRawText = await res.text();
     if (!res.ok) {
-      throw classifyApiError(null, res.status, rawText);
+      throw classifyApiError(null, res.status, lastRawText, timeoutMs);
     }
-    if (rawText.trim().startsWith('<')) {
-      throw classifyApiError(null, 403, rawText);
+    if (lastRawText.trim().startsWith('<')) {
+      throw classifyApiError(null, 200, lastRawText, timeoutMs);
     }
-    const json = JSON.parse(rawText);
-    if (!json.ok) throw new Error(json.error || '寫入試算表失敗');
+    let json;
+    try {
+      json = JSON.parse(lastRawText);
+    } catch (parseErr) {
+      parseErr.isJsonParseError = true;
+      throw classifyApiError(parseErr, res.status, lastRawText, timeoutMs);
+    }
+    if (!json.ok) {
+      const errSnippet = extractErrorSnippet(json.error || lastRawText, 80);
+      const apiErr = new Error(errSnippet || '寫入試算表失敗');
+      apiErr.isClassified = true;
+      throw apiErr;
+    }
     return json;
   } catch (err) {
-    throw classifyApiError(err);
+    throw classifyApiError(err, lastStatus, lastRawText, timeoutMs);
   } finally {
     clearTimeout(timer);
   }
@@ -1265,8 +1314,8 @@ async function handleManualRefreshPrices() {
   try {
     if (isDemoMode()) {
       const db = getDemoDB();
-      const todayStr = formatDateToday();
       const nowStr = formatDateTimeNow();
+      let updatedCount = 0;
       db.dashboard.holdings.forEach((h) => {
         const deltaPct = (Math.random() - 0.48) * 1.4;
         const oldPrice = toNum(h.現價) || toNum(h.成本均價) || 100;
@@ -1274,31 +1323,31 @@ async function handleManualRefreshPrices() {
         h.現價 = nextPrice;
         h['漲跌幅%'] = roundTo((toNum(h['漲跌幅%']) || 0) + deltaPct * 0.35, 2);
         h.更新時間 = nowStr;
+        updatedCount++;
       });
       db.dashboard.meta = db.dashboard.meta || {};
-      db.dashboard.meta.quoteDate = todayStr;
+      // 展示模式保留真實歷史基準日，不以系統當下日期覆蓋
+      const existingQuoteDate = db.dashboard.meta.quoteDate || (db.dashboard.meta.lastUpdateSummary && db.dashboard.meta.lastUpdateSummary.quoteDate) || '2026-12-09';
+      db.dashboard.meta.quoteDate = existingQuoteDate;
       db.dashboard.meta.lastSyncAt = nowStr;
-      db.dashboard.meta.lastUpdateSummary = { date: todayStr, quoteDate: todayStr, lastSyncAt: nowStr, timestamp: nowStr };
+      db.dashboard.meta.lastUpdateSummary = { date: existingQuoteDate, quoteDate: existingQuoteDate, lastSyncAt: nowStr, timestamp: nowStr };
       saveDemoDB(db);
       state.dashboard = db.dashboard;
       state.lastUpdatedText = `已模擬同步 ${formatShortTime(new Date().toISOString())}`;
       renderAllDashboardBoundViews();
       updateHeaderMeta();
-      showToast('展示模式已模擬即時更新報價', 'ok');
+      showToast(`✅ 已更新 ${updatedCount} 檔持股最新報價（展示模擬）`, 'ok');
     } else {
-      showToast('正在即時抓取台股最新收盤價與結算淨值...', 'warn');
+      showToast('正在極速同步個人持股、基準與匯率...', 'warn');
       let res;
       try {
-        res = await apiGet('syncNow', { timeoutMs: 55000, retries: 1, retryDelayMs: 800 });
-      } catch (syncErr) {
-        // 相容尚未更新至 syncNow 的舊版 GAS 部署
-        if (String(syncErr.message || '').includes('不支援')) {
-          await apiGet('refreshPrices', { timeoutMs: 55000, retries: 0 });
-          await loadDashboardSWR(true);
-          showToast('已透過舊版刷新完成（建議更新 Code.gs 以啟用一次請求即時同步）', 'warn');
-          return;
+        res = await apiGet('syncPortfolioFast', { timeoutMs: 25000, retries: 1, retryDelayMs: 800 });
+      } catch (fastErr) {
+        if (String(fastErr.message || '').includes('不支援')) {
+          res = await apiGet('syncNow', { timeoutMs: 55000, retries: 0 });
+        } else {
+          throw fastErr;
         }
-        throw syncErr;
       }
 
       if (res && res.data) {
@@ -1307,9 +1356,17 @@ async function handleManualRefreshPrices() {
         await loadDashboardSWR(true);
       }
 
-      const qDate = (res && (res.quoteDate || (res.data && res.data.meta && res.data.meta.quoteDate))) || '';
-      const qLabel = qDate ? `（報價基準日 ${qDate.replace(/-/g, '/')}）` : '';
-      showToast(`即時同步完成！已更新收盤價與淨值${qLabel}`, 'ok');
+      const summary = (res && res.summary) || {};
+      const updatedCount = res.updatedCount ?? summary.updatedCount ?? (state.dashboard.holdings || []).length;
+      const failedSymbols = Array.isArray(res.failedSymbols)
+        ? res.failedSymbols
+        : (Array.isArray(summary.failedSymbols) ? summary.failedSymbols : []);
+
+      if (failedSymbols.length > 0) {
+        showToast(`✅ 已更新 ${updatedCount} 檔持股最新報價（未更新：${failedSymbols.join(', ')}）`, 'warn');
+      } else {
+        showToast(`✅ 已更新 ${updatedCount} 檔持股最新報價`, 'ok');
+      }
     }
   } catch (err) {
     showToast(`同步失敗：${err.message}`, 'err');
@@ -1319,6 +1376,45 @@ async function handleManualRefreshPrices() {
     if (inlineBtn) {
       inlineBtn.disabled = false;
       inlineBtn.textContent = '立即同步';
+    }
+  }
+}
+
+async function handleImportAllSectors() {
+  if (state.isImportingSectors) return;
+  const btn = document.getElementById('btn-import-all-sectors');
+  state.isImportingSectors = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '更新全市場中...';
+  }
+
+  try {
+    if (isDemoMode()) {
+      await loadSectorsSWR(false);
+      showToast('✅ 已更新全市場台股類股（展示模式）', 'ok');
+      return;
+    }
+
+    showToast('正在更新全市場 1,800+ 檔台股類股與 21 日趨勢（約 15~30 秒）...', 'warn');
+    const res = await apiGet('importSectors', { timeoutMs: 90000, retries: 0 });
+    if (res && res.sectors) {
+      state.sectors = res.sectors;
+      state.sectorsLoadedOnce = true;
+      localStorage.setItem(STORAGE_KEYS.CACHE_SECTORS, JSON.stringify({ cachedAt: new Date().toISOString(), data: res.sectors }));
+      renderSectorsView();
+    } else {
+      await loadSectorsSWR(true);
+    }
+    const cnt = (res && res.result && res.result.importedCount) || (state.sectors && state.sectors.summary && state.sectors.summary.totalStocks) || '';
+    showToast(`✅ 已更新全市場台股類股${cnt ? `（共 ${cnt} 檔）` : ''}`, 'ok');
+  } catch (err) {
+    showToast(`更新全市場類股失敗：${err.message}`, 'err');
+  } finally {
+    state.isImportingSectors = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '更新全市場類股';
     }
   }
 }
@@ -2052,13 +2148,10 @@ function buildSmartOrderAlerts(holdings, brokerSnaps = []) {
 function resolveQuoteDateAndSyncDisplay() {
   const meta = (state.dashboard && state.dashboard.meta) || {};
   const summary = meta.lastUpdateSummary || {};
+  // 嚴禁使用系統當下 new Date() 作為報價基準日，僅讀取後端真實交易日
   let rawQuoteDate = meta.quoteDate || summary.quoteDate || '';
   if (!rawQuoteDate && state.sectors && state.sectors.summary && state.sectors.summary.latestUpdatedDate) {
     rawQuoteDate = state.sectors.summary.latestUpdatedDate;
-  }
-  if (!rawQuoteDate && Array.isArray(state.dashboard.navHistory) && state.dashboard.navHistory.length > 0) {
-    const dates = state.dashboard.navHistory.map((r) => normalizeDateStr(r.日期)).filter(Boolean).sort();
-    if (dates.length > 0) rawQuoteDate = dates[dates.length - 1];
   }
   const formattedQuoteDate = rawQuoteDate ? normalizeDateStr(rawQuoteDate).replace(/-/g, '/') : '--/--/--';
 
@@ -2106,15 +2199,109 @@ function renderAllDashboardBoundViews() {
     renderSectorsView();
   }
   if (!document.getElementById('modal-leverage-help').classList.contains('hidden')) {
-    renderLeverageHelpModal();
+    renderFormulaHelpModal(state.activeFormulaHelpType || 'leverage');
   }
 }
 
-function renderLeverageHelpModal() {
+function renderFormulaHelpModal(helpType = 'leverage') {
   const bodyEl = document.getElementById('leverage-help-body');
+  const titleEl = document.getElementById('modal-leverage-help-title');
   if (!bodyEl) return;
 
+  const type = helpType || 'leverage';
+  state.activeFormulaHelpType = type;
+
   const m = computePortfolioMetrics(state.dashboardBroker, state.dashboardMarket);
+  const debtMarginAndPledge = m.totalMarginDebtAll + m.totalPledgeLoanAll;
+
+  if (type === 'investNav') {
+    if (titleEl) titleEl.textContent = '投資部位淨值 (Portfolio NAV) 說明';
+    const liveExpr = `${mMoney(formatCurrencyTwd(m.investEquityTwd))} ＋ ${mMoney(formatCurrencyTwd(m.investAvailableCashTwd))} － ${mMoney(formatCurrencyTwd(m.totalMarginDebtAll))} － ${mMoney(formatCurrencyTwd(m.totalPledgeLoanAll))} ＝ <strong>${mMoney(formatCurrencyTwd(m.investNavTwd))}</strong>`;
+
+    bodyEl.innerHTML = `
+      <div class="leverage-formula-box">
+        <div class="leverage-formula-title">1. 計算公式</div>
+        <div class="leverage-formula-expr">持倉總市值（股票＋期權現值）＋ 投資帳戶可用現金（證券／期貨戶）－ 融資借款總額 － 質押借款總額</div>
+        <div class="leverage-formula-title" style="margin-top:10px;">2. 當前即時數字代入</div>
+        <div class="leverage-live-calc num">${liveExpr}</div>
+      </div>
+
+      <div class="leverage-breakdown-list">
+        <div class="leverage-breakdown-row">
+          <span class="text-secondary">持倉總市值（股票＋期權現值）</span>
+          <strong class="num">${mMoney(formatCurrencyTwd(m.investEquityTwd))}</strong>
+        </div>
+        <div class="leverage-breakdown-row">
+          <span class="text-secondary">＋ 投資帳戶可用現金（證券／期貨戶）</span>
+          <strong class="num">${mMoney(formatCurrencyTwd(m.investAvailableCashTwd))}</strong>
+        </div>
+        <div class="leverage-breakdown-row">
+          <span class="text-secondary">－ 融資借款總額</span>
+          <strong class="num text-warn">${mMoney(formatCurrencyTwd(m.totalMarginDebtAll))}</strong>
+        </div>
+        <div class="leverage-breakdown-row">
+          <span class="text-secondary">－ 質押借款總額</span>
+          <strong class="num text-warn">${mMoney(formatCurrencyTwd(m.totalPledgeLoanAll))}</strong>
+        </div>
+        <div class="leverage-breakdown-row">
+          <span class="text-primary"><strong>＝ 投資部位淨值</strong></span>
+          <strong class="num text-primary">${mMoney(formatCurrencyTwd(m.investNavTwd))}</strong>
+        </div>
+      </div>
+
+      <div class="leverage-formula-box" style="margin-bottom:0;">
+        <div class="leverage-formula-title">3. 指標說明</div>
+        <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6;">
+          代表放在投資帳戶內的自有淨權益（已扣除融資與質押負債），也是計算總槓桿倍數的精準分母。
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (type === 'totalNav') {
+    if (titleEl) titleEl.textContent = '全資產淨值 (Total Net Worth) 說明';
+    const bankNetCash = m.bankCashTwd + m.liabilityCashflowTwd;
+    const liveExpr = `${mMoney(formatCurrencyTwd(m.investNavTwd))} ＋ ${mMoney(formatCurrencyTwd(bankNetCash))} － ${mMoney(formatCurrencyTwd(m.totalBrokerLoan))} ＝ <strong>${mMoney(formatCurrencyTwd(m.totalNetWorthTwd))}</strong>`;
+
+    bodyEl.innerHTML = `
+      <div class="leverage-formula-box">
+        <div class="leverage-formula-title">1. 計算公式</div>
+        <div class="leverage-formula-expr">投資部位淨值 ＋ 銀行活存與外幣現金 － 一般貸款／負債總額</div>
+        <div class="leverage-formula-title" style="margin-top:10px;">2. 當前即時數字代入</div>
+        <div class="leverage-live-calc num">${liveExpr}</div>
+      </div>
+
+      <div class="leverage-breakdown-list">
+        <div class="leverage-breakdown-row">
+          <span class="text-secondary">投資部位淨值 (Portfolio NAV)</span>
+          <strong class="num">${mMoney(formatCurrencyTwd(m.investNavTwd))}</strong>
+        </div>
+        <div class="leverage-breakdown-row">
+          <span class="text-secondary">＋ 銀行活存與外幣現金</span>
+          <strong class="num">${mMoney(formatCurrencyTwd(bankNetCash))}</strong>
+        </div>
+        <div class="leverage-breakdown-row">
+          <span class="text-secondary">－ 一般貸款／負債總額</span>
+          <strong class="num text-warn">${mMoney(formatCurrencyTwd(m.totalBrokerLoan))}</strong>
+        </div>
+        <div class="leverage-breakdown-row">
+          <span class="text-primary"><strong>＝ 全資產淨值 (Total Net Worth)</strong></span>
+          <strong class="num text-primary">${mMoney(formatCurrencyTwd(m.totalNetWorthTwd))}</strong>
+        </div>
+      </div>
+
+      <div class="leverage-formula-box" style="margin-bottom:0;">
+        <div class="leverage-formula-title">3. 指標說明</div>
+        <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6;">
+          代表加計銀行現金並扣除所有一般貸款後的真實總身家。
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (titleEl) titleEl.textContent = '槓桿倍數計算說明';
   const denom = m.leverageDenominatorTwd;
   const exposure = m.totalExposureTwd;
   const lev = m.leverageRatio;
@@ -2124,7 +2311,6 @@ function renderLeverageHelpModal() {
       ? '美股投資部位淨值'
       : '投資部位淨值';
 
-  const debtMarginAndPledge = m.totalMarginDebtAll + m.totalPledgeLoanAll;
   const denomNote = denom > 0
     ? `${mMoney(formatCurrencyTwd(exposure))} ÷ ${mMoney(formatCurrencyTwd(denom))} = <strong>${lev.toFixed(2)}x</strong>`
     : `${scopeLabel} ≤ 0（無法作為有效分母，顯示 ${lev.toFixed(2)}x）`;
@@ -2167,9 +2353,17 @@ function renderLeverageHelpModal() {
   `;
 }
 
-function openLeverageHelpModal() {
-  renderLeverageHelpModal();
+function renderLeverageHelpModal() {
+  renderFormulaHelpModal('leverage');
+}
+
+function openFormulaHelpModal(helpType = 'leverage') {
+  renderFormulaHelpModal(helpType);
   openModal('modal-leverage-help');
+}
+
+function openLeverageHelpModal() {
+  openFormulaHelpModal('leverage');
 }
 
 function renderDashboardView() {
@@ -2208,12 +2402,18 @@ function renderDashboardView() {
     heroMainBlock = `
       <div class="hero-nav-dual">
         <div class="hero-nav-col">
-          <div class="hero-label">${brokerPrefix}全資產淨值 (Total Net Worth)</div>
+          <div class="hero-label-row">
+            <span class="hero-label">${brokerPrefix}全資產淨值 (Total Net Worth)</span>
+            <button type="button" class="leverage-help-btn" data-formula-help="totalNav" title="查看全資產淨值計算公式" aria-label="全資產淨值計算說明">?</button>
+          </div>
           <div class="hero-nav-primary num">${mMoney(formatCurrencyTwd(m.totalNetWorthTwd))}</div>
           <div class="hero-nav-caption num">${bankLoanDiffCaption}</div>
         </div>
         <div class="hero-nav-col">
-          <div class="hero-label">${brokerPrefix}投資部位淨值 (Portfolio NAV)</div>
+          <div class="hero-label-row">
+            <span class="hero-label">${brokerPrefix}投資部位淨值 (Portfolio NAV)</span>
+            <button type="button" class="leverage-help-btn" data-formula-help="investNav" title="查看投資部位淨值計算公式" aria-label="投資部位淨值計算說明">?</button>
+          </div>
           <div class="hero-nav-secondary num">${mMoney(formatCurrencyTwd(m.investNavTwd))}</div>
           <div class="hero-nav-caption num">證券/期貨現金 ${mMoney(formatCompactTwd(m.investAvailableCashTwd))}</div>
         </div>
@@ -2242,14 +2442,13 @@ function renderDashboardView() {
           ${heroMainBlock}
           <div class="hero-subline">
             <span>未實現損益：<strong class="num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(m.displayUnrealizedPnlTwd))}</strong></span>
-            <span>證券/期貨現金：<strong class="num">${mMoney(formatCurrencyTwd(m.investAvailableCashTwd))}</strong></span>
           </div>
         </div>
         <div class="leverage-pill ${levClass}">
           <span class="leverage-num num ${levTextClass}">${lev.toFixed(2)}x</span>
           <div class="leverage-caption-row">
             <span class="leverage-caption">槓桿倍數</span>
-            <button id="btn-leverage-help" type="button" class="leverage-help-btn" title="查看槓桿倍數計算公式" aria-label="槓桿倍數計算說明">?</button>
+            <button id="btn-leverage-help" type="button" class="leverage-help-btn" data-formula-help="leverage" title="查看槓桿倍數計算公式" aria-label="槓桿倍數計算說明">?</button>
           </div>
         </div>
       </div>
@@ -4975,8 +5174,13 @@ function bindEvents() {
       renderDashboardView();
       return;
     }
+    const formulaHelpBtn = e.target.closest('[data-formula-help]');
+    if (formulaHelpBtn) {
+      openFormulaHelpModal(formulaHelpBtn.dataset.formulaHelp);
+      return;
+    }
     if (e.target.closest('#btn-leverage-help')) {
-      openLeverageHelpModal();
+      openFormulaHelpModal('leverage');
       return;
     }
     if (e.target.closest('#btn-manage-benchmarks')) {
@@ -5569,6 +5773,11 @@ function bindEvents() {
     loadSectorsSWR(true);
     showToast('正在更新台股類股排行資料...', 'ok');
   });
+
+  const importSectorsBtn = document.getElementById('btn-import-all-sectors');
+  if (importSectorsBtn) {
+    importSectorsBtn.addEventListener('click', handleImportAllSectors);
+  }
 
   document.getElementById('view-sectors').addEventListener('click', (e) => {
     if (e.target.closest('#btn-retry-sectors')) {
@@ -6242,7 +6451,8 @@ function showToast(message, type = 'ok') {
   toast.className = `toast toast-${type}`;
   toast.textContent = message;
   container.appendChild(toast);
-  setTimeout(() => toast.remove(), 3200);
+  const duration = type === 'err' ? 6500 : type === 'warn' ? 4800 : 3200;
+  setTimeout(() => toast.remove(), duration);
 }
 
 // ============================ 啟動流程 & SW 註冊 ============================

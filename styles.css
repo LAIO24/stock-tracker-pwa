@@ -2072,6 +2072,9 @@ textarea.input-control {
   border-radius: 12px;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
   animation: fadeIn 0.16s ease-out;
 }
@@ -2855,4 +2858,23 @@ textarea.input-control {
   font-size: 12.5px;
   color: var(--text-secondary);
   line-height: 1.6;
+}
+
+.hero-label-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sector-toolbar-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.sector-toolbar-head .btn {
+  flex-shrink: 0;
 }
