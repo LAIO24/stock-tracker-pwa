@@ -3269,7 +3269,11 @@ function doPost(e) {
       }
 
       if (opLower === 'create' || opLower === 'add') {
-        result = handleCreateRow_(sheet, sheetName, body.data || {});
+        if (sheetName === SHEET_NAMES.HOLDINGS) {
+          result = handleCreateHoldingWithFunding_(ss, sheet, body);
+        } else {
+          result = handleCreateRow_(sheet, sheetName, body.data || {});
+        }
       } else if (opLower === 'update' || opLower === 'edit') {
         result = handleUpdateRow_(sheet, sheetName, body);
       } else if (opLower === 'delete' || opLower === 'remove') {
@@ -3761,6 +3765,97 @@ function handleDeleteNavSnapshot_(ss, body) {
 }
 
 /**
+ * 計算單筆部位實際占用的帳戶現金（現股/權證全額、融資扣自備款、融券扣保證金成數、期權扣占用保證金）
+ */
+function computeHoldingCapitalOutlayTwd_(record, usdTwd) {
+  if (!record) return 0;
+  const fx = isUSMarket_(record['市場']) ? usdTwd : 1;
+  const shares = Math.abs(parseNumber_(record['股數']) || 0);
+  const cost = parseNumber_(record['成本均價']) || 0;
+  const tradeType = String(record['交易類型'] || '現股').trim();
+
+  if (tradeType === '期貨' || tradeType === '選擇權') {
+    return (parseNumber_(record['占用保證金']) || 0) * fx;
+  }
+
+  const costBasisTwd = shares * cost * fx;
+  if (tradeType === '融資') {
+    const ratio = parseNumber_(record['融資成數%']) !== null ? parseNumber_(record['融資成數%']) : 60;
+    return costBasisTwd * (1 - ratio / 100);
+  }
+  if (tradeType === '融券') {
+    const ratio = parseNumber_(record['融券成數%']) !== null ? parseNumber_(record['融券成數%']) : 90;
+    return costBasisTwd * (ratio / 100);
+  }
+  return costBasisTwd;
+}
+
+/**
+ * 新增持股並依資金處理選項同步扣款與寫入買進交易紀錄：
+ * - fundingMode === 'buy'（預設或 deductCash === true）：扣減 2_資金與槓桿 對應帳戶之「初始帳戶剩餘現金」，並寫入 6_交易紀錄「買進」
+ * - fundingMode === 'initial'：僅新增持股，不扣現有現金也不寫入交易紀錄（供期初對帳使用）
+ */
+function handleCreateHoldingWithFunding_(ss, holdingsSheet, body) {
+  const created = handleCreateRow_(holdingsSheet, SHEET_NAMES.HOLDINGS, body.data || {});
+  const rawMode = String(body.fundingMode || '').trim().toLowerCase();
+  const isBuyDeduct = rawMode ? rawMode === 'buy' : body.deductCash === true;
+
+  if (!isBuyDeduct) {
+    return Object.assign({}, created, { fundingMode: 'initial', deductedCashTwd: 0 });
+  }
+
+  const record = created.record || {};
+  const broker = String(record['券商'] || '').trim();
+  const fundsSheet = ss.getSheetByName(SHEET_NAMES.FUNDS);
+  const usdTwd = fundsSheet ? getUsdTwdRate_(fundsSheet, []) : 32.0;
+  const capitalOutlayTwd = computeHoldingCapitalOutlayTwd_(record, usdTwd);
+  const deductedCashTwd = Math.round(capitalOutlayTwd);
+
+  if (fundsSheet && broker && deductedCashTwd > 0) {
+    ensureSheetColumnsSafely_(fundsSheet, HEADERS[SHEET_NAMES.FUNDS]);
+    const fundRows = readSheetObjects_(fundsSheet);
+    const fundRow = fundRows.find((f) => String(f['券商'] || '').trim() === broker);
+    if (fundRow && String(fundRow['帳戶類型'] || '證券戶').trim() !== '貸款/負債') {
+      const oldInitialCash = parseNumber_(fundRow['初始帳戶剩餘現金']);
+      if (oldInitialCash !== null) {
+        const nextInitialCash = Math.round(oldInitialCash - capitalOutlayTwd);
+        updateRowByObject_(fundsSheet, fundRow._rowIndex, {
+          初始帳戶剩餘現金: nextInitialCash,
+        });
+      }
+    }
+  }
+
+  const txSheet = ss.getSheetByName(SHEET_NAMES.TRANSACTIONS) || ss.insertSheet(SHEET_NAMES.TRANSACTIONS);
+  ensureSheetColumnsSafely_(txSheet, HEADERS[SHEET_NAMES.TRANSACTIONS]);
+  const txId = 'T-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
+  const isUS = isUSMarket_(record['市場']);
+  const txRecord = {
+    ID: txId,
+    日期: getTodayString_(),
+    券商: broker,
+    市場: isUS ? 'US' : 'TW',
+    代號: record['代號'],
+    名稱: record['名稱'],
+    買賣別: '買進',
+    交易類型: String(record['交易類型'] || '現股').trim(),
+    股數: Math.abs(parseNumber_(record['股數']) || 0),
+    成交價: parseNumber_(record['成本均價']) || 0,
+    手續費與稅: 0,
+    已實現損益: 0,
+    策略: record['採用策略'] || '',
+    備註: `新買進扣款（投入 NT$ ${deductedCashTwd}）`,
+  };
+  handleCreateRow_(txSheet, SHEET_NAMES.TRANSACTIONS, txRecord);
+
+  return Object.assign({}, created, {
+    fundingMode: 'buy',
+    deductedCashTwd,
+    txId,
+  });
+}
+
+/**
  * 計算單一帳戶的系統推算現金與使用者設定「初始帳戶剩餘現金」差額
  */
 function computeBrokerCashDiffForServer_(ss, fundRow, usdTwd) {
@@ -3796,26 +3891,7 @@ function computeBrokerCashDiffForServer_(ss, fundRow, usdTwd) {
 
   let usedCapital = 0;
   holdings.forEach((h) => {
-    const fx = isUSMarket_(h['市場']) ? usdTwd : 1;
-    const shares = Math.abs(parseNumber_(h['股數']) || 0);
-    const cost = parseNumber_(h['成本均價']) || 0;
-    const tradeType = String(h['交易類型'] || '現股').trim();
-
-    if (tradeType === '期貨' || tradeType === '選擇權') {
-      usedCapital += (parseNumber_(h['占用保證金']) || 0) * fx;
-      return;
-    }
-
-    const costBasisTwd = shares * cost * fx;
-    if (tradeType === '融資') {
-      const ratio = parseNumber_(h['融資成數%']) !== null ? parseNumber_(h['融資成數%']) : 60;
-      usedCapital += costBasisTwd * (1 - ratio / 100);
-    } else if (tradeType === '融券') {
-      const ratio = parseNumber_(h['融券成數%']) !== null ? parseNumber_(h['融券成數%']) : 90;
-      usedCapital += costBasisTwd * (ratio / 100);
-    } else {
-      usedCapital += costBasisTwd;
-    }
+    usedCapital += computeHoldingCapitalOutlayTwd_(h, usdTwd);
   });
 
   const systemCash = roundTo_(principal + realized + pledgedCashIn - usedCapital + cashflowDelta, 0);

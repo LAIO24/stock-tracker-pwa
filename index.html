@@ -131,8 +131,19 @@
         <!-- 子頁籤 A：持股明細 -->
         <div id="portfolio-holdings-panel">
           <div class="filter-stack">
-            <div id="portfolio-broker-pills" class="pill-scroll-row"></div>
             <div id="portfolio-market-pills" class="segmented-row"></div>
+            <div id="portfolio-broker-pills" class="pill-scroll-row"></div>
+            <div class="holdings-tools-row">
+              <label class="holdings-sort-wrap" for="portfolio-sort-select">
+                <span class="holdings-sort-label">排序</span>
+                <select id="portfolio-sort-select" class="input-control input-control-sm">
+                  <option value="marketValue">市值由大到小</option>
+                  <option value="pnl">未實現損益</option>
+                  <option value="dayPct">今日漲跌幅%</option>
+                </select>
+              </label>
+              <button id="btn-toggle-holdings-view" type="button" class="btn btn-secondary btn-sm holdings-view-toggle-btn" data-toggle-holdings-view="1">☰ 精簡列表</button>
+            </div>
           </div>
           <div id="holdings-list" class="holdings-list"></div>
         </div>
@@ -670,6 +681,27 @@
         <div class="form-group">
           <label for="holding-smart-note">智慧單設定紀錄</label>
           <textarea id="holding-smart-note" rows="2" class="input-control" placeholder="可由策略試算頁帶入或手動備註"></textarea>
+        </div>
+
+        <div id="holding-funding-mode-group" class="funding-mode-box">
+          <div class="funding-mode-head">
+            <span>資金扣款方式</span>
+            <span id="holding-funding-preview" class="funding-mode-preview num"></span>
+          </div>
+          <label class="funding-mode-option" for="holding-funding-buy">
+            <input id="holding-funding-buy" type="radio" name="holding-funding-mode" value="buy" checked />
+            <div>
+              <div class="funding-mode-title">新買進（從帳戶現金扣款）</div>
+              <div class="funding-mode-desc">同步扣除帳戶剩餘現金並寫入買進交易紀錄，不會產生對帳差異</div>
+            </div>
+          </label>
+          <label class="funding-mode-option" for="holding-funding-initial">
+            <input id="holding-funding-initial" type="radio" name="holding-funding-mode" value="initial" />
+            <div>
+              <div class="funding-mode-title">期初既有庫存（不扣現有現金，用於初始對帳）</div>
+              <div class="funding-mode-desc">僅新增持股而不扣除帳戶現有現金，適合初次建倉補登既有庫存</div>
+            </div>
+          </label>
         </div>
 
         <div class="modal-footer modal-footer-split">

@@ -2214,9 +2214,46 @@ textarea.input-control {
 }
 
 .reconcile-box.is-red {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.45);
-  color: #fca5a5;
+  background: #FEE2E2;
+  border: 1px solid #EF4444;
+  color: #991B1B;
+  font-weight: 600;
+}
+
+.reconcile-box.is-red strong,
+.reconcile-red-title,
+.reconcile-red-sub {
+  color: #991B1B;
+  font-weight: 600;
+}
+
+.reconcile-red-sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.btn-reconcile-apply {
+  background: #DC2626;
+  border: 1px solid #B91C1C;
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.btn-reconcile-apply:hover {
+  background: #B91C1C;
+}
+
+.btn-reconcile-skip {
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  color: #334155;
+  font-weight: 600;
+}
+
+.btn-reconcile-skip:hover {
+  background: #F8FAFC;
+  border-color: #94A3B8;
 }
 
 .reconcile-box.is-blue {
@@ -2411,7 +2448,7 @@ textarea.input-control {
 :root[data-theme="matcha"] .reconcile-box.is-green { color: #15803d; }
 :root[data-theme="daylight"] .reconcile-box.is-red,
 :root[data-theme="cafe"] .reconcile-box.is-red,
-:root[data-theme="matcha"] .reconcile-box.is-red { color: #b91c1c; }
+:root[data-theme="matcha"] .reconcile-box.is-red { color: #991B1B; }
 :root[data-theme="daylight"] .reconcile-box.is-blue,
 :root[data-theme="cafe"] .reconcile-box.is-blue,
 :root[data-theme="matcha"] .reconcile-box.is-blue { color: #0369a1; }
@@ -2877,4 +2914,288 @@ textarea.input-control {
 
 .sector-toolbar-head .btn {
   flex-shrink: 0;
+}
+
+/* 新增部位資金扣款方式選項 */
+.funding-mode-box {
+  margin-bottom: 14px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.funding-mode-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.funding-mode-preview {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent, #38bdf8);
+}
+
+.funding-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.funding-mode-option:has(input:checked) {
+  border-color: var(--accent, #38bdf8);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.funding-mode-option input[type="radio"] {
+  margin-top: 3px;
+  accent-color: var(--accent, #38bdf8);
+  flex-shrink: 0;
+}
+
+.funding-mode-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.funding-mode-desc {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+/* 資產頁帳戶卡片精簡庫存摘要 */
+.fund-holdings-summary {
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.fund-holdings-summary strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* 持股整理工具列（排序 ＋ 群組/精簡視圖切換） */
+.holdings-tools-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.holdings-sort-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.holdings-sort-label {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.holdings-sort-wrap .input-control-sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  min-width: 140px;
+}
+
+.holdings-view-toggle-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 同券商＋同標的縮合群組卡 */
+.holding-group-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.holding-group-header {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  padding: 12px 13px;
+  cursor: pointer;
+  display: block;
+}
+
+.holding-group-header:hover {
+  background: rgba(148, 163, 184, 0.04);
+}
+
+.holding-group-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-left: 4px;
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.holding-group-card.is-expanded .holding-group-chevron {
+  transform: rotate(180deg);
+}
+
+.holding-group-children {
+  border-top: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+  padding: 9px 12px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.holding-sublot-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.holding-sublot-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.holding-sublot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.holding-sublot-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.14);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* 精簡列表模式 */
+.holdings-compact-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-input);
+}
+
+.holdings-compact-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.holdings-compact-table th {
+  text-align: left;
+  padding: 8px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.holdings-compact-table th.is-num,
+.holdings-compact-table td.is-num {
+  text-align: right;
+}
+
+.holdings-compact-row {
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.holdings-compact-row:hover {
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.holdings-compact-row td {
+  padding: 8px 10px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.holdings-compact-sym {
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.holdings-compact-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 1px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.holdings-compact-detail-row td {
+  padding: 8px 10px 10px;
+  background: rgba(148, 163, 184, 0.06);
+  border-bottom: 1px solid var(--border);
+}
+
+.holdings-compact-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.holdings-compact-action-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
 }

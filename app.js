@@ -45,6 +45,9 @@ const state = {
   portfolioSubTab: 'holdings', // 'holdings' | 'transactions' | 'cashflows'
   portfolioBroker: 'ALL',
   portfolioMarket: 'ALL',
+  portfolioSortBy: 'marketValue', // 'marketValue' | 'pnl' | 'dayPct'
+  portfolioViewMode: 'group', // 'group' | 'compact'
+  holdingGroupExpanded: {},
   txBroker: 'ALL',
   cashflowAccountFilter: 'ALL',
 
@@ -1114,12 +1117,47 @@ function handleDemoMutation(payload) {
   } else if (sheet === '1_持股明細' || sheet === 'holdings') {
     const list = db.dashboard.holdings;
     if (operation === 'create') {
-      list.push({
+      const createdHolding = {
         ...data,
         ID: data.ID || `H-DEMO-${Date.now().toString().slice(-6)}`,
         _rowIndex: list.length + 2,
         更新時間: formatDateTimeNow(),
-      });
+      };
+      list.push(createdHolding);
+
+      const rawMode = String(payload.fundingMode || '').trim().toLowerCase();
+      const isBuyDeduct = rawMode ? rawMode === 'buy' : payload.deductCash === true;
+      if (isBuyDeduct) {
+        const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
+        const outlayTwd = computeHoldingCapitalOutlayTwd(createdHolding, usdTwd);
+        const deductedTwd = Math.round(outlayTwd);
+        const brokerName = String(createdHolding.券商 || '').trim();
+        const fundRow = (db.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === brokerName);
+        if (fundRow && String(fundRow.帳戶類型 || '證券戶').trim() !== '貸款/負債') {
+          const oldInitCash = toNum(fundRow.初始帳戶剩餘現金);
+          if (oldInitCash !== null) {
+            fundRow.初始帳戶剩餘現金 = Math.round(oldInitCash - outlayTwd);
+          }
+        }
+        db.dashboard.transactions = db.dashboard.transactions || [];
+        db.dashboard.transactions.push({
+          ID: `T-DEMO-${Date.now().toString().slice(-6)}`,
+          _rowIndex: db.dashboard.transactions.length + 2,
+          日期: formatDateToday(),
+          券商: brokerName,
+          市場: isUSMarket(createdHolding.市場) ? 'US' : 'TW',
+          代號: createdHolding.代號,
+          名稱: createdHolding.名稱,
+          買賣別: '買進',
+          交易類型: createdHolding.交易類型 || '現股',
+          股數: Math.abs(toNum(createdHolding.股數) || 0),
+          成交價: toNum(createdHolding.成本均價) || 0,
+          手續費與稅: 0,
+          已實現損益: 0,
+          策略: createdHolding.採用策略 || '',
+          備註: `新買進扣款（投入 NT$ ${deductedTwd}）`,
+        });
+      }
     } else if (operation === 'update') {
       const idx = list.findIndex((h) => h.ID === id || (rowIndex && h._rowIndex === Number(rowIndex)));
       if (idx === -1) throw new Error('找不到該筆持股');
@@ -1482,6 +1520,32 @@ function updatePrivacyToggleUI() {
   eyeOpen.classList.toggle('hidden', state.privacyMode);
   eyeOff.classList.toggle('hidden', !state.privacyMode);
   btn.title = state.privacyMode ? '目前隱藏資產金額（點擊恢復顯示）' : '隱藏資產金額（只顯示報酬率與維持率%）';
+}
+
+/**
+ * 計算單筆部位實際占用的帳戶現金（現股/權證全額、融資扣自備款、融券扣保證金成數、期權扣占用保證金）
+ */
+function computeHoldingCapitalOutlayTwd(h, usdTwd) {
+  if (!h) return 0;
+  const fx = isUSMarket(h.市場) ? (toNum(usdTwd) || 32.0) : 1;
+  const shares = Math.abs(toNum(h.股數) || 0);
+  const cost = toNum(h.成本均價) || 0;
+  const tradeType = String(h.交易類型 || '現股').trim();
+
+  if (tradeType === '期貨' || tradeType === '選擇權') {
+    return (toNum(h.占用保證金) || 0) * fx;
+  }
+
+  const costBasisTwd = shares * cost * fx;
+  if (tradeType === '融資') {
+    const ratio = toNum(h['融資成數%']) !== null ? toNum(h['融資成數%']) : 60;
+    return costBasisTwd * (1 - ratio / 100);
+  }
+  if (tradeType === '融券') {
+    const ratio = toNum(h['融券成數%']) !== null ? toNum(h['融券成數%']) : 90;
+    return costBasisTwd * (ratio / 100);
+  }
+  return costBasisTwd;
 }
 
 /**
@@ -2212,7 +2276,6 @@ function renderFormulaHelpModal(helpType = 'leverage') {
   state.activeFormulaHelpType = type;
 
   const m = computePortfolioMetrics(state.dashboardBroker, state.dashboardMarket);
-  const debtMarginAndPledge = m.totalMarginDebtAll + m.totalPledgeLoanAll;
 
   if (type === 'investNav') {
     if (titleEl) titleEl.textContent = '投資部位淨值 (Portfolio NAV) 說明';
@@ -2325,20 +2388,16 @@ function renderFormulaHelpModal(helpType = 'leverage') {
 
     <div class="leverage-breakdown-list">
       <div class="leverage-breakdown-row">
-        <span class="text-secondary">證券與期權持倉總市值</span>
-        <strong class="num">${mMoney(formatCurrencyTwd(m.investEquityTwd))}</strong>
+        <span class="text-secondary">總持倉曝險市值（股票＋期權名目曝險）</span>
+        <strong class="num">${mMoney(formatCurrencyTwd(exposure))}</strong>
       </div>
       <div class="leverage-breakdown-row">
-        <span class="text-secondary">＋ 證券 / 期貨戶可用現金</span>
-        <strong class="num">${mMoney(formatCurrencyTwd(m.investAvailableCashTwd))}</strong>
+        <span class="text-secondary">÷ ${escapeHtml(scopeLabel)}</span>
+        <strong class="num">${mMoney(formatCurrencyTwd(denom))}</strong>
       </div>
       <div class="leverage-breakdown-row">
-        <span class="text-secondary">－ 融資與質押借款總額</span>
-        <strong class="num text-warn">${mMoney(formatCurrencyTwd(debtMarginAndPledge))}</strong>
-      </div>
-      <div class="leverage-breakdown-row">
-        <span class="text-primary"><strong>＝ 投資部位淨值</strong></span>
-        <strong class="num text-primary">${mMoney(formatCurrencyTwd(m.investNavTwd))}</strong>
+        <span class="text-primary"><strong>＝ 當前槓桿倍數</strong></span>
+        <strong class="num text-primary">${lev.toFixed(2)}x</strong>
       </div>
     </div>
 
@@ -2346,8 +2405,8 @@ function renderFormulaHelpModal(helpType = 'leverage') {
       <div class="leverage-formula-title">3. 簡短判讀</div>
       <ul class="leverage-guide-list">
         <li><strong>1.00x</strong>：代表無槓桿全現股滿倉。</li>
-        <li><strong>&lt; 1.00x</strong>：代表證券/期貨戶尚留有部分未投入現金。</li>
-        <li><strong>&gt; 1.00x</strong>：代表有使用融資、股票質押或期貨/選擇權槓桿（計算已排除銀行活存與一般生活負債，精準反映投資帳戶真實槓桿）。</li>
+        <li><strong>&lt; 1.00x</strong>：代表投資帳戶尚留有部分未投入現金。</li>
+        <li><strong>&gt; 1.00x</strong>：代表有使用融資、股票質押或期貨/選擇權槓桿（以總曝險市值除以投資部位淨值計算）。</li>
       </ul>
     </div>
   `;
@@ -3200,6 +3259,46 @@ function openNavSnapshotModal(dateStr = '') {
 
 // ============================ 分頁二：資產帳戶、部位與收支流水 ============================
 
+function formatCompactHoldingQty(shares, isUS, isDeriv) {
+  const n = Math.abs(toNum(shares) || 0);
+  if (isDeriv) return `${formatPrice(n, 2)}口`;
+  if (isUS) return `${formatPrice(n, 4)}股`;
+  if (n >= 1000 && n % 1000 === 0) return `${n / 1000}張`;
+  return `${formatNum(n, 0)}股`;
+}
+
+function buildAccountHoldingsSummaryHtml(brokerName, enrichedHoldings) {
+  const bySymbol = new Map();
+  (enrichedHoldings || []).forEach((h) => {
+    if (String(h.券商 || '').trim() !== brokerName) return;
+    const sym = String(h.代號 || '').trim().toUpperCase();
+    if (!sym) return;
+    const prev = bySymbol.get(sym) || {
+      symbol: sym,
+      totalShares: 0,
+      totalMarketValueTwd: 0,
+      isUS: Boolean(h._isUS),
+      isDeriv: Boolean(h._isDeriv),
+    };
+    prev.totalShares += h._shares || 0;
+    prev.totalMarketValueTwd += h._marketValueTwd || 0;
+    if (!h._isDeriv) prev.isDeriv = false;
+    bySymbol.set(sym, prev);
+  });
+
+  const list = Array.from(bySymbol.values()).sort((a, b) => b.totalMarketValueTwd - a.totalMarketValueTwd);
+  if (list.length === 0) {
+    return '<div class="fund-holdings-summary">持有庫存：目前無持倉</div>';
+  }
+
+  const top3 = list.slice(0, 3).map((item) => {
+    const qtyLabel = formatCompactHoldingQty(item.totalShares, item.isUS, item.isDeriv);
+    return `<strong>${escapeHtml(item.symbol)}</strong> (${mQty(qtyLabel)})`;
+  });
+  const suffix = list.length > 3 ? `...等 ${list.length} 檔` : '';
+  return `<div class="fund-holdings-summary">持有庫存：${top3.join('、')}${suffix}</div>`;
+}
+
 function renderPortfolioView() {
   const allMetrics = computePortfolioMetrics('ALL', 'ALL');
   const snaps = allMetrics.brokerSnaps;
@@ -3227,13 +3326,13 @@ function renderPortfolioView() {
           const signDiff = formatSignedCurrencyTwd(b.reconcileDiff);
           reconcileHtml = `
             <div class="reconcile-box is-red">
-              <div>⚠️ <strong>帳戶金額不符，差異金額：${mMoney(signDiff)}</strong></div>
-              <div class="kpi-sub" style="margin-top:2px;color:#fecaca;">
+              <div class="reconcile-red-title">⚠️ <strong>帳戶金額不符，差異金額：${mMoney(signDiff)}</strong></div>
+              <div class="reconcile-red-sub num">
                 目標剩餘現金 ${mMoney(formatCurrencyTwd(b.initialCash))} vs. 系統推算 ${mMoney(formatCurrencyTwd(b.availableCashTwd))}
               </div>
               <div class="reconcile-actions">
-                <button type="button" class="btn btn-primary btn-sm" data-reconcile-apply="${escapeHtml(b.broker)}">計入已實現損益</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-reconcile-skip="${escapeHtml(b.broker)}">略過</button>
+                <button type="button" class="btn btn-sm btn-reconcile-apply" data-reconcile-apply="${escapeHtml(b.broker)}">計入已實現損益</button>
+                <button type="button" class="btn btn-sm btn-reconcile-skip" data-reconcile-skip="${escapeHtml(b.broker)}">略過</button>
               </div>
             </div>
           `;
@@ -3251,6 +3350,13 @@ function renderPortfolioView() {
           : '';
         const pledgeRatioBadge = b.brokerPledgeRatio !== null
           ? `<span class="ratio-badge num ${b.isPledgeDanger ? 'ratio-danger' : 'ratio-safe'}">${b.isPledgeDanger ? '⚠️ ' : ''}整體質押維持率 ${b.brokerPledgeRatio.toFixed(1)}%</span>`
+          : '';
+
+        const hasAnyBrokerHolding = (allMetrics.enrichedHoldings || []).some(
+          (h) => String(h.券商 || '').trim() === b.broker
+        );
+        const holdingsSummaryHtml = (b.isInvestmentAccount || hasAnyBrokerHolding)
+          ? buildAccountHoldingsSummaryHtml(b.broker, allMetrics.enrichedHoldings)
           : '';
 
         return `
@@ -3285,6 +3391,7 @@ function renderPortfolioView() {
               <span>融資 / 質押借款：<strong>${mMoney(formatCompactTwd(b.marginDebtTwd))} / ${mMoney(formatCompactTwd(b.pledgeLoanTotalTwd))}</strong></span>
               <span>自備／保證金：<strong>${mMoney(formatCompactTwd(b.marginAndShortDepositTwd))}</strong></span>
             </div>
+            ${holdingsSummaryHtml}
             ${(marginRatioBadge || pledgeRatioBadge) ? `<div class="fund-ratio-row">${marginRatioBadge}${pledgeRatioBadge}<span class="kpi-sub num">警示水位 ${b.warnRatio}%</span></div>` : ''}
             ${reconcileHtml}
           </div>
@@ -3310,21 +3417,415 @@ function renderPortfolioView() {
   else renderCashflowsPanel();
 }
 
+function getPortfolioHoldingsFilterBrokers(enrichedHoldings) {
+  const set = new Set();
+  (state.dashboard.funds || []).forEach((f) => {
+    const name = String(f.券商 || '').trim();
+    const accType = String(f.帳戶類型 || '證券戶').trim();
+    if (name && accType !== '銀行活存/外幣' && accType !== '貸款/負債') {
+      set.add(name);
+    }
+  });
+  (enrichedHoldings || []).forEach((h) => {
+    const name = String(h.券商 || '').trim();
+    if (name) set.add(name);
+  });
+  return Array.from(set);
+}
+
+function getHoldingTradeBadgeMeta(h) {
+  const tradeType = String(h.交易類型 || '現股').trim();
+  const tradeBadgeClass =
+    tradeType === '融資' ? 'badge-margin' :
+    tradeType === '融券' ? 'badge-short' :
+    tradeType === '權證' ? 'badge-warrant' :
+    (tradeType === '期貨' || tradeType === '選擇權') ? 'badge-deriv' : 'badge-spot';
+  const marginRate = toNum(h['融資利率%']) || 0;
+  let tradeLabel = tradeType;
+  if (tradeType === '融資' && marginRate > 0) tradeLabel = `融資 ${marginRate}%`;
+  if (h._isDeriv) tradeLabel = `${tradeType}・${h._direction || '做多'} (×${h._mult})`;
+  return { tradeType, tradeBadgeClass, tradeLabel };
+}
+
+function groupHoldingsByBrokerAndSymbol(filtered, totalNavBase) {
+  const map = new Map();
+  (filtered || []).forEach((h) => {
+    const broker = String(h.券商 || '').trim();
+    const symbol = String(h.代號 || '').trim().toUpperCase();
+    const key = `${broker}::${symbol}::${h._isUS ? 'US' : 'TW'}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        broker,
+        symbol,
+        name: h.名稱 || symbol,
+        isUS: Boolean(h._isUS),
+        lots: [],
+      });
+    }
+    map.get(key).lots.push(h);
+  });
+
+  const groups = Array.from(map.values()).map((g) => {
+    g.lots.sort((a, b) => b._marketValueTwd - a._marketValueTwd);
+    const first = g.lots[0];
+    const hasDerivOnly = g.lots.every((l) => l._isDeriv);
+    let totalShares = 0;
+    let weightSum = 0;
+    let weightedCostSum = 0;
+    let totalMarketValueTwd = 0;
+    let totalPnlTwd = 0;
+    let totalCostBasisTwd = 0;
+    let totalPledgedShares = 0;
+    let totalMarginDebtTwd = 0;
+    let totalOccMarginTwd = 0;
+    let dayPct = null;
+    const tradeTypeSet = new Set();
+
+    g.lots.forEach((l) => {
+      const sh = l._shares || 0;
+      const mult = l._mult || 1;
+      totalShares += sh;
+      weightSum += sh * mult;
+      weightedCostSum += sh * mult * (l._cost || 0);
+      totalMarketValueTwd += l._marketValueTwd || 0;
+      totalPnlTwd += l._pnlTwd || 0;
+      totalCostBasisTwd += l._isDeriv
+        ? (l._occMargin > 0 ? l._occMargin * l._fx : sh * (l._cost || 0) * mult * l._fx)
+        : (sh * (l._cost || 0) * mult * l._fx);
+      totalPledgedShares += l._pledgedShares || 0;
+      totalMarginDebtTwd += l._marginDebtTwd || 0;
+      if (l._isDeriv && l._occMargin > 0) totalOccMarginTwd += l._occMargin * l._fx;
+      tradeTypeSet.add(String(l.交易類型 || '現股').trim());
+      if (dayPct === null && !l._isDeriv) {
+        const d = toNum(l['漲跌幅%']);
+        if (d !== null) dayPct = d;
+      }
+    });
+
+    const avgCost = weightSum > 0 ? weightedCostSum / weightSum : (first._cost || 0);
+    const latestPrice = first._price || avgCost;
+    const totalPnlPct = g.lots.length === 1
+      ? first._pnlPct
+      : (totalCostBasisTwd > 0 ? (totalPnlTwd / totalCostBasisTwd) * 100 : 0);
+    const weightPct = totalNavBase > 0 ? (totalMarketValueTwd / totalNavBase) * 100 : 0;
+
+    return {
+      ...g,
+      name: first.名稱 || g.symbol,
+      hasDerivOnly,
+      totalShares,
+      avgCost,
+      latestPrice,
+      dayPct,
+      totalMarketValueTwd,
+      totalPnlTwd,
+      totalPnlPct,
+      totalPledgedShares,
+      totalMarginDebtTwd,
+      totalOccMarginTwd,
+      weightPct,
+      tradeTypes: Array.from(tradeTypeSet),
+    };
+  });
+
+  const sortBy = state.portfolioSortBy || 'marketValue';
+  groups.sort((a, b) => {
+    if (sortBy === 'pnl') {
+      if (b.totalPnlTwd !== a.totalPnlTwd) return b.totalPnlTwd - a.totalPnlTwd;
+    } else if (sortBy === 'dayPct') {
+      const da = a.dayPct !== null ? a.dayPct : -999999;
+      const db = b.dayPct !== null ? b.dayPct : -999999;
+      if (db !== da) return db - da;
+    }
+    return b.totalMarketValueTwd - a.totalMarketValueTwd;
+  });
+
+  return groups;
+}
+
+function renderSingleHoldingCardHtml(h, totalNavBase) {
+  const currencyPrefix = h._isUS ? '$' : 'NT$';
+  const pnlClass = h._pnlTwd > 0 ? 'text-up' : h._pnlTwd < 0 ? 'text-down' : 'text-muted';
+  const dayPct = toNum(h['漲跌幅%']);
+  const dayPctClass = dayPct > 0 ? 'text-up' : dayPct < 0 ? 'text-down' : 'text-muted';
+  const weightPct = totalNavBase > 0 ? (h._marketValueTwd / totalNavBase) * 100 : 0;
+  const { tradeBadgeClass, tradeLabel } = getHoldingTradeBadgeMeta(h);
+
+  const qtyDisplay = h._isDeriv
+    ? mQty(`${formatPrice(h._shares, 2)} 口`)
+    : mQty(formatSharesDisplay(h._shares, h._isUS));
+
+  const pledgeBadge = h._isPledged
+    ? `<span class="badge badge-pledge num">已質押 ${mQty(formatPrice(h._pledgedShares, 2))} 股 / 總持有 ${mQty(formatPrice(h._shares, 2))} 股</span>`
+    : '';
+
+  const maintBadge = h._maintRatio !== null
+    ? `<span class="ratio-badge num ${h._isRatioDanger ? 'ratio-danger' : 'ratio-safe'}">${h._isRatioDanger ? '⚠️ ' : ''}維持率 ${h._maintRatio.toFixed(1)}%</span>`
+    : '';
+
+  return `
+    <article class="holding-card">
+      <div class="holding-top">
+        <div>
+          <div class="holding-title-line">
+            <span class="holding-symbol num">${escapeHtml(h.代號)}</span>
+            <span class="holding-name">${escapeHtml(h.名稱)}</span>
+            <span class="badge ${tradeBadgeClass}">${escapeHtml(tradeLabel)}</span>
+            <span class="badge badge-neutral">${escapeHtml(h.券商)}</span>
+            ${pledgeBadge}
+            ${maintBadge}
+          </div>
+          <div class="kpi-sub" style="margin-top:4px;">
+            曝險佔淨值 <strong class="num">${weightPct.toFixed(1)}%</strong>
+            ${dayPct !== null && !h._isDeriv ? ` ｜ 今日 <strong class="num ${dayPctClass}">${formatSignedPct(dayPct)}</strong>` : ''}
+            ${h._isDeriv && h._occMargin > 0 ? ` ｜ 保證金 <strong class="num">${mMoney(formatCompactTwd(h._occMargin * h._fx))}</strong>` : ''}
+            ${h._marginDebtTwd > 0 ? ` ｜ 融資借款 <strong class="num">${mMoney(formatCompactTwd(h._marginDebtTwd))}</strong>` : ''}
+          </div>
+        </div>
+        <div class="holding-pnl-col">
+          <div class="holding-pnl-val num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(h._pnlTwd))}</div>
+          <div class="holding-pnl-pct num ${pnlClass}">${formatSignedPct(h._pnlPct)}</div>
+        </div>
+      </div>
+
+      <div class="holding-mid-grid">
+        <div>
+          <div class="holding-mid-label">${h._isDeriv ? '口數' : '持有數量'}</div>
+          <div class="holding-mid-val num">${qtyDisplay}</div>
+        </div>
+        <div>
+          <div class="holding-mid-label">現價</div>
+          <div class="holding-mid-val num">${mMoney(`${currencyPrefix}${formatPrice(h._price, 2)}`)}</div>
+        </div>
+        <div>
+          <div class="holding-mid-label">成本均價</div>
+          <div class="holding-mid-val num">${mMoney(`${currencyPrefix}${formatPrice(h._cost, 2)}`)}</div>
+        </div>
+        <div>
+          <div class="holding-mid-label">${h._isDeriv ? '名目曝險' : '市值(TWD)'}</div>
+          <div class="holding-mid-val num">${mMoney(formatCompactTwd(h._marketValueTwd))}</div>
+        </div>
+      </div>
+
+      <div class="holding-bottom-bar">
+        <span>${h.智慧單設定紀錄 ? `智慧單：${escapeHtml(h.智慧單設定紀錄)}` : `策略：${escapeHtml(h.採用策略 || '未指定')}`}</span>
+        <div class="holding-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(h.ID)}">智慧單試算</button>
+          <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(h.ID)}">${h._isDeriv ? '平倉' : '賣出'}</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(h.ID)}">編輯</button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderHoldingSublotHtml(h) {
+  const currencyPrefix = h._isUS ? '$' : 'NT$';
+  const pnlClass = h._pnlTwd > 0 ? 'text-up' : h._pnlTwd < 0 ? 'text-down' : 'text-muted';
+  const { tradeBadgeClass, tradeLabel } = getHoldingTradeBadgeMeta(h);
+  const qtyDisplay = h._isDeriv
+    ? mQty(`${formatPrice(h._shares, 2)} 口`)
+    : mQty(formatSharesDisplay(h._shares, h._isUS));
+  const pledgeTxt = h._isPledged
+    ? `<span class="badge badge-pledge num">已質押 ${mQty(formatPrice(h._pledgedShares, 0))} 股</span>`
+    : '';
+  const maintTxt = h._maintRatio !== null
+    ? `<span class="ratio-badge num ${h._isRatioDanger ? 'ratio-danger' : 'ratio-safe'}">維持率 ${h._maintRatio.toFixed(1)}%</span>`
+    : '';
+
+  return `
+    <div class="holding-sublot-item">
+      <div class="holding-sublot-top">
+        <div class="holding-sublot-meta">
+          <span class="badge ${tradeBadgeClass}">${escapeHtml(tradeLabel)}</span>
+          <strong class="num">${qtyDisplay}</strong>
+          <span class="kpi-sub num">成本 ${mMoney(`${currencyPrefix}${formatPrice(h._cost, 2)}`)}</span>
+          <span class="kpi-sub num">市值 ${mMoney(formatCompactTwd(h._marketValueTwd))}</span>
+          ${pledgeTxt}
+          ${maintTxt}
+        </div>
+        <div class="holding-pnl-col">
+          <span class="num ${pnlClass}" style="font-weight:700;font-size:12.5px;">${mMoney(formatSignedCurrencyTwd(h._pnlTwd))} (${formatSignedPct(h._pnlPct)})</span>
+        </div>
+      </div>
+      <div class="holding-sublot-bottom">
+        <span>${h.智慧單設定紀錄 ? `智慧單：${escapeHtml(h.智慧單設定紀錄)}` : `策略：${escapeHtml(h.採用策略 || '未指定')}`}</span>
+        <div class="holding-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(h.ID)}">智慧單試算</button>
+          <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(h.ID)}">${h._isDeriv ? '平倉' : '賣出'}</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(h.ID)}">編輯</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderGroupedHoldingCardHtml(g, totalNavBase) {
+  if (g.lots.length === 1) {
+    return renderSingleHoldingCardHtml(g.lots[0], totalNavBase);
+  }
+
+  const currencyPrefix = g.isUS ? '$' : 'NT$';
+  const pnlClass = g.totalPnlTwd > 0 ? 'text-up' : g.totalPnlTwd < 0 ? 'text-down' : 'text-muted';
+  const dayPctClass = g.dayPct > 0 ? 'text-up' : g.dayPct < 0 ? 'text-down' : 'text-muted';
+  const isExpanded = Boolean(state.holdingGroupExpanded[g.key]);
+
+  const qtyDisplay = g.hasDerivOnly
+    ? mQty(`${formatPrice(g.totalShares, 2)} 口`)
+    : mQty(formatSharesDisplay(g.totalShares, g.isUS));
+
+  const pledgeTotalBadge = g.totalPledgedShares > 0
+    ? `<span class="badge badge-pledge num">質押總計 ${mQty(formatPrice(g.totalPledgedShares, 0))} 股</span>`
+    : '';
+
+  const typeBadges = g.tradeTypes
+    .map((t) => `<span class="badge badge-spot">${escapeHtml(t)}</span>`)
+    .join('');
+
+  return `
+    <article class="holding-card holding-group-card ${isExpanded ? 'is-expanded' : ''}">
+      <button type="button" class="holding-group-header" data-toggle-holding-group="${escapeHtml(g.key)}" aria-expanded="${isExpanded}">
+        <div class="holding-top">
+          <div>
+            <div class="holding-title-line">
+              <span class="holding-symbol num">${escapeHtml(g.symbol)}</span>
+              <span class="holding-name">${escapeHtml(g.name)}</span>
+              <span class="badge badge-neutral">${escapeHtml(g.broker)}</span>
+              <span class="badge badge-holding num">共 ${g.lots.length} 筆</span>
+              ${typeBadges}
+              ${pledgeTotalBadge}
+            </div>
+            <div class="kpi-sub" style="margin-top:4px;">
+              曝險佔淨值 <strong class="num">${g.weightPct.toFixed(1)}%</strong>
+              ${g.dayPct !== null && !g.hasDerivOnly ? ` ｜ 今日 <strong class="num ${dayPctClass}">${formatSignedPct(g.dayPct)}</strong>` : ''}
+              ${g.totalMarginDebtTwd > 0 ? ` ｜ 融資借款 <strong class="num">${mMoney(formatCompactTwd(g.totalMarginDebtTwd))}</strong>` : ''}
+            </div>
+          </div>
+          <div class="holding-pnl-col" style="display:flex;align-items:flex-start;gap:6px;">
+            <div>
+              <div class="holding-pnl-val num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(g.totalPnlTwd))}</div>
+              <div class="holding-pnl-pct num ${pnlClass}">${formatSignedPct(g.totalPnlPct)}</div>
+            </div>
+            <span class="holding-group-chevron" aria-hidden="true">▾</span>
+          </div>
+        </div>
+
+        <div class="holding-mid-grid">
+          <div>
+            <div class="holding-mid-label">${g.hasDerivOnly ? '合併口數' : '合併總數量'}</div>
+            <div class="holding-mid-val num">${qtyDisplay}</div>
+          </div>
+          <div>
+            <div class="holding-mid-label">現價</div>
+            <div class="holding-mid-val num">${mMoney(`${currencyPrefix}${formatPrice(g.latestPrice, 2)}`)}</div>
+          </div>
+          <div>
+            <div class="holding-mid-label">加權均價</div>
+            <div class="holding-mid-val num">${mMoney(`${currencyPrefix}${formatPrice(g.avgCost, 2)}`)}</div>
+          </div>
+          <div>
+            <div class="holding-mid-label">${g.hasDerivOnly ? '合併名目曝險' : '合併總市值'}</div>
+            <div class="holding-mid-val num">${mMoney(formatCompactTwd(g.totalMarketValueTwd))}</div>
+          </div>
+        </div>
+      </button>
+
+      ${isExpanded ? `
+        <div class="holding-group-children">
+          ${g.lots.map((lot) => renderHoldingSublotHtml(lot)).join('')}
+        </div>
+      ` : ''}
+    </article>
+  `;
+}
+
+function renderCompactHoldingsTableHtml(groups) {
+  return `
+    <div class="holdings-compact-table-wrap">
+      <table class="holdings-compact-table">
+        <thead>
+          <tr>
+            <th>標的 / 帳戶</th>
+            <th class="is-num">總數量 / 均價</th>
+            <th class="is-num">現價 / 今日%</th>
+            <th class="is-num">總損益</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${groups
+            .map((g) => {
+              const currencyPrefix = g.isUS ? '$' : 'NT$';
+              const pnlClass = g.totalPnlTwd > 0 ? 'text-up' : g.totalPnlTwd < 0 ? 'text-down' : 'text-muted';
+              const dayPctClass = g.dayPct > 0 ? 'text-up' : g.dayPct < 0 ? 'text-down' : 'text-muted';
+              const qtyTxt = mQty(formatCompactHoldingQty(g.totalShares, g.isUS, g.hasDerivOnly));
+              const isExpanded = Boolean(state.holdingGroupExpanded[g.key]);
+              const dayTxt = g.dayPct !== null && !g.hasDerivOnly ? formatSignedPct(g.dayPct) : '--';
+
+              return `
+                <tr class="holdings-compact-row" data-toggle-holding-group="${escapeHtml(g.key)}">
+                  <td>
+                    <div class="holdings-compact-sym num">${escapeHtml(g.symbol)} <span style="font-weight:500;font-size:12px;">${escapeHtml(g.name)}</span></div>
+                    <div class="holdings-compact-sub">${escapeHtml(g.broker)}${g.lots.length > 1 ? ` · ${g.lots.length}筆` : ''}${g.totalPledgedShares > 0 ? ' · 質押' : ''}</div>
+                  </td>
+                  <td class="is-num num">
+                    <div>${qtyTxt}</div>
+                    <div class="holdings-compact-sub">${mMoney(`${currencyPrefix}${formatPrice(g.avgCost, 2)}`)}</div>
+                  </td>
+                  <td class="is-num num">
+                    <div>${mMoney(`${currencyPrefix}${formatPrice(g.latestPrice, 2)}`)}</div>
+                    <div class="${dayPctClass}" style="font-size:11px;font-weight:600;">${dayTxt}</div>
+                  </td>
+                  <td class="is-num num ${pnlClass}">
+                    <div style="font-weight:700;">${mMoney(formatSignedCurrencyTwd(g.totalPnlTwd))}</div>
+                    <div style="font-size:11px;">${formatSignedPct(g.totalPnlPct)}</div>
+                  </td>
+                </tr>
+                ${isExpanded ? `
+                  <tr class="holdings-compact-detail-row">
+                    <td colspan="4">
+                      <div class="holdings-compact-actions">
+                        ${g.lots
+                          .map((lot) => {
+                            const { tradeLabel } = getHoldingTradeBadgeMeta(lot);
+                            const lotQty = lot._isDeriv
+                              ? mQty(`${formatPrice(lot._shares, 2)}口`)
+                              : mQty(formatCompactHoldingQty(lot._shares, lot._isUS, false));
+                            const lotPnlCls = lot._pnlTwd > 0 ? 'text-up' : lot._pnlTwd < 0 ? 'text-down' : 'text-muted';
+                            return `
+                              <div class="holdings-compact-action-item">
+                                <span>
+                                  <strong>${escapeHtml(tradeLabel)}</strong> · ${lotQty} @ ${mMoney(`${currencyPrefix}${formatPrice(lot._cost, 2)}`)}
+                                  ｜ 損益 <strong class="num ${lotPnlCls}">${mMoney(formatSignedCurrencyTwd(lot._pnlTwd))}</strong>
+                                  ${lot.採用策略 ? ` ｜ ${escapeHtml(lot.採用策略)}` : ''}
+                                </span>
+                                <span class="holding-actions">
+                                  <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(lot.ID)}">試算</button>
+                                  <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(lot.ID)}">${lot._isDeriv ? '平倉' : '賣出'}</button>
+                                  <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(lot.ID)}">編輯</button>
+                                </span>
+                              </div>
+                            `;
+                          })
+                          .join('')}
+                      </div>
+                    </td>
+                  </tr>
+                ` : ''}
+              `;
+            })
+            .join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
 function renderHoldingsListPanel(allMetrics) {
-  const accounts = getAllFilterableAccountNames();
+  const accounts = getPortfolioHoldingsFilterBrokers(allMetrics.enrichedHoldings);
   if (state.portfolioBroker !== 'ALL' && !accounts.includes(state.portfolioBroker)) {
     state.portfolioBroker = 'ALL';
   }
-
-  document.getElementById('portfolio-broker-pills').innerHTML = [
-    { key: 'ALL', label: '全部帳戶' },
-    ...accounts.map((b) => ({ key: b, label: b })),
-  ]
-    .map(
-      (p) =>
-        `<button type="button" class="pill-btn ${state.portfolioBroker === p.key ? 'active' : ''}" data-port-broker="${escapeHtml(p.key)}">${escapeHtml(p.label)}</button>`
-    )
-    .join('');
 
   document.getElementById('portfolio-market-pills').innerHTML = [
     { key: 'ALL', label: '全部市場' },
@@ -3336,6 +3837,24 @@ function renderHoldingsListPanel(allMetrics) {
         `<button type="button" class="seg-btn ${state.portfolioMarket === m.key ? 'active' : ''}" data-port-market="${m.key}">${m.label}</button>`
     )
     .join('');
+
+  document.getElementById('portfolio-broker-pills').innerHTML = [
+    { key: 'ALL', label: '全部帳戶' },
+    ...accounts.map((b) => ({ key: b, label: b })),
+  ]
+    .map(
+      (p) =>
+        `<button type="button" class="pill-btn ${state.portfolioBroker === p.key ? 'active' : ''}" data-port-broker="${escapeHtml(p.key)}">${escapeHtml(p.label)}</button>`
+    )
+    .join('');
+
+  const sortSelect = document.getElementById('portfolio-sort-select');
+  if (sortSelect) sortSelect.value = state.portfolioSortBy || 'marketValue';
+
+  const viewToggleBtn = document.getElementById('btn-toggle-holdings-view');
+  if (viewToggleBtn) {
+    viewToggleBtn.textContent = state.portfolioViewMode === 'compact' ? '▦ 群組卡片' : '☰ 精簡列表';
+  }
 
   const totalNavBase = allMetrics.combinedNavTwd > 0 ? allMetrics.combinedNavTwd : allMetrics.totalExposureTwd;
   const filtered = allMetrics.enrichedHoldings.filter((h) => {
@@ -3350,93 +3869,12 @@ function renderHoldingsListPanel(allMetrics) {
     return;
   }
 
-  holdingsListEl.innerHTML = filtered
-    .map((h) => {
-      const currencyPrefix = h._isUS ? '$' : 'NT$';
-      const pnlClass = h._pnlTwd > 0 ? 'text-up' : h._pnlTwd < 0 ? 'text-down' : 'text-muted';
-      const dayPct = toNum(h['漲跌幅%']);
-      const dayPctClass = dayPct > 0 ? 'text-up' : dayPct < 0 ? 'text-down' : 'text-muted';
-      const weightPct = totalNavBase > 0 ? (h._marketValueTwd / totalNavBase) * 100 : 0;
-
-      const tradeType = String(h.交易類型 || '現股').trim();
-      const tradeBadgeClass =
-        tradeType === '融資' ? 'badge-margin' :
-        tradeType === '融券' ? 'badge-short' :
-        tradeType === '權證' ? 'badge-warrant' :
-        (tradeType === '期貨' || tradeType === '選擇權') ? 'badge-deriv' : 'badge-spot';
-      const marginRate = toNum(h['融資利率%']) || 0;
-      let tradeLabel = tradeType;
-      if (tradeType === '融資' && marginRate > 0) tradeLabel = `融資 ${marginRate}%`;
-      if (h._isDeriv) tradeLabel = `${tradeType}・${h._direction || '做多'} (×${h._mult})`;
-
-      const qtyDisplay = h._isDeriv
-        ? mQty(`${formatPrice(h._shares, 2)} 口`)
-        : mQty(formatSharesDisplay(h._shares, h._isUS));
-
-      const pledgeBadge = h._isPledged
-        ? `<span class="badge badge-pledge num">已質押 ${mQty(formatPrice(h._pledgedShares, 2))} 股 / 總持有 ${mQty(formatPrice(h._shares, 2))} 股</span>`
-        : '';
-
-      const maintBadge = h._maintRatio !== null
-        ? `<span class="ratio-badge num ${h._isRatioDanger ? 'ratio-danger' : 'ratio-safe'}">${h._isRatioDanger ? '⚠️ ' : ''}維持率 ${h._maintRatio.toFixed(1)}%</span>`
-        : '';
-
-      return `
-        <article class="holding-card">
-          <div class="holding-top">
-            <div>
-              <div class="holding-title-line">
-                <span class="holding-symbol num">${escapeHtml(h.代號)}</span>
-                <span class="holding-name">${escapeHtml(h.名稱)}</span>
-                <span class="badge ${tradeBadgeClass}">${escapeHtml(tradeLabel)}</span>
-                <span class="badge badge-neutral">${escapeHtml(h.券商)}</span>
-                ${pledgeBadge}
-                ${maintBadge}
-              </div>
-              <div class="kpi-sub" style="margin-top:4px;">
-                曝險佔淨值 <strong class="num">${weightPct.toFixed(1)}%</strong>
-                ${dayPct !== null && !h._isDeriv ? ` ｜ 今日 <strong class="num ${dayPctClass}">${formatSignedPct(dayPct)}</strong>` : ''}
-                ${h._isDeriv && h._occMargin > 0 ? ` ｜ 保證金 <strong class="num">${mMoney(formatCompactTwd(h._occMargin * h._fx))}</strong>` : ''}
-                ${h._marginDebtTwd > 0 ? ` ｜ 融資借款 <strong class="num">${mMoney(formatCompactTwd(h._marginDebtTwd))}</strong>` : ''}
-              </div>
-            </div>
-            <div class="holding-pnl-col">
-              <div class="holding-pnl-val num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(h._pnlTwd))}</div>
-              <div class="holding-pnl-pct num ${pnlClass}">${formatSignedPct(h._pnlPct)}</div>
-            </div>
-          </div>
-
-          <div class="holding-mid-grid">
-            <div>
-              <div class="holding-mid-label">${h._isDeriv ? '口數' : '持有數量'}</div>
-              <div class="holding-mid-val num">${qtyDisplay}</div>
-            </div>
-            <div>
-              <div class="holding-mid-label">現價</div>
-              <div class="holding-mid-val num">${mMoney(`${currencyPrefix}${formatPrice(h._price, 2)}`)}</div>
-            </div>
-            <div>
-              <div class="holding-mid-label">成本均價</div>
-              <div class="holding-mid-val num">${mMoney(`${currencyPrefix}${formatPrice(h._cost, 2)}`)}</div>
-            </div>
-            <div>
-              <div class="holding-mid-label">${h._isDeriv ? '名目曝險' : '市值(TWD)'}</div>
-              <div class="holding-mid-val num">${mMoney(formatCompactTwd(h._marketValueTwd))}</div>
-            </div>
-          </div>
-
-          <div class="holding-bottom-bar">
-            <span>${h.智慧單設定紀錄 ? `智慧單：${escapeHtml(h.智慧單設定紀錄)}` : `策略：${escapeHtml(h.採用策略 || '未指定')}`}</span>
-            <div class="holding-actions">
-              <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(h.ID)}">智慧單試算</button>
-              <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(h.ID)}">${h._isDeriv ? '平倉' : '賣出'}</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(h.ID)}">編輯</button>
-            </div>
-          </div>
-        </article>
-      `;
-    })
-    .join('');
+  const groups = groupHoldingsByBrokerAndSymbol(filtered, totalNavBase);
+  if (state.portfolioViewMode === 'compact') {
+    holdingsListEl.innerHTML = renderCompactHoldingsTableHtml(groups);
+  } else {
+    holdingsListEl.innerHTML = groups.map((g) => renderGroupedHoldingCardHtml(g, totalNavBase)).join('');
+  }
 }
 
 function renderTransactionsPanel() {
@@ -4396,6 +4834,32 @@ function toggleHoldingTradeFields() {
   document.getElementById('holding-pledged-shares-wrap').classList.toggle('hidden', !isPledged);
 }
 
+function updateHoldingFundingPreview() {
+  const groupEl = document.getElementById('holding-funding-mode-group');
+  const previewEl = document.getElementById('holding-funding-preview');
+  if (!groupEl || !previewEl) return;
+
+  const checkedRadio = document.querySelector('input[name="holding-funding-mode"]:checked');
+  const mode = checkedRadio ? checkedRadio.value : 'buy';
+  if (mode !== 'buy') {
+    previewEl.textContent = '不扣除帳戶現金';
+    return;
+  }
+
+  const usdTwd = getUsdTwdRate();
+  const sample = {
+    市場: document.getElementById('holding-market').value,
+    股數: toNum(document.getElementById('holding-shares').value) || 0,
+    成本均價: toNum(document.getElementById('holding-cost').value) || 0,
+    交易類型: document.getElementById('holding-trade-type').value,
+    占用保證金: toNum(document.getElementById('holding-occupied-margin').value) || 0,
+    '融資成數%': toNum(document.getElementById('holding-margin-ratio').value) ?? 60,
+    '融券成數%': toNum(document.getElementById('holding-short-ratio').value) ?? 90,
+  };
+  const outlayTwd = Math.round(computeHoldingCapitalOutlayTwd(sample, usdTwd));
+  previewEl.textContent = outlayTwd > 0 ? `預計扣款：NT$ ${formatNum(outlayTwd, 0)}` : '請輸入股數與成本均價';
+}
+
 function openHoldingModal(holdingId = '') {
   if (!holdingId && !ensureAccountExistsOrPrompt()) return;
 
@@ -4416,6 +4880,8 @@ function openHoldingModal(holdingId = '') {
     .map((s) => `<option value="${escapeHtml(s.策略名稱)}">${escapeHtml(s.策略名稱)}</option>`)
     .join('') || '<option value="無策略">無策略</option>';
 
+  const fundingGroup = document.getElementById('holding-funding-mode-group');
+  const buyRadio = document.getElementById('holding-funding-buy');
   const delBtn = document.getElementById('btn-delete-holding');
   if (!holdingId) {
     document.getElementById('modal-holding-title').textContent = '新增部位';
@@ -4432,6 +4898,8 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-short-ratio').value = 90;
     document.getElementById('holding-is-pledged').checked = false;
     document.getElementById('holding-pledged-shares').value = '';
+    if (buyRadio) buyRadio.checked = true;
+    if (fundingGroup) fundingGroup.classList.remove('hidden');
     delBtn.classList.add('hidden');
   } else {
     const h = (state.dashboard.holdings || []).find((item) => item.ID === holdingId);
@@ -4461,9 +4929,11 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-pledged-shares').value = isSpotPledged ? (toNum(h.質押股數) ?? '') : '';
     stratSelect.value = h.採用策略 || (strategies[0] && strategies[0].策略名稱) || '';
     document.getElementById('holding-smart-note').value = h.智慧單設定紀錄 || '';
+    if (fundingGroup) fundingGroup.classList.add('hidden');
     delBtn.classList.remove('hidden');
   }
   toggleHoldingTradeFields();
+  updateHoldingFundingPreview();
   openModal('modal-holding');
 }
 
@@ -5350,7 +5820,26 @@ function bindEvents() {
     const editCf = e.target.closest('[data-edit-cashflow]');
     if (editCf) { openCashflowModal(editCf.dataset.editCashflow); return; }
     const jumpBtn = e.target.closest('[data-jump-strategy]');
-    if (jumpBtn) jumpToStrategyWithHolding(jumpBtn.dataset.jumpStrategy);
+    if (jumpBtn) { jumpToStrategyWithHolding(jumpBtn.dataset.jumpStrategy); return; }
+
+    const toggleViewBtn = e.target.closest('[data-toggle-holdings-view]');
+    if (toggleViewBtn) {
+      state.portfolioViewMode = state.portfolioViewMode === 'compact' ? 'group' : 'compact';
+      renderPortfolioView();
+      return;
+    }
+
+    const toggleGroupEl = e.target.closest('[data-toggle-holding-group]');
+    if (toggleGroupEl) {
+      const gKey = toggleGroupEl.dataset.toggleHoldingGroup;
+      state.holdingGroupExpanded[gKey] = !state.holdingGroupExpanded[gKey];
+      renderPortfolioView();
+    }
+  });
+
+  document.getElementById('portfolio-sort-select').addEventListener('change', (e) => {
+    state.portfolioSortBy = e.target.value || 'marketValue';
+    renderPortfolioView();
   });
 
   document.getElementById('btn-add-fund').addEventListener('click', () => openFundModal(''));
@@ -5363,6 +5852,7 @@ function bindEvents() {
   document.getElementById('holding-trade-type').addEventListener('change', () => {
     toggleHoldingTradeFields();
     renderStockAutocomplete('symbol');
+    updateHoldingFundingPreview();
   });
   document.getElementById('holding-is-pledged').addEventListener('change', (e) => {
     toggleHoldingTradeFields();
@@ -5376,6 +5866,22 @@ function bindEvents() {
   document.getElementById('holding-market').addEventListener('change', () => {
     document.getElementById('holding-symbol-suggest').classList.add('hidden');
     document.getElementById('holding-name-suggest').classList.add('hidden');
+    updateHoldingFundingPreview();
+  });
+  [
+    'holding-shares',
+    'holding-cost',
+    'holding-occupied-margin',
+    'holding-margin-ratio',
+    'holding-short-ratio',
+    'holding-funding-buy',
+    'holding-funding-initial',
+  ].forEach((elId) => {
+    const el = document.getElementById(elId);
+    if (el) {
+      el.addEventListener('input', updateHoldingFundingPreview);
+      el.addEventListener('change', updateHoldingFundingPreview);
+    }
   });
   document.getElementById('holding-symbol').addEventListener('input', () => renderStockAutocomplete('symbol'));
   document.getElementById('holding-name').addEventListener('input', () => renderStockAutocomplete('name'));
@@ -5718,6 +6224,8 @@ function bindEvents() {
       await apiPost({
         sheet: '1_持股明細',
         operation: 'create',
+        fundingMode: 'buy',
+        deductCash: true,
         data: {
           券商: broker,
           市場: market,
@@ -5914,17 +6422,25 @@ function bindEvents() {
       質押股數: isSpotPledged ? pledgedShares : 0,
     };
 
+    const fundingRadio = !id ? document.querySelector('input[name="holding-funding-mode"]:checked') : null;
+    const fundingMode = fundingRadio ? fundingRadio.value : 'buy';
+
     try {
       await apiPost({
         sheet: '1_持股明細',
         operation: id ? 'update' : 'create',
         id: id || undefined,
         rowIndex: rowIndex ? Number(rowIndex) : undefined,
+        fundingMode: id ? undefined : fundingMode,
+        deductCash: id ? undefined : fundingMode === 'buy',
         data,
       });
       closeModal('modal-holding');
       await loadDashboardSWR(true);
-      showToast(id ? '部位已更新' : '已新增部位', 'ok');
+      const toastMsg = id
+        ? '部位已更新'
+        : (fundingMode === 'buy' ? '已新增部位並同步扣除帳戶現金與寫入買進紀錄' : '已補登期初既有庫存（未扣除帳戶現金）');
+      showToast(toastMsg, 'ok');
     } catch (err) {
       showToast(`儲存失敗：${err.message}`, 'err');
     }
