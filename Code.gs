@@ -89,7 +89,7 @@ const HEADERS = {
   ],
   [SHEET_NAMES.BENCHMARKS]: [
     '代號', '顯示名稱', '市場別', '月初收盤', '季初收盤',
-    '年初收盤', '最新收盤', '當月報酬%', '當季報酬%', '當年報酬%',
+    '年初收盤', '最新收盤', '當月報酬%', '當季報酬%', '當年報酬%', '當日漲跌幅%',
   ],
   [SHEET_NAMES.CASHFLOWS]: [
     'ID', '日期', '帳戶名稱', '收支別', '類別圖示', '金額', '備註',
@@ -558,7 +558,7 @@ function setupDefaultBenchmarksIfEmpty_(sheet) {
   const maxRows = Math.max(sheet.getMaxRows(), 50);
   setColFormatIfPresent_(sheet, colMap, '代號', maxRows, '@');
   ['月初收盤', '季初收盤', '年初收盤', '最新收盤'].forEach((h) => setColFormatIfPresent_(sheet, colMap, h, maxRows, '#,##0.00'));
-  ['當月報酬%', '當季報酬%', '當年報酬%'].forEach((h) => setColFormatIfPresent_(sheet, colMap, h, maxRows, '0.00'));
+  ['當月報酬%', '當季報酬%', '當年報酬%', '當日漲跌幅%'].forEach((h) => setColFormatIfPresent_(sheet, colMap, h, maxRows, '0.00'));
 
   const existing = readSheetObjects_(sheet);
   if (existing.length > 0) return;
@@ -1147,6 +1147,7 @@ function backfillBenchmarkHistory(prefetchedResponses) {
       merged['當月報酬%'] = stats.mtdPct;
       merged['當季報酬%'] = stats.qtdPct;
       merged['當年報酬%'] = stats.ytdPct;
+      merged['當日漲跌幅%'] = stats.changePct;
       updatedCount++;
     }
 
@@ -1177,7 +1178,59 @@ function buildYahooChartUrl_(symbol, range, interval) {
 }
 
 /**
- * 解析 Yahoo Finance v8 Chart HTTP 回應，精算月初/季初/年初/最新收盤
+ * 統一解析 Yahoo Finance v8 Chart 回應的現價、昨收價與單日漲跌幅%
+ * - 從 result.indicators.quote[0].close 過濾無效與 null 值得到 validCloses
+ * - 現價優先取 meta.regularMarketPrice，若無則取 validCloses 最後一筆
+ * - 昨收價於 validCloses.length >= 2 時必須取 validCloses[validCloses.length - 2]；
+ *   僅在 validCloses.length < 2 時才退而求其次使用 meta.previousClose（嚴禁取用區間起點收盤值）
+ */
+function computeYahooDailyQuote_(result) {
+  if (!result) return null;
+  const meta = result.meta || {};
+  const closesRaw = (result.indicators && result.indicators.quote && result.indicators.quote[0] && result.indicators.quote[0].close) || [];
+
+  const validCloses = [];
+  for (let i = 0; i < closesRaw.length; i++) {
+    const c = parseNumber_(closesRaw[i]);
+    if (isValidPositiveNumber_(c)) {
+      validCloses.push(c);
+    }
+  }
+
+  const metaPrice = parseNumber_(meta.regularMarketPrice);
+  const rawCurrentPrice = isValidPositiveNumber_(metaPrice)
+    ? metaPrice
+    : (validCloses.length > 0 ? validCloses[validCloses.length - 1] : null);
+
+  if (!isValidPositiveNumber_(rawCurrentPrice)) return null;
+
+  let prevClose = null;
+  if (validCloses.length >= 2) {
+    prevClose = validCloses[validCloses.length - 2];
+  } else {
+    const metaPrev = parseNumber_(meta.previousClose);
+    if (isValidPositiveNumber_(metaPrev)) {
+      prevClose = metaPrev;
+    }
+  }
+
+  const currentPrice = roundTo_(rawCurrentPrice, 2);
+  const changePercent = isValidPositiveNumber_(prevClose)
+    ? roundTo_(((rawCurrentPrice - prevClose) / prevClose) * 100, 2)
+    : 0;
+
+  return {
+    price: currentPrice,
+    currentPrice,
+    prevClose: isValidPositiveNumber_(prevClose) ? roundTo_(prevClose, 2) : null,
+    changePercent,
+    changePct: changePercent,
+    validCloses,
+  };
+}
+
+/**
+ * 解析 Yahoo Finance v8 Chart HTTP 回應，精算月初/季初/年初/最新收盤與單日漲跌幅%
  */
 function parseYahooChartResponse_(res, symbol, market, logs) {
   try {
@@ -1218,6 +1271,9 @@ function parseYahooChartResponse_(res, symbol, market, logs) {
     const cleanSeries = Object.keys(byDate).sort().map((d) => ({ date: d, close: byDate[d] }));
 
     const latest = cleanSeries[cleanSeries.length - 1];
+    const daily = computeYahooDailyQuote_(result);
+    const latestClose = daily ? daily.price : latest.close;
+
     const year = latest.date.slice(0, 4);
     const month = Number(latest.date.slice(5, 7));
     const monthStart = `${year}-${pad2_(month)}-01`;
@@ -1232,18 +1288,21 @@ function parseYahooChartResponse_(res, symbol, market, logs) {
         }
       }
       const firstInPeriod = cleanSeries.find((p) => p.date >= startStr);
-      return firstInPeriod ? firstInPeriod.close : latest.close;
+      return firstInPeriod ? firstInPeriod.close : latestClose;
     };
 
     const monthBase = findPeriodBase(monthStart);
     const quarterBase = findPeriodBase(quarterStart);
     const yearBase = findPeriodBase(yearStart);
 
-    const calcPct = (base) => (base > 0 ? roundTo_(((latest.close - base) / base) * 100, 2) : 0);
+    const calcPct = (base) => (base > 0 ? roundTo_(((latestClose - base) / base) * 100, 2) : 0);
 
     return {
       latestDate: latest.date,
-      latestClose: latest.close,
+      latestClose,
+      prevClose: daily ? daily.prevClose : null,
+      changePct: daily ? daily.changePercent : 0,
+      dailyPct: daily ? daily.changePercent : 0,
       monthBase,
       quarterBase,
       yearBase,
@@ -1294,36 +1353,21 @@ function parseYahooFastQuoteResponse_(res) {
     const result = json && json.chart && json.chart.result && json.chart.result[0];
     if (!result) return null;
 
+    const daily = computeYahooDailyQuote_(result);
+    if (!daily) return null;
+
     const meta = result.meta || {};
     const timestamps = Array.isArray(result.timestamp) ? result.timestamp : [];
     const closesRaw = (result.indicators && result.indicators.quote && result.indicators.quote[0] && result.indicators.quote[0].close) || [];
 
-    const validCloses = [];
     let lastBarDate = '';
-    for (let i = 0; i < closesRaw.length; i++) {
+    for (let i = closesRaw.length - 1; i >= 0; i--) {
       const c = parseNumber_(closesRaw[i]);
-      if (isValidPositiveNumber_(c)) {
-        validCloses.push(c);
-        if (timestamps[i]) {
-          lastBarDate = Utilities.formatDate(new Date(timestamps[i] * 1000), TIMEZONE, 'yyyy-MM-dd');
-        }
+      if (isValidPositiveNumber_(c) && timestamps[i]) {
+        lastBarDate = Utilities.formatDate(new Date(timestamps[i] * 1000), TIMEZONE, 'yyyy-MM-dd');
+        break;
       }
     }
-
-    const metaPrice = parseNumber_(meta.regularMarketPrice);
-    const price = isValidPositiveNumber_(metaPrice)
-      ? roundTo_(metaPrice, 2)
-      : (validCloses.length > 0 ? roundTo_(validCloses[validCloses.length - 1], 2) : null);
-
-    if (!isValidPositiveNumber_(price)) return null;
-
-    let prevClose = parseNumber_(meta.chartPreviousClose) || parseNumber_(meta.previousClose);
-    if (!isValidPositiveNumber_(prevClose) && validCloses.length >= 2) {
-      prevClose = validCloses[validCloses.length - 2];
-    }
-    const changePct = isValidPositiveNumber_(prevClose)
-      ? roundTo_(((price - prevClose) / prevClose) * 100, 2)
-      : 0;
 
     let tradeDate = '';
     const marketTs = parseNumber_(meta.regularMarketTime);
@@ -1333,7 +1377,12 @@ function parseYahooFastQuoteResponse_(res) {
       tradeDate = lastBarDate;
     }
 
-    return { price, changePct, tradeDate };
+    return {
+      price: daily.price,
+      prevClose: daily.prevClose,
+      changePct: daily.changePercent,
+      tradeDate,
+    };
   } catch (err) {
     return null;
   }
@@ -1956,30 +2005,15 @@ function fetchYahooTwFallbackQuote_(code, logs) {
     const result = json && json.chart && json.chart.result && json.chart.result[0];
     if (!result) continue;
 
-    const meta = result.meta || {};
-    const closesRaw = (result.indicators && result.indicators.quote && result.indicators.quote[0] && result.indicators.quote[0].close) || [];
-    const validCloses = [];
-    for (let i = 0; i < closesRaw.length; i++) {
-      const c = parseNumber_(closesRaw[i]);
-      if (isValidPositiveNumber_(c)) validCloses.push(c);
-    }
+    const daily = computeYahooDailyQuote_(result);
+    if (!daily) continue;
 
-    const metaPrice = parseNumber_(meta.regularMarketPrice);
-    const latestPrice = isValidPositiveNumber_(metaPrice)
-      ? roundTo_(metaPrice, 2)
-      : (validCloses.length > 0 ? roundTo_(validCloses[validCloses.length - 1], 2) : null);
-
-    if (!isValidPositiveNumber_(latestPrice)) continue;
-
-    let prevClose = parseNumber_(meta.chartPreviousClose) || parseNumber_(meta.previousClose);
-    if (!isValidPositiveNumber_(prevClose) && validCloses.length >= 2) {
-      prevClose = validCloses[validCloses.length - 2];
-    }
-    const changePct = isValidPositiveNumber_(prevClose)
-      ? roundTo_(((latestPrice - prevClose) / prevClose) * 100, 2)
-      : 0;
-
-    return { price: latestPrice, changePct, source: yahooSym };
+    return {
+      price: daily.price,
+      prevClose: daily.prevClose,
+      changePct: daily.changePercent,
+      source: yahooSym,
+    };
   }
 
   if (logs) {
@@ -2524,6 +2558,7 @@ function calculateDailyNavRecord_(params) {
     mtd: parseNumber_(b['當月報酬%']),
     qtd: parseNumber_(b['當季報酬%']),
     ytd: parseNumber_(b['當年報酬%']),
+    daily: parseNumber_(b['當日漲跌幅%']),
   }));
 
   return {
