@@ -22,6 +22,8 @@ const STORAGE_KEYS = {
   PRIVACY_MODE: 'stp_privacy_mode',
   DEFAULT_WARN_RATIO: 'stp_default_warn_ratio',
   UI_THEME: 'stp_ui_theme',
+  GEMINI_API_KEY: 'stp_gemini_api_key',
+  GEMINI_MODEL: 'stp_gemini_model',
 };
 
 const THEME_META = {
@@ -102,6 +104,14 @@ const state = {
   isRefreshing: false,
   isImportingSectors: false,
   activeFormulaHelpType: 'leverage',
+  screenshotImport: {
+    mode: 'ai',
+    files: [],
+    rows: [],
+    detectedBroker: '',
+    isRecognizing: false,
+    isSubmitting: false,
+  },
 };
 
 // ============================ 公開通用展示模式假資料 ============================
@@ -680,6 +690,15 @@ function getApiUrl() {
   return saved || GAS_API_URL.trim();
 }
 
+function getGeminiApiKey() {
+  return (localStorage.getItem(STORAGE_KEYS.GEMINI_API_KEY) || '').trim();
+}
+
+function getGeminiModel() {
+  const saved = (localStorage.getItem(STORAGE_KEYS.GEMINI_MODEL) || '').trim();
+  return saved || 'gemini-3.8-flash';
+}
+
 function isDemoMode() {
   return !getApiUrl();
 }
@@ -946,6 +965,228 @@ function handleDemoMutation(payload) {
       fund.初始已實現累積金額 = curR + pnl;
       fund.累計已實現損益 = fund.初始已實現累積金額;
     }
+  } else if (operation === 'batchImportTrades') {
+    const broker = String(payload.broker || '').trim();
+    if (!broker) throw new Error('請選擇目標券商／帳戶');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    if (items.length === 0) throw new Error('沒有可匯入的明細資料');
+
+    const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
+    const validTradeTypes = ['現股', '融資', '融券', '權證', '期貨', '選擇權'];
+    db.dashboard.holdings = db.dashboard.holdings || [];
+    db.dashboard.transactions = db.dashboard.transactions || [];
+    const fundRow = (db.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === broker);
+    const isLiabFund = !fundRow || String(fundRow.帳戶類型 || '證券戶').trim() === '貸款/負債';
+
+    const adjustDemoCash = (deltaTwd) => {
+      if (!isLiabFund && toNum(fundRow.初始帳戶剩餘現金) !== null) {
+        fundRow.初始帳戶剩餘現金 = Math.round(toNum(fundRow.初始帳戶剩餘現金) + deltaTwd);
+      }
+    };
+    const adjustDemoRealized = (deltaTwd) => {
+      if (fundRow) {
+        const curR = getFundFieldNum(fundRow, '初始已實現累積金額', ['累計已實現損益']) || 0;
+        fundRow.初始已實現累積金額 = Math.round(curR + deltaTwd);
+        fundRow.累計已實現損益 = fundRow.初始已實現累積金額;
+      }
+    };
+
+    items.forEach((raw, idx) => {
+      const actionRaw = String(raw.actionType || raw.action || 'buy').trim().toLowerCase();
+      const actionType = (actionRaw === 'sell' || actionRaw === 'initial_inventory') ? actionRaw : 'buy';
+      const code = String(raw.code || raw.symbol || '').trim().toUpperCase();
+      const market = raw.market
+        ? (isUSMarket(raw.market) ? 'US' : 'TW')
+        : (/^[A-Za-z][A-Za-z0-9.-]*$/.test(code) ? 'US' : 'TW');
+      const name = String(raw.name || '').trim() || code;
+      const tradeType = validTradeTypes.includes(String(raw.tradeType || '現股').trim())
+        ? String(raw.tradeType || '現股').trim()
+        : '現股';
+      const shares = Math.abs(toNum(raw.shares) || 0);
+      const price = toNum(raw.price) || 0;
+      const fee = Math.max(0, toNum(raw.feeAndTax) || 0);
+      const tradeDate = normalizeDateStr(raw.tradeDate) || formatDateToday();
+      const strategy = String(raw.strategy || '').trim();
+      const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
+
+      if (!code || shares <= 0 || price <= 0) {
+        throw new Error(`第 ${idx + 1} 列明細代號、數量或單價無效`);
+      }
+
+      if (actionType === 'initial_inventory') {
+        db.dashboard.holdings.push({
+          ID: `H-DEMO-${Date.now().toString().slice(-6)}-${idx}`,
+          _rowIndex: db.dashboard.holdings.length + 2,
+          券商: broker,
+          市場: market,
+          代號: code,
+          名稱: name,
+          股數: shares,
+          成本均價: price,
+          現價: market === 'US' ? '' : price,
+          '漲跌幅%': 0,
+          交易類型: tradeType,
+          採用策略: strategy,
+          更新時間: formatDateTimeNow(),
+        });
+        return;
+      }
+
+      if (actionType === 'buy') {
+        const newHolding = {
+          券商: broker,
+          市場: market,
+          代號: code,
+          名稱: name,
+          股數: shares,
+          成本均價: price,
+          現價: market === 'US' ? '' : price,
+          '漲跌幅%': 0,
+          交易類型: tradeType,
+          方向: isDeriv ? '做多/買方' : '',
+          合約乘數: isDeriv ? (toNum(raw.multiplier) || 1) : '',
+          占用保證金: isDeriv ? (toNum(raw.occupiedMargin) || 0) : '',
+          '融資成數%': tradeType === '融資' ? 60 : '',
+          '融券成數%': tradeType === '融券' ? 90 : '',
+          '融資利率%': tradeType === '融資' ? 6.25 : '',
+          採用策略: strategy,
+        };
+        const mergeTarget = !isDeriv
+          ? db.dashboard.holdings.find((h) => {
+              const hm = isUSMarket(h.市場) ? 'US' : 'TW';
+              return String(h.券商 || '').trim() === broker
+                && hm === market
+                && String(h.代號 || '').trim().toUpperCase() === code
+                && String(h.交易類型 || '現股').trim() === tradeType
+                && String(h.採用策略 || '').trim() === strategy;
+            })
+          : null;
+        if (mergeTarget) {
+          const oldShares = Math.abs(toNum(mergeTarget.股數) || 0);
+          const oldCost = toNum(mergeTarget.成本均價) || 0;
+          const mergedShares = roundTo(oldShares + shares, 4);
+          mergeTarget.股數 = mergedShares;
+          mergeTarget.成本均價 = roundTo((oldShares * oldCost + shares * price) / mergedShares, 4);
+          mergeTarget.更新時間 = formatDateTimeNow();
+        } else {
+          db.dashboard.holdings.push({
+            ...newHolding,
+            ID: `H-DEMO-${Date.now().toString().slice(-6)}-${idx}`,
+            _rowIndex: db.dashboard.holdings.length + 2,
+            更新時間: formatDateTimeNow(),
+          });
+        }
+
+        const outlay = computeHoldingCapitalOutlayTwd(newHolding, usdTwd);
+        adjustDemoCash(-(outlay + fee));
+        if (fee > 0) adjustDemoRealized(-fee);
+
+        db.dashboard.transactions.unshift({
+          ID: `T-DEMO-${Date.now().toString().slice(-6)}-${idx}`,
+          _rowIndex: db.dashboard.transactions.length + 2,
+          日期: tradeDate,
+          券商: broker,
+          市場: market,
+          代號: code,
+          名稱: name,
+          買賣別: '買進',
+          交易類型: tradeType,
+          股數: shares,
+          成交價: price,
+          手續費與稅: fee,
+          已實現損益: fee > 0 ? -Math.round(fee) : 0,
+          策略: strategy,
+          備註: '截圖批次匯入（新買進）',
+        });
+        return;
+      }
+
+      // sell
+      const candidates = db.dashboard.holdings
+        .filter((h) => String(h.券商 || '').trim() === broker && String(h.代號 || '').trim().toUpperCase() === code && Math.abs(toNum(h.股數) || 0) > 0)
+        .sort((a, b) => {
+          const rank = (r) => (String(r.交易類型 || '現股').trim() === tradeType ? 0 : 2) + (String(r.採用策略 || '').trim() === strategy ? 0 : 1);
+          return rank(a) - rank(b);
+        });
+      const avail = candidates.reduce((s, r) => s + Math.abs(toNum(r.股數) || 0), 0);
+      if (avail + 1e-6 < shares) {
+        throw new Error(`帳戶「${broker}」的「${code}」庫存不足`);
+      }
+      let rem = shares;
+      let grossTwd = 0;
+      let releasedCapTwd = 0;
+      const toRemove = new Set();
+      let isShortOrder = tradeType === '融券';
+
+      for (let c = 0; c < candidates.length && rem > 1e-6; c++) {
+        const lot = candidates[c];
+        const lotShares = Math.abs(toNum(lot.股數) || 0);
+        const part = Math.min(lotShares, rem);
+        const costAvg = toNum(lot.成本均價) || 0;
+        const lotType = String(lot.交易類型 || '現股').trim();
+        const lotFx = isUSMarket(lot.市場) ? usdTwd : 1;
+        const lotDeriv = lotType === '期貨' || lotType === '選擇權';
+        const dir = String(lot.方向 || '做多/買方').trim();
+        const lotShort = lotType === '融券' || (lotDeriv && (dir.includes('空') || dir.includes('賣')));
+        if (c === 0) isShortOrder = lotShort;
+        const mult = lotDeriv ? (toNum(lot.合約乘數) || 1) : 1;
+
+        grossTwd += (lotShort ? (costAvg - price) : (price - costAvg)) * part * mult * lotFx;
+        if (lotDeriv) {
+          releasedCapTwd += lotShares > 0 ? (toNum(lot.占用保證金) || 0) * (part / lotShares) * lotFx : 0;
+        } else if (lotType === '融資') {
+          const ratio = toNum(lot['融資成數%']) !== null ? toNum(lot['融資成數%']) : 60;
+          releasedCapTwd += part * costAvg * lotFx * (1 - ratio / 100);
+        } else if (lotType === '融券') {
+          const ratio = toNum(lot['融券成數%']) !== null ? toNum(lot['融券成數%']) : 90;
+          releasedCapTwd += part * costAvg * lotFx * (ratio / 100);
+        } else {
+          releasedCapTwd += part * costAvg * lotFx;
+        }
+
+        const left = roundTo(lotShares - part, 4);
+        if (left <= 0.0001) {
+          toRemove.add(lot.ID);
+        } else {
+          if (lotDeriv && toNum(lot.占用保證金)) {
+            lot.占用保證金 = Math.round(toNum(lot.占用保證金) * (left / lotShares));
+          }
+          if (lotType === '現股' && toNum(lot.質押股數)) {
+            lot.質押股數 = Math.min(toNum(lot.質押股數), left);
+            lot.是否質押 = lot.質押股數 > 0;
+          }
+          lot.股數 = left;
+          lot.更新時間 = formatDateTimeNow();
+        }
+        rem = roundTo(rem - part, 4);
+      }
+      if (toRemove.size > 0) {
+        db.dashboard.holdings = db.dashboard.holdings.filter((h) => !toRemove.has(h.ID));
+      }
+
+      const realizedPnL = Math.round(grossTwd - fee);
+      const netProceeds = releasedCapTwd + realizedPnL;
+      adjustDemoRealized(realizedPnL);
+      adjustDemoCash(netProceeds);
+
+      db.dashboard.transactions.unshift({
+        ID: `T-DEMO-${Date.now().toString().slice(-6)}-${idx}`,
+        _rowIndex: db.dashboard.transactions.length + 2,
+        日期: tradeDate,
+        券商: broker,
+        市場: market,
+        代號: code,
+        名稱: name,
+        買賣別: isShortOrder ? '平倉/回補' : '賣出',
+        交易類型: tradeType,
+        股數: shares,
+        成交價: price,
+        手續費與稅: fee,
+        已實現損益: realizedPnL,
+        策略: strategy || (candidates[0] && candidates[0].採用策略) || '',
+        備註: '截圖批次匯入（賣出）',
+      });
+    });
   } else if (operation === 'deleteTransaction') {
     const idx = db.dashboard.transactions.findIndex((t) => t.ID === id || (rowIndex && t._rowIndex === Number(rowIndex)));
     if (idx === -1) throw new Error('找不到該交易紀錄');
@@ -4808,6 +5049,17 @@ function openSettingsModal() {
   applyTheme(state.uiTheme);
   document.getElementById('input-gas-url').value = getApiUrl();
   document.getElementById('input-default-warn-ratio').value = state.defaultWarnRatio || 150;
+  const geminiKeyInput = document.getElementById('input-gemini-api-key');
+  const geminiModelSelect = document.getElementById('input-gemini-model');
+  if (geminiKeyInput) {
+    geminiKeyInput.type = 'password';
+    geminiKeyInput.value = getGeminiApiKey();
+  }
+  if (geminiModelSelect) {
+    geminiModelSelect.value = getGeminiModel();
+  }
+  const toggleKeyBtn = document.getElementById('btn-toggle-gemini-key');
+  if (toggleKeyBtn) toggleKeyBtn.textContent = '顯示';
   document.getElementById('settings-test-status').classList.add('hidden');
   openModal('modal-settings');
 }
@@ -4881,6 +5133,7 @@ function openHoldingModal(holdingId = '') {
     .join('') || '<option value="無策略">無策略</option>';
 
   const fundingGroup = document.getElementById('holding-funding-mode-group');
+  const shortcutBar = document.getElementById('holding-screenshot-shortcut-bar');
   const buyRadio = document.getElementById('holding-funding-buy');
   const delBtn = document.getElementById('btn-delete-holding');
   if (!holdingId) {
@@ -4900,6 +5153,7 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-pledged-shares').value = '';
     if (buyRadio) buyRadio.checked = true;
     if (fundingGroup) fundingGroup.classList.remove('hidden');
+    if (shortcutBar) shortcutBar.classList.remove('hidden');
     delBtn.classList.add('hidden');
   } else {
     const h = (state.dashboard.holdings || []).find((item) => item.ID === holdingId);
@@ -4930,6 +5184,7 @@ function openHoldingModal(holdingId = '') {
     stratSelect.value = h.採用策略 || (strategies[0] && strategies[0].策略名稱) || '';
     document.getElementById('holding-smart-note').value = h.智慧單設定紀錄 || '';
     if (fundingGroup) fundingGroup.classList.add('hidden');
+    if (shortcutBar) shortcutBar.classList.add('hidden');
     delBtn.classList.remove('hidden');
   }
   toggleHoldingTradeFields();
@@ -6351,6 +6606,17 @@ function bindEvents() {
       localStorage.setItem(STORAGE_KEYS.DEFAULT_WARN_RATIO, String(warnVal));
     }
 
+    const geminiKeyEl = document.getElementById('input-gemini-api-key');
+    const geminiModelEl = document.getElementById('input-gemini-model');
+    if (geminiKeyEl) {
+      const kVal = geminiKeyEl.value.trim();
+      if (kVal) localStorage.setItem(STORAGE_KEYS.GEMINI_API_KEY, kVal);
+      else localStorage.removeItem(STORAGE_KEYS.GEMINI_API_KEY);
+    }
+    if (geminiModelEl && geminiModelEl.value) {
+      localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, geminiModelEl.value.trim());
+    }
+
     if (newUrl) localStorage.setItem(STORAGE_KEYS.API_URL, newUrl);
     else localStorage.removeItem(STORAGE_KEYS.API_URL);
 
@@ -6365,6 +6631,17 @@ function bindEvents() {
     if (state.activeTab === 'sectors') await loadSectorsSWR(true);
     showToast(newUrl ? '已儲存 Web App URL 並同步試算表' : '已儲存設定（展示模式）', 'ok');
   });
+
+  const toggleGeminiKeyBtn = document.getElementById('btn-toggle-gemini-key');
+  if (toggleGeminiKeyBtn) {
+    toggleGeminiKeyBtn.addEventListener('click', () => {
+      const inp = document.getElementById('input-gemini-api-key');
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      toggleGeminiKeyBtn.textContent = show ? '隱藏' : '顯示';
+    });
+  }
 
   document.getElementById('btn-clear-cache').addEventListener('click', () => {
     localStorage.removeItem(STORAGE_KEYS.CACHE_DASHBOARD);
@@ -6810,6 +7087,812 @@ function bindEvents() {
   });
 }
 
+// ============================ 📷 券商截圖 AI 自動辨識匯入 ============================
+
+function buildBrokerScreenshotPrompt() {
+  const today = formatDateToday();
+  return [
+    '你是台灣股市與美股券商 App 截圖結構化解析助手。請仔細辨識圖片中的所有交易或庫存明細，並嚴格只回傳純 JSON（不要加上 ```json 或任何 Markdown 標記、不要多餘解釋文字）。',
+    '',
+    '回傳格式可為純 JSON 陣列 [{...}]，或物件 {"detectedBroker":"偵測到的券商名稱","items":[{...}]}。',
+    '每筆物件必須包含以下欄位：',
+    '- "actionType": 字串，只能是 "buy" | "sell" | "initial_inventory" 其一。判斷規則：',
+    '  1. 若畫面顯示買進成交回報（如「買進/買入成交、成交價款、委託買進成交」）填 "buy"。',
+    '  2. 若畫面顯示賣出成交回報（如「賣出/平倉成交、交易稅、應收付金額」）填 "sell"。',
+    '  3. 若畫面屬於整頁庫存總覽（出現「庫存市值、未實現損益、成本均價、庫存張數/股數」，而非單日委託/成交回報）一律填 "initial_inventory"。',
+    '- "code": 標的代號純字串，務必保留前導零（例如 "0050"、"00878"、"2330"、"NVDA"）。',
+    '- "name": 標的簡稱（例如 "元大台灣50"、"台積電"）。',
+    '- "market": "TW" 或 "US"。',
+    '- "tradeType": 只能是 "現股" | "融資" | "融券" | "權證" | "期貨" | "選擇權"（無法判斷預設 "現股"）。',
+    '- "shares": 純數字總股數。若畫面顯示張數（例如 "2張" 或 "庫存 3 張"），務必換算為總股數（2000、3000）；零股或美股直接填數字。',
+    '- "price": 純數字單價。買入/賣出填「成交均價/成交單價」；庫存總覽畫面則填入「成本均價」（勿填現價）。',
+    '- "feeAndTax": 純數字，手續費與交易稅總和；若畫面未顯示則填 0。',
+    `- "tradeDate": 成交日期 "YYYY-MM-DD"；若畫面未顯示年份或日期則預設 "${today}"。`,
+    '- "detectedBroker": （選填）若截圖標題或水印出現券商名稱（如元大、永豐、凱基、富邦、國泰等）請填入，否則留空字串。',
+  ].join('\n');
+}
+
+function normalizeAiTradeActionType(rawAction) {
+  const s = String(rawAction || '').trim().toLowerCase();
+  if (s === 'sell' || s.includes('賣') || s.includes('平倉') || s.includes('回補')) return 'sell';
+  if (
+    s === 'initial_inventory' ||
+    s === 'initial' ||
+    s === 'inventory' ||
+    s.includes('庫存') ||
+    s.includes('期初')
+  ) {
+    return 'initial_inventory';
+  }
+  return 'buy';
+}
+
+function normalizeAiSharesValue(rawShares) {
+  if (typeof rawShares === 'number') {
+    return Number.isFinite(rawShares) ? Math.abs(rawShares) : 0;
+  }
+  const str = String(rawShares || '').replace(/,/g, '').trim();
+  if (!str) return 0;
+  const zhangMatch = str.match(/(-?\d+(?:\.\d+)?)\s*張/);
+  if (zhangMatch) {
+    return Math.abs(Number(zhangMatch[1]) * 1000);
+  }
+  const numMatch = str.match(/-?\d+(?:\.\d+)?/);
+  return numMatch ? Math.abs(Number(numMatch[0])) : 0;
+}
+
+function normalizeAiNumericValue(rawVal, fallback = 0) {
+  if (typeof rawVal === 'number') return Number.isFinite(rawVal) ? rawVal : fallback;
+  const cleaned = String(rawVal ?? '').replace(/[,$NTnt\s元]/g, '').trim();
+  if (!cleaned) return fallback;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function lookupStockNameFromCode(code, market) {
+  if (isUSMarket(market)) return '';
+  const sym = String(code || '').trim().toUpperCase();
+  const list = (state.dashboard && state.dashboard.stockLookup) || [];
+  const hit = list.find((s) => String(s.code || '').trim().toUpperCase() === sym);
+  return hit ? String(hit.name || '').trim() : '';
+}
+
+function parseAiTradeJsonResponse(rawText) {
+  let parsed = rawText;
+  if (typeof rawText === 'string') {
+    let cleaned = rawText.trim();
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    if (!cleaned.startsWith('[') && !cleaned.startsWith('{')) {
+      const firstArr = cleaned.indexOf('[');
+      const lastArr = cleaned.lastIndexOf(']');
+      const firstObj = cleaned.indexOf('{');
+      const lastObj = cleaned.lastIndexOf('}');
+      if (firstArr !== -1 && lastArr > firstArr && (firstObj === -1 || firstArr < firstObj)) {
+        cleaned = cleaned.slice(firstArr, lastArr + 1);
+      } else if (firstObj !== -1 && lastObj > firstObj) {
+        cleaned = cleaned.slice(firstObj, lastObj + 1);
+      }
+    }
+    parsed = JSON.parse(cleaned);
+  }
+
+  let detectedBroker = '';
+  let rawItems = [];
+  if (Array.isArray(parsed)) {
+    rawItems = parsed;
+  } else if (parsed && typeof parsed === 'object') {
+    detectedBroker = String(parsed.detectedBroker || parsed.broker || parsed.account || '').trim();
+    if (Array.isArray(parsed.items)) rawItems = parsed.items;
+    else if (Array.isArray(parsed.trades)) rawItems = parsed.trades;
+    else if (Array.isArray(parsed.data)) rawItems = parsed.data;
+    else if (parsed.code || parsed.symbol) rawItems = [parsed];
+  }
+
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw new Error('JSON 內沒有找到任何可匯入的交易或庫存明細');
+  }
+
+  const validTradeTypes = ['現股', '融資', '融券', '權證', '期貨', '選擇權'];
+  const defaultStrat = (state.dashboard && state.dashboard.strategies && state.dashboard.strategies[0] && state.dashboard.strategies[0].策略名稱) || '';
+
+  const items = rawItems.map((row) => {
+    const item = row && typeof row === 'object' ? row : {};
+    if (!detectedBroker) {
+      detectedBroker = String(item.detectedBroker || item.broker || item.account || '').trim();
+    }
+    const rawCode = String(item.code ?? item.symbol ?? '').trim().toUpperCase();
+    const inferredMarket = item.market
+      ? (isUSMarket(item.market) ? 'US' : 'TW')
+      : (/^[A-Z][A-Z0-9.-]*$/.test(rawCode) ? 'US' : 'TW');
+    const code = rawCode;
+    const rawType = String(item.tradeType || '現股').trim();
+    const tradeType = validTradeTypes.includes(rawType) ? rawType : '現股';
+    const rawName = String(item.name || '').trim();
+    const name = rawName || lookupStockNameFromCode(code, inferredMarket) || code;
+    const shares = normalizeAiSharesValue(item.shares);
+    const price = Math.max(0, normalizeAiNumericValue(item.price, 0));
+    const feeAndTax = Math.max(0, Math.round(normalizeAiNumericValue(item.feeAndTax ?? item.fee, 0)));
+    const rawDate = String(item.tradeDate || item.date || '').trim().replace(/\//g, '-').slice(0, 10);
+    const tradeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : formatDateToday();
+    const strategy = String(item.strategy || '').trim() || defaultStrat;
+
+    return {
+      actionType: normalizeAiTradeActionType(item.actionType || item.action),
+      market: inferredMarket,
+      code,
+      name,
+      tradeType,
+      shares,
+      price,
+      feeAndTax,
+      tradeDate,
+      strategy,
+    };
+  });
+
+  return { detectedBroker, items };
+}
+
+function matchBrokerAccountFromHint(hint, accounts) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  const rawHint = String(hint || '').trim();
+  if (!rawHint || list.length === 0) return list[0] || '';
+
+  const lowerHint = rawHint.toLowerCase();
+  const exact = list.find((a) => a.toLowerCase() === lowerHint || lowerHint.includes(a.toLowerCase()) || a.toLowerCase().includes(lowerHint));
+  if (exact) return exact;
+
+  const brandKeywords = [
+    '元大', '永豐', '凱基', '富邦', '國泰', '中信', '中國信託', '群益', '玉山',
+    '台新', '華南', '合庫', '第一', '兆豐', '新光', '口袋', '國票', '統一',
+    '康和', '元富', '日盛', '聯邦', 'firstrade', 'schwab', '嘉信', 'ib', '盈透',
+  ];
+  for (let i = 0; i < brandKeywords.length; i++) {
+    const kw = brandKeywords[i];
+    if (lowerHint.includes(kw)) {
+      const hit = list.find((a) => a.toLowerCase().includes(kw));
+      if (hit) return hit;
+    }
+  }
+  return list[0] || '';
+}
+
+function compressImageToJpegBase64(file, maxWidth = 1200, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      try {
+        const origW = img.naturalWidth || img.width || maxWidth;
+        const origH = img.naturalHeight || img.height || maxWidth;
+        const scale = origW > maxWidth ? maxWidth / origW : 1;
+        const targetW = Math.max(1, Math.round(origW * scale));
+        const targetH = Math.max(1, Math.round(origH * scale));
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const base64 = dataUrl.split(',')[1] || '';
+        resolve({ mimeType: 'image/jpeg', data: base64 });
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error(`無法讀取圖片「${file.name}」`));
+    };
+    img.src = objectUrl;
+  });
+}
+
+async function callGeminiVisionForScreenshots(files, apiKey, model) {
+  if (!apiKey) throw new Error('請先至設定頁輸入 Gemini API Key，或切換為「免 API 模式」');
+  if (!files || files.length === 0) throw new Error('請先選擇至少一張券商截圖');
+
+  let encodedParts = [];
+  try {
+    encodedParts = await Promise.all(files.map((f) => compressImageToJpegBase64(f, 1200, 0.82)));
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const parts = [{ text: buildBrokerScreenshotPrompt() }];
+    encodedParts.forEach((imgPart) => {
+      parts.push({
+        inline_data: {
+          mime_type: imgPart.mimeType,
+          data: imgPart.data,
+        },
+      });
+    });
+
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    const rawBody = await resp.text();
+    let json = null;
+    try {
+      json = JSON.parse(rawBody);
+    } catch (_) {
+      json = null;
+    }
+
+    if (!resp.ok) {
+      const apiMsg = (json && json.error && json.error.message) || rawBody.slice(0, 120) || `HTTP ${resp.status}`;
+      throw new Error(`Gemini API 錯誤 (${resp.status})：${apiMsg}`);
+    }
+
+    const candidateText = json
+      && json.candidates
+      && json.candidates[0]
+      && json.candidates[0].content
+      && Array.isArray(json.candidates[0].content.parts)
+      ? json.candidates[0].content.parts.map((p) => p.text || '').join('\n')
+      : '';
+
+    if (!candidateText.trim()) {
+      throw new Error('Gemini 未回傳有效辨識內容，請改用更清晰的截圖或切換不同模型');
+    }
+    return parseAiTradeJsonResponse(candidateText);
+  } finally {
+    // 辨識完成後立即釋放壓縮後 Base64 記憶體，絕不保留任何圖片內容
+    encodedParts.forEach((p) => { p.data = ''; });
+    encodedParts = [];
+  }
+}
+
+function setScreenshotStatusBanner(text = '', type = '') {
+  const banner = document.getElementById('screenshot-status-banner');
+  if (!banner) return;
+  if (!text) {
+    banner.classList.add('hidden');
+    banner.textContent = '';
+    banner.className = 'status-banner hidden';
+    return;
+  }
+  banner.textContent = text;
+  banner.className = `status-banner ${type === 'err' ? 'is-err' : type === 'warn' ? 'is-warn' : 'is-ok'}`;
+  banner.classList.remove('hidden');
+}
+
+function getInvestmentAccountsForImport() {
+  const allAccounts = getUserAccountsList();
+  const investOnly = (state.dashboard.funds || [])
+    .filter((f) => {
+      const name = String(f.券商 || '').trim();
+      const accType = String(f.帳戶類型 || '證券戶').trim();
+      return name && accType !== '銀行活存/外幣' && accType !== '貸款/負債';
+    })
+    .map((f) => String(f.券商 || '').trim());
+  const deduped = Array.from(new Set(investOnly));
+  return deduped.length > 0 ? deduped : allAccounts;
+}
+
+function populateScreenshotTargetBrokerSelect(preferredHint = '') {
+  const select = document.getElementById('screenshot-target-broker');
+  const hintBadge = document.getElementById('screenshot-broker-hint');
+  if (!select) return;
+  const accounts = getInvestmentAccountsForImport();
+  select.innerHTML = accounts
+    .map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`)
+    .join('');
+
+  if (preferredHint) {
+    const matched = matchBrokerAccountFromHint(preferredHint, accounts);
+    if (matched) select.value = matched;
+    if (hintBadge) {
+      hintBadge.textContent = `偵測券商：${preferredHint}`;
+      hintBadge.classList.remove('hidden');
+    }
+  } else if (hintBadge) {
+    hintBadge.classList.add('hidden');
+  }
+}
+
+function switchScreenshotImportMode(mode) {
+  const nextMode = mode === 'manual' ? 'manual' : 'ai';
+  state.screenshotImport.mode = nextMode;
+  const btnAi = document.getElementById('btn-import-mode-ai');
+  const btnManual = document.getElementById('btn-import-mode-manual');
+  const aiPanel = document.getElementById('screenshot-ai-panel');
+  const manualPanel = document.getElementById('screenshot-manual-panel');
+
+  if (btnAi) btnAi.classList.toggle('active', nextMode === 'ai');
+  if (btnManual) btnManual.classList.toggle('active', nextMode === 'manual');
+  if (aiPanel) aiPanel.classList.toggle('hidden', nextMode !== 'ai');
+  if (manualPanel) manualPanel.classList.toggle('hidden', nextMode !== 'manual');
+}
+
+function renderScreenshotApiKeyNotice() {
+  const notice = document.getElementById('screenshot-apikey-notice');
+  if (!notice) return;
+  const hasKey = Boolean(getGeminiApiKey());
+  if (hasKey) {
+    notice.classList.add('hidden');
+    notice.innerHTML = '';
+    return;
+  }
+  notice.classList.remove('hidden');
+  notice.innerHTML = `
+    尚未設定 Gemini API Key，無法直接呼叫 AI 辨識。您可以
+    <button type="button" class="btn btn-secondary btn-sm" id="btn-notice-open-settings" style="margin:0 4px;">前往設定 API Key</button>
+    或使用
+    <button type="button" class="btn btn-secondary btn-sm" id="btn-notice-switch-manual" style="margin-left:4px;">免 API 複製提示詞貼回 JSON</button>
+  `;
+}
+
+function renderScreenshotFilesList() {
+  const files = state.screenshotImport.files || [];
+  const listEl = document.getElementById('screenshot-files-list');
+  const runBtn = document.getElementById('btn-run-gemini-ocr');
+  const clearBtn = document.getElementById('btn-clear-screenshot-files');
+
+  if (listEl) {
+    if (files.length === 0) {
+      listEl.classList.add('hidden');
+      listEl.innerHTML = '';
+    } else {
+      listEl.classList.remove('hidden');
+      listEl.innerHTML = files
+        .map((f, idx) => `
+          <span class="screenshot-file-chip">
+            <span>🖼️ ${escapeHtml(f.name)}</span>
+            <button type="button" class="modal-close" style="font-size:12px;" data-remove-screenshot-file="${idx}" aria-label="移除圖片">✕</button>
+          </span>
+        `)
+        .join('');
+    }
+  }
+  if (runBtn) {
+    runBtn.disabled = files.length === 0 || state.screenshotImport.isRecognizing;
+    runBtn.textContent = state.screenshotImport.isRecognizing
+      ? `辨識處理中 (${getGeminiModel()})...`
+      : `✨ 開始 AI 辨識 (${files.length} 張)`;
+  }
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', files.length === 0 || state.screenshotImport.isRecognizing);
+  }
+}
+
+function updateScreenshotReviewSummary() {
+  const summaryEl = document.getElementById('screenshot-review-summary');
+  const confirmBtn = document.getElementById('btn-confirm-screenshot-import');
+  const rows = state.screenshotImport.rows || [];
+  const usdTwd = getUsdTwdRate();
+
+  let buyTotalTwd = 0;
+  let sellTotalTwd = 0;
+  let initTotalTwd = 0;
+  let buyCnt = 0;
+  let sellCnt = 0;
+  let initCnt = 0;
+
+  rows.forEach((r) => {
+    const fx = isUSMarket(r.market) ? usdTwd : 1;
+    const gross = Math.abs(toNum(r.shares) || 0) * (toNum(r.price) || 0) * fx;
+    const fee = Math.max(0, toNum(r.feeAndTax) || 0);
+    if (r.actionType === 'sell') {
+      sellCnt++;
+      sellTotalTwd += Math.max(0, gross - fee);
+    } else if (r.actionType === 'initial_inventory') {
+      initCnt++;
+      initTotalTwd += gross;
+    } else {
+      buyCnt++;
+      buyTotalTwd += gross + fee;
+    }
+  });
+
+  if (summaryEl) {
+    if (rows.length === 0) {
+      summaryEl.innerHTML = '<span>請上傳截圖辨識，或點「＋ 手動加一列」新增明細後確認匯入</span>';
+    } else {
+      summaryEl.innerHTML = `
+        <span>共 <strong>${rows.length}</strong> 筆明細</span>
+        ${buyCnt > 0 ? `<span>買進 ${buyCnt} 筆預估扣款：<strong class="num text-danger">-${formatCurrencyTwd(buyTotalTwd)}</strong></span>` : ''}
+        ${sellCnt > 0 ? `<span>賣出 ${sellCnt} 筆預估回收：<strong class="num text-up">+${formatCurrencyTwd(sellTotalTwd)}</strong></span>` : ''}
+        ${initCnt > 0 ? `<span>期初庫存 ${initCnt} 筆（不扣現金）：<strong class="num">${formatCurrencyTwd(initTotalTwd)}</strong></span>` : ''}
+      `;
+    }
+  }
+  if (confirmBtn) {
+    confirmBtn.disabled = rows.length === 0 || state.screenshotImport.isSubmitting;
+    confirmBtn.textContent = state.screenshotImport.isSubmitting ? '批次匯入中...' : `確認全部匯入 (${rows.length})`;
+  }
+}
+
+function renderScreenshotReviewTable() {
+  const container = document.getElementById('screenshot-review-rows');
+  if (!container) return;
+  const rows = state.screenshotImport.rows || [];
+  const strategies = (state.dashboard && state.dashboard.strategies) || [];
+  const strategyOptions = ['<option value="">（不指定）</option>']
+    .concat(strategies.map((s) => `<option value="${escapeHtml(s.策略名稱)}">${escapeHtml(s.策略名稱)}</option>`));
+
+  if (rows.length === 0) {
+    container.innerHTML = '<div class="empty-state" style="padding:16px;">尚未載入辨識明細；上傳截圖執行辨識或貼上 JSON 後，所有可編輯列會顯示於此處。</div>';
+    updateScreenshotReviewSummary();
+    return;
+  }
+
+  container.innerHTML = rows
+    .map((r, idx) => {
+      const actionBadgeCls = r.actionType === 'sell'
+        ? 'badge-short'
+        : r.actionType === 'initial_inventory'
+          ? 'badge-holding'
+          : 'badge-margin';
+      const actionTitle = r.actionType === 'sell'
+        ? '賣出成交'
+        : r.actionType === 'initial_inventory'
+          ? '期初庫存（不扣現金）'
+          : '新買進（扣現金）';
+
+      return `
+        <div class="screenshot-review-card" data-review-row-idx="${idx}">
+          <div class="screenshot-review-card-head">
+            <span class="badge ${actionBadgeCls}">#${idx + 1} ${actionTitle}</span>
+            <button type="button" class="btn btn-danger btn-sm" data-delete-review-row="${idx}">刪除誤判列</button>
+          </div>
+          <div class="screenshot-review-grid">
+            <div class="form-group">
+              <label>動作類型</label>
+              <select class="input-control" data-review-field="actionType" data-idx="${idx}">
+                <option value="buy" ${r.actionType === 'buy' ? 'selected' : ''}>新買進（扣現金）</option>
+                <option value="sell" ${r.actionType === 'sell' ? 'selected' : ''}>賣出（扣庫存加現金）</option>
+                <option value="initial_inventory" ${r.actionType === 'initial_inventory' ? 'selected' : ''}>期初庫存（不扣現金）</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>市場 / 交易別</label>
+              <div style="display:flex;gap:4px;">
+                <select class="input-control" style="flex:0 0 64px;" data-review-field="market" data-idx="${idx}">
+                  <option value="TW" ${r.market === 'TW' ? 'selected' : ''}>TW</option>
+                  <option value="US" ${r.market === 'US' ? 'selected' : ''}>US</option>
+                </select>
+                <select class="input-control" style="flex:1;" data-review-field="tradeType" data-idx="${idx}">
+                  ${['現股', '融資', '融券', '權證', '期貨', '選擇權'].map((t) => `<option value="${t}" ${r.tradeType === t ? 'selected' : ''}>${t}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>標的代號 *</label>
+              <input type="text" class="input-control num" value="${escapeHtml(r.code)}" data-review-field="code" data-idx="${idx}" placeholder="0050" />
+            </div>
+            <div class="form-group">
+              <label>標的名稱</label>
+              <input type="text" class="input-control" value="${escapeHtml(r.name)}" data-review-field="name" data-idx="${idx}" placeholder="元大台灣50" />
+            </div>
+            <div class="form-group">
+              <label>總股數 *</label>
+              <input type="number" step="any" min="0" class="input-control num" value="${r.shares}" data-review-field="shares" data-idx="${idx}" />
+            </div>
+            <div class="form-group">
+              <label>成交／成本單價 *</label>
+              <input type="number" step="any" min="0" class="input-control num" value="${r.price}" data-review-field="price" data-idx="${idx}" />
+            </div>
+            <div class="form-group">
+              <label>手續費＋交易稅</label>
+              <input type="number" step="any" min="0" class="input-control num" value="${r.feeAndTax}" data-review-field="feeAndTax" data-idx="${idx}" />
+            </div>
+            <div class="form-group">
+              <label>成交日期 / 策略</label>
+              <div style="display:flex;gap:4px;">
+                <input type="date" class="input-control" style="flex:1;min-width:105px;" value="${escapeHtml(r.tradeDate)}" data-review-field="tradeDate" data-idx="${idx}" />
+                <select class="input-control" style="flex:1;" data-review-field="strategy" data-idx="${idx}">
+                  ${strategyOptions.join('')}
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  // 套用策略初始選取值
+  rows.forEach((r, idx) => {
+    const sel = container.querySelector(`select[data-review-field="strategy"][data-idx="${idx}"]`);
+    if (sel) sel.value = r.strategy || '';
+  });
+
+  updateScreenshotReviewSummary();
+}
+
+function clearScreenshotTransientState() {
+  state.screenshotImport.files = [];
+  state.screenshotImport.rows = [];
+  state.screenshotImport.detectedBroker = '';
+  state.screenshotImport.isRecognizing = false;
+  state.screenshotImport.isSubmitting = false;
+  const fileInput = document.getElementById('screenshot-file-input');
+  if (fileInput) fileInput.value = '';
+  const manualJsonEl = document.getElementById('screenshot-manual-json');
+  if (manualJsonEl) manualJsonEl.value = '';
+}
+
+function openScreenshotImportModal(sourceHint = '') {
+  if (!ensureAccountExistsOrPrompt()) return;
+  if (sourceHint === 'holding') closeModal('modal-holding');
+  if (sourceHint === 'sell') closeModal('modal-sell');
+
+  clearScreenshotTransientState();
+  setScreenshotStatusBanner('');
+  switchScreenshotImportMode('ai');
+  renderScreenshotApiKeyNotice();
+  renderScreenshotFilesList();
+  populateScreenshotTargetBrokerSelect('');
+  renderScreenshotReviewTable();
+  openModal('modal-screenshot-import');
+}
+
+async function handleConfirmScreenshotImport() {
+  const broker = String(document.getElementById('screenshot-target-broker').value || '').trim();
+  const rows = state.screenshotImport.rows || [];
+  if (!broker) {
+    setScreenshotStatusBanner('請先選擇要匯入的目標券商／帳戶。', 'err');
+    return;
+  }
+  if (rows.length === 0) {
+    setScreenshotStatusBanner('核對清單為空，請先辨識或加入至少一筆明細。', 'err');
+    return;
+  }
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!String(r.code || '').trim() || !(toNum(r.shares) > 0) || !(toNum(r.price) > 0)) {
+      setScreenshotStatusBanner(`第 ${i + 1} 列缺少有效代號、股數或單價，請先修正或刪除誤判列。`, 'err');
+      return;
+    }
+  }
+
+  state.screenshotImport.isSubmitting = true;
+  updateScreenshotReviewSummary();
+  setScreenshotStatusBanner('');
+
+  try {
+    const res = await apiPost({
+      operation: 'batchImportTrades',
+      broker,
+      items: rows,
+    });
+    clearScreenshotTransientState();
+    closeModal('modal-screenshot-import');
+    await loadDashboardSWR(true);
+    const r = (res && res.result) || {};
+    const countMsg = r.totalImported ? `已匯入 ${r.totalImported} 筆` : `已匯入 ${rows.length} 筆`;
+    showToast(`${countMsg}至「${broker}」✅`, 'ok');
+  } catch (err) {
+    setScreenshotStatusBanner(`批次匯入失敗：${err.message}`, 'err');
+    showToast(`批次匯入失敗：${err.message}`, 'err');
+  } finally {
+    state.screenshotImport.isSubmitting = false;
+    updateScreenshotReviewSummary();
+  }
+}
+
+function bindScreenshotImportEvents() {
+  document.addEventListener('click', (e) => {
+    const openBtn = e.target.closest('[data-open-screenshot-import]');
+    if (openBtn) {
+      openScreenshotImportModal(openBtn.dataset.openScreenshotImport || '');
+    }
+  });
+
+  const modal = document.getElementById('modal-screenshot-import');
+  if (!modal) return;
+
+  const fileInput = document.getElementById('screenshot-file-input');
+  const dropzone = document.getElementById('screenshot-dropzone');
+
+  const appendSelectedFiles = (fileList) => {
+    const incoming = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+    if (incoming.length === 0) {
+      showToast('請選擇圖片檔案（JPG / PNG / WebP 等）', 'warn');
+      return;
+    }
+    state.screenshotImport.files = state.screenshotImport.files.concat(incoming);
+    renderScreenshotFilesList();
+    setScreenshotStatusBanner('');
+  };
+
+  if (dropzone && fileInput) {
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-dragover');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-dragover');
+      appendSelectedFiles(e.dataTransfer && e.dataTransfer.files);
+    });
+    fileInput.addEventListener('change', (e) => {
+      appendSelectedFiles(e.target.files);
+      e.target.value = '';
+    });
+  }
+
+  modal.addEventListener('click', async (e) => {
+    const modeBtn = e.target.closest('[data-import-mode]');
+    if (modeBtn) {
+      switchScreenshotImportMode(modeBtn.dataset.importMode);
+      return;
+    }
+
+    if (e.target.closest('#btn-notice-open-settings')) {
+      closeModal('modal-screenshot-import');
+      openSettingsModal();
+      return;
+    }
+
+    if (e.target.closest('#btn-notice-switch-manual')) {
+      switchScreenshotImportMode('manual');
+      return;
+    }
+
+    const rmFileBtn = e.target.closest('[data-remove-screenshot-file]');
+    if (rmFileBtn) {
+      const idx = Number(rmFileBtn.dataset.removeScreenshotFile);
+      state.screenshotImport.files.splice(idx, 1);
+      renderScreenshotFilesList();
+      return;
+    }
+
+    if (e.target.closest('#btn-clear-screenshot-files')) {
+      state.screenshotImport.files = [];
+      renderScreenshotFilesList();
+      return;
+    }
+
+    if (e.target.closest('#btn-run-gemini-ocr')) {
+      const files = state.screenshotImport.files || [];
+      const apiKey = getGeminiApiKey();
+      const model = getGeminiModel();
+      state.screenshotImport.isRecognizing = true;
+      renderScreenshotFilesList();
+      setScreenshotStatusBanner(`正在壓縮圖片並呼叫 ${model} 解析中...`, 'ok');
+
+      try {
+        const parsed = await callGeminiVisionForScreenshots(files, apiKey, model);
+        state.screenshotImport.rows = parsed.items;
+        state.screenshotImport.detectedBroker = parsed.detectedBroker || '';
+        state.screenshotImport.files = [];
+        if (parsed.detectedBroker) {
+          populateScreenshotTargetBrokerSelect(parsed.detectedBroker);
+        }
+        renderScreenshotReviewTable();
+        setScreenshotStatusBanner(`✅ 成功辨識 ${parsed.items.length} 筆明細！請核對下方欄位後點擊「確認全部匯入」。`, 'ok');
+      } catch (err) {
+        setScreenshotStatusBanner(`AI 辨識失敗：${err.message}`, 'err');
+      } finally {
+        state.screenshotImport.isRecognizing = false;
+        renderScreenshotFilesList();
+      }
+      return;
+    }
+
+    if (e.target.closest('#btn-copy-ai-prompt')) {
+      const promptText = buildBrokerScreenshotPrompt();
+      try {
+        await navigator.clipboard.writeText(promptText);
+        showToast('已複製券商截圖 AI 解析提示詞 ✅', 'ok');
+      } catch (_) {
+        showToast('無法存取剪貼簿，請手動授權剪貼簿權限', 'warn');
+      }
+      return;
+    }
+
+    if (e.target.closest('#btn-parse-manual-json')) {
+      const rawJson = (document.getElementById('screenshot-manual-json').value || '').trim();
+      if (!rawJson) {
+        setScreenshotStatusBanner('請先貼上 AI 回傳的 JSON 陣列內容。', 'warn');
+        return;
+      }
+      try {
+        const parsed = parseAiTradeJsonResponse(rawJson);
+        state.screenshotImport.rows = parsed.items;
+        state.screenshotImport.detectedBroker = parsed.detectedBroker || '';
+        if (parsed.detectedBroker) {
+          populateScreenshotTargetBrokerSelect(parsed.detectedBroker);
+        }
+        renderScreenshotReviewTable();
+        setScreenshotStatusBanner(`✅ 已載入 ${parsed.items.length} 筆明細至核對清單，請確認後匯入。`, 'ok');
+      } catch (err) {
+        setScreenshotStatusBanner(`JSON 解析失敗：${err.message}`, 'err');
+      }
+      return;
+    }
+
+    if (e.target.closest('#btn-add-review-row')) {
+      const defaultStrat = (state.dashboard && state.dashboard.strategies && state.dashboard.strategies[0] && state.dashboard.strategies[0].策略名稱) || '';
+      state.screenshotImport.rows.push({
+        actionType: 'buy',
+        market: 'TW',
+        code: '',
+        name: '',
+        tradeType: '現股',
+        shares: 1000,
+        price: 0,
+        feeAndTax: 0,
+        tradeDate: formatDateToday(),
+        strategy: defaultStrat,
+      });
+      renderScreenshotReviewTable();
+      return;
+    }
+
+    const delRowBtn = e.target.closest('[data-delete-review-row]');
+    if (delRowBtn) {
+      const idx = Number(delRowBtn.dataset.deleteReviewRow);
+      state.screenshotImport.rows.splice(idx, 1);
+      renderScreenshotReviewTable();
+      return;
+    }
+
+    if (e.target.closest('#btn-confirm-screenshot-import')) {
+      handleConfirmScreenshotImport();
+    }
+  });
+
+  const reviewRowsEl = document.getElementById('screenshot-review-rows');
+  if (reviewRowsEl) {
+    const syncReviewField = (e) => {
+      const el = e.target;
+      const field = el && el.dataset && el.dataset.reviewField;
+      const idx = el && el.dataset && Number(el.dataset.idx);
+      if (!field || !Number.isInteger(idx) || !state.screenshotImport.rows[idx]) return;
+
+      const row = state.screenshotImport.rows[idx];
+      if (field === 'shares' || field === 'price' || field === 'feeAndTax') {
+        row[field] = Math.max(0, toNum(el.value) || 0);
+        updateScreenshotReviewSummary();
+      } else if (field === 'code') {
+        row.code = String(el.value || '').trim().toUpperCase();
+        if (!row.name && row.code) {
+          const autoName = lookupStockNameFromCode(row.code, row.market);
+          if (autoName) {
+            row.name = autoName;
+            const nameInput = reviewRowsEl.querySelector(`input[data-review-field="name"][data-idx="${idx}"]`);
+            if (nameInput) nameInput.value = autoName;
+          }
+        }
+      } else if (field === 'actionType') {
+        row.actionType = el.value;
+        renderScreenshotReviewTable();
+      } else {
+        row[field] = el.value;
+        updateScreenshotReviewSummary();
+      }
+    };
+
+    reviewRowsEl.addEventListener('input', syncReviewField);
+    reviewRowsEl.addEventListener('change', syncReviewField);
+  }
+}
+
 // ============================ 工具函式 ============================
 
 function isUSMarket(val) {
@@ -6986,6 +8069,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   applyTheme(state.uiTheme);
   bindEvents();
+  bindScreenshotImportEvents();
   updatePrivacyToggleUI();
   updateHeaderMeta();
   loadDashboardSWR(true);

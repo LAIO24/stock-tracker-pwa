@@ -3199,3 +3199,202 @@ textarea.input-control {
   gap: 6px;
   font-size: 11.5px;
 }
+
+/* 📷 券商截圖 AI 自動辨識匯入 */
+.portfolio-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-accent-import {
+  background: linear-gradient(135deg, #0284c7 0%, #6366f1 100%);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 3px 12px rgba(2, 132, 199, 0.28);
+}
+
+.btn-accent-import:hover {
+  filter: brightness(1.08);
+}
+
+.shortcut-import-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 11px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px dashed rgba(56, 189, 248, 0.38);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.settings-divider-section {
+  margin-top: 12px;
+  margin-bottom: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.input-with-addon {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.input-with-addon .input-control {
+  flex: 1;
+}
+
+.screenshot-dropzone {
+  border: 2px dashed var(--border-strong, rgba(56, 189, 248, 0.4));
+  border-radius: 12px;
+  padding: 18px 14px;
+  text-align: center;
+  cursor: pointer;
+  background: rgba(56, 189, 248, 0.05);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.screenshot-dropzone:hover,
+.screenshot-dropzone.is-dragover {
+  border-color: var(--accent, #38bdf8);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.screenshot-dropzone-icon {
+  font-size: 26px;
+  line-height: 1.1;
+}
+
+.screenshot-dropzone-title {
+  margin-top: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.screenshot-dropzone-sub {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.screenshot-file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.screenshot-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}
+
+.screenshot-ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.screenshot-manual-box {
+  padding: 12px;
+  border-radius: 11px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+
+.screenshot-manual-step {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 7px;
+  line-height: 1.45;
+}
+
+.screenshot-review-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.screenshot-review-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.screenshot-review-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.screenshot-review-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.screenshot-review-card {
+  padding: 10px 11px;
+  border-radius: 11px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+
+.screenshot-review-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.screenshot-review-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.screenshot-review-grid .form-group {
+  margin-bottom: 0;
+}
+
+.screenshot-review-grid label {
+  font-size: 10.5px;
+  margin-bottom: 3px;
+}
+
+.screenshot-review-grid .input-control {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .screenshot-review-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

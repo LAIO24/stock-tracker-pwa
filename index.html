@@ -111,7 +111,10 @@
             <h2 class="card-title">全資產帳戶總管</h2>
             <p class="card-subtitle">先建立券商／保證金／活存／貸款帳戶，再新增持股與記錄流水</p>
           </div>
-          <button id="btn-add-fund" type="button" class="btn btn-primary btn-sm">+ 新增帳戶</button>
+          <div class="portfolio-hero-actions">
+            <button id="btn-open-screenshot-import" type="button" class="btn btn-accent-import btn-sm" data-open-screenshot-import="portfolio">📷 截圖辨識記帳 / 匯入</button>
+            <button id="btn-add-fund" type="button" class="btn btn-primary btn-sm">+ 新增帳戶</button>
+          </div>
         </div>
         <div id="funds-summary-strip" class="summary-strip"></div>
         <div id="funds-list" class="funds-grid"></div>
@@ -513,6 +516,24 @@
           <input id="input-default-warn-ratio" type="number" step="1" min="100" max="300" class="input-control" value="150" />
           <p class="form-hint">融資與質押維持率低於此水位時將標示紅橘警告，並於總覽頁發出提醒。</p>
         </div>
+        <div class="settings-divider-section">
+          <div class="form-group">
+            <label for="input-gemini-api-key">Gemini 視覺辨識 API Key（券商截圖記帳）</label>
+            <div class="input-with-addon">
+              <input id="input-gemini-api-key" type="password" autocomplete="off" class="input-control" placeholder="AIza...（僅存於本機瀏覽器 localStorage）" />
+              <button id="btn-toggle-gemini-key" type="button" class="btn btn-secondary btn-sm" title="顯示或隱藏 API Key">顯示</button>
+            </div>
+            <p class="form-hint">僅儲存於此瀏覽器 <code>localStorage</code>，絕不寫入程式碼或試算表；未填寫亦可使用「免 API 複製提示詞貼回 JSON」模式。</p>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="input-gemini-model">Gemini 視覺辨識模型</label>
+            <select id="input-gemini-model" class="input-control">
+              <option value="gemini-3.8-flash">gemini-3.8-flash（預設・最新快速視覺模型）</option>
+              <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+              <option value="gemini-2.5-flash">gemini-2.5-flash（備援相容模型）</option>
+            </select>
+          </div>
+        </div>
         <div id="settings-test-status" class="status-banner hidden"></div>
         <div class="modal-utility-actions">
           <button id="btn-test-connection" type="button" class="btn btn-secondary btn-sm">測試連線</button>
@@ -555,6 +576,11 @@
       <form id="form-holding" class="modal-body" autocomplete="off">
         <input id="holding-id" type="hidden" />
         <input id="holding-row-index" type="hidden" />
+
+        <div id="holding-screenshot-shortcut-bar" class="shortcut-import-bar">
+          <span>懶得手動輸入買進或庫存？</span>
+          <button id="btn-holding-shortcut-screenshot" type="button" class="btn btn-accent-import btn-sm" data-open-screenshot-import="holding">📷 截圖 AI 自動辨識匯入</button>
+        </div>
 
         <div class="form-grid-2">
           <div class="form-group">
@@ -816,6 +842,11 @@
       <form id="form-sell" class="modal-body">
         <input id="sell-holding-id" type="hidden" />
         <input id="sell-holding-row-index" type="hidden" />
+
+        <div class="shortcut-import-bar">
+          <span>要一次對多筆賣出成交單？</span>
+          <button id="btn-sell-shortcut-screenshot" type="button" class="btn btn-accent-import btn-sm" data-open-screenshot-import="sell">📷 截圖 AI 辨識賣出</button>
+        </div>
 
         <div id="sell-holding-summary" class="status-banner is-ok" style="margin-bottom:12px;"></div>
 
@@ -1269,6 +1300,78 @@
       <div id="leverage-help-body" class="modal-body"></div>
       <div class="modal-footer">
         <button type="button" class="btn btn-primary" data-close-modal="modal-leverage-help">我知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 14：📷 券商截圖 AI 自動辨識匯入 ==================== -->
+  <div id="modal-screenshot-import" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-screenshot-import-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="modal-screenshot-import-title" class="modal-title">📷 券商截圖 AI 自動辨識匯入</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-screenshot-import" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="segmented-row" style="margin-bottom:10px;">
+          <button id="btn-import-mode-ai" type="button" class="seg-btn active" data-import-mode="ai">📷 AI 截圖自動辨識</button>
+          <button id="btn-import-mode-manual" type="button" class="seg-btn" data-import-mode="manual">📋 免 API 模式（貼回 JSON）</button>
+        </div>
+
+        <div id="screenshot-status-banner" class="status-banner hidden" style="margin-bottom:10px;"></div>
+
+        <!-- 模式 A：Gemini 視覺 API 辨識 -->
+        <div id="screenshot-ai-panel">
+          <div id="screenshot-apikey-notice" class="status-banner is-warn hidden" style="margin-bottom:10px;"></div>
+          <input id="screenshot-file-input" type="file" accept="image/*" multiple class="hidden" />
+          <div id="screenshot-dropzone" class="screenshot-dropzone" role="button" tabindex="0">
+            <div class="screenshot-dropzone-icon">🖼️</div>
+            <div class="screenshot-dropzone-title">點擊選擇或拖曳券商截圖（支援多張）</div>
+            <div class="screenshot-dropzone-sub">支援買入／賣出成交回報、整頁庫存總覽；Canvas 自動壓縮至 1200px，辨識後立即釋放絕不存圖</div>
+          </div>
+          <div id="screenshot-files-list" class="screenshot-file-chips hidden"></div>
+          <div class="screenshot-ai-actions">
+            <button id="btn-run-gemini-ocr" type="button" class="btn btn-primary btn-sm" disabled>✨ 開始 AI 辨識</button>
+            <button id="btn-clear-screenshot-files" type="button" class="btn btn-secondary btn-sm hidden">清空圖片</button>
+          </div>
+        </div>
+
+        <!-- 模式 B：免 API 模式（複製提示詞 → 貼回 AI 回傳 JSON） -->
+        <div id="screenshot-manual-panel" class="hidden">
+          <div class="screenshot-manual-box">
+            <div class="screenshot-manual-step">
+              <strong>步驟 1：</strong>複製專用提示詞，連同券商截圖貼給任意 AI（Gemini / ChatGPT / Claude）
+            </div>
+            <button id="btn-copy-ai-prompt" type="button" class="btn btn-secondary btn-sm">📋 複製券商截圖解析提示詞</button>
+            <div class="screenshot-manual-step" style="margin-top:10px;">
+              <strong>步驟 2：</strong>將 AI 回傳的 JSON 陣列貼到下方後載入核對清單
+            </div>
+            <textarea id="screenshot-manual-json" rows="4" class="input-control num" placeholder='例如：[{"actionType":"buy","code":"0050","name":"元大台灣50","tradeType":"現股","shares":2000,"price":192.5,"feeAndTax":285,"tradeDate":"2026-12-16"}]'></textarea>
+            <div style="margin-top:8px;display:flex;justify-content:flex-end;">
+              <button id="btn-parse-manual-json" type="button" class="btn btn-primary btn-sm">🔍 解析 JSON 載入核對清單</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 核對與編輯確認清單 -->
+        <div id="screenshot-review-section" class="screenshot-review-section">
+          <div class="screenshot-review-toolbar">
+            <div class="form-group" style="margin-bottom:0;flex:1;min-width:180px;">
+              <label for="screenshot-target-broker">目標券商／帳戶 *</label>
+              <select id="screenshot-target-broker" class="input-control"></select>
+            </div>
+            <div class="screenshot-review-toolbar-right">
+              <span id="screenshot-broker-hint" class="badge badge-holding hidden"></span>
+              <button id="btn-add-review-row" type="button" class="btn btn-secondary btn-sm">＋ 手動加一列</button>
+            </div>
+          </div>
+
+          <div id="screenshot-review-rows" class="screenshot-review-rows"></div>
+          <div id="screenshot-review-summary" class="summary-strip" style="margin-top:10px;margin-bottom:0;"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="modal-screenshot-import">取消</button>
+        <button id="btn-confirm-screenshot-import" type="button" class="btn btn-primary" disabled>確認全部匯入</button>
       </div>
     </div>
   </div>

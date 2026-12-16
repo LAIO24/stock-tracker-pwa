@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stp-shell-v11';
+const CACHE_NAME = 'stp-shell-v12';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -31,7 +31,8 @@ self.addEventListener('fetch', (event) => {
   const reqUrl = event.request.url || '';
   if (
     reqUrl.includes('script.google.com') ||
-    reqUrl.includes('script.googleusercontent.com')
+    reqUrl.includes('script.googleusercontent.com') ||
+    reqUrl.includes('generativelanguage.googleapis.com')
   ) {
     return;
   }
