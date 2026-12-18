@@ -3398,3 +3398,102 @@ textarea.input-control {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* 對帳算式明細折疊區與核對實際現金 */
+.reconcile-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reconcile-detail-btn {
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.25);
+  color: inherit;
+  flex-shrink: 0;
+}
+
+.reconcile-box.is-red .reconcile-detail-btn {
+  background: #ffffff;
+  border-color: #ef4444;
+  color: #991b1b;
+}
+
+.btn-reconcile-verify {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.reconcile-box.is-red .btn-reconcile-verify {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #1e293b;
+}
+
+.reconcile-detail-drawer {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.reconcile-detail-section + .reconcile-detail-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.25);
+}
+
+.reconcile-detail-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.reconcile-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1.5px 0;
+}
+
+.reconcile-legacy-warn {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: var(--text-warn, #d97706);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.fund-init-subhint {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent, #38bdf8);
+  margin-bottom: 7px;
+}
+
+.fund-init-label-note {
+  display: block;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-muted);
+  margin-top: 1px;
+}

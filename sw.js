@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stp-shell-v12';
+const CACHE_NAME = 'stp-shell-v13';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -28,23 +28,26 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  const reqUrl = event.request.url || '';
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  let reqUrlObj;
+  try {
+    reqUrlObj = new URL(request.url);
+  } catch (_) {
+    return;
+  }
+
   if (
-    reqUrl.includes('script.google.com') ||
-    reqUrl.includes('script.googleusercontent.com') ||
-    reqUrl.includes('generativelanguage.googleapis.com')
+    reqUrlObj.origin !== self.location.origin ||
+    reqUrlObj.hostname.includes('generativelanguage.googleapis.com') ||
+    reqUrlObj.hostname.includes('script.google.com') ||
+    reqUrlObj.hostname.includes('script.googleusercontent.com')
   ) {
     return;
   }
 
-  const { request } = event;
-  if (request.method !== 'GET') return;
-
-  const url = new URL(request.url);
-
-  if (url.origin !== self.location.origin) return;
-
-  if (url.pathname.toLowerCase().endsWith('/index.html')) {
+  if (reqUrlObj.pathname.toLowerCase().endsWith('/index.html')) {
     return;
   }
 

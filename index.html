@@ -523,7 +523,11 @@
               <input id="input-gemini-api-key" type="password" autocomplete="off" class="input-control" placeholder="AIza...（僅存於本機瀏覽器 localStorage）" />
               <button id="btn-toggle-gemini-key" type="button" class="btn btn-secondary btn-sm" title="顯示或隱藏 API Key">顯示</button>
             </div>
-            <p class="form-hint">僅儲存於此瀏覽器 <code>localStorage</code>，絕不寫入程式碼或試算表；未填寫亦可使用「免 API 複製提示詞貼回 JSON」模式。</p>
+            <div style="margin-top:7px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button id="btn-test-gemini-key" type="button" class="btn btn-secondary btn-sm">🔍 測試 Key 並載入可用模型</button>
+              <span class="form-hint" style="margin:0;">僅存於本機 <code>localStorage</code>，絕不上傳試算表。</span>
+            </div>
+            <div id="gemini-key-test-status" class="status-banner hidden" style="margin-top:8px;"></div>
           </div>
           <div class="form-group" style="margin-bottom:0;">
             <label for="input-gemini-model">Gemini 視覺辨識模型</label>
@@ -531,7 +535,9 @@
               <option value="gemini-3.8-flash">gemini-3.8-flash（預設・最新快速視覺模型）</option>
               <option value="gemini-3.6-flash">gemini-3.6-flash</option>
               <option value="gemini-2.5-flash">gemini-2.5-flash（備援相容模型）</option>
+              <option value="__custom__">手動輸入模型 ID...</option>
             </select>
+            <input id="input-gemini-custom-model" type="text" class="input-control hidden" style="margin-top:6px;" placeholder="請輸入模型 ID（例如：gemini-2.5-flash）" />
           </div>
         </div>
         <div id="settings-test-status" class="status-banner hidden"></div>
@@ -714,18 +720,22 @@
             <span>資金扣款方式</span>
             <span id="holding-funding-preview" class="funding-mode-preview num"></span>
           </div>
+          <div id="holding-buy-fee-wrap" class="form-group" style="margin-bottom:4px;">
+            <label for="holding-buy-fee">買進手續費 (TWD，計入實付總成本)</label>
+            <input id="holding-buy-fee" type="number" step="1" min="0" class="input-control" value="0" />
+          </div>
           <label class="funding-mode-option" for="holding-funding-buy">
             <input id="holding-funding-buy" type="radio" name="holding-funding-mode" value="buy" checked />
             <div>
               <div class="funding-mode-title">新買進（從帳戶現金扣款）</div>
-              <div class="funding-mode-desc">同步扣除帳戶剩餘現金並寫入買進交易紀錄，不會產生對帳差異</div>
+              <div class="funding-mode-desc">不改動期初欄位，直接寫入買進交易紀錄並扣減目前帳戶現金，對帳差異維持不變</div>
             </div>
           </label>
           <label class="funding-mode-option" for="holding-funding-initial">
             <input id="holding-funding-initial" type="radio" name="holding-funding-mode" value="initial" />
             <div>
               <div class="funding-mode-title">期初既有庫存（不扣現有現金，用於初始對帳）</div>
-              <div class="funding-mode-desc">僅新增持股而不扣除帳戶現有現金，適合初次建倉補登既有庫存</div>
+              <div class="funding-mode-desc">標記為「期初庫存」寫入持股明細，不寫入交易紀錄，供與三個固定初始值對帳</div>
             </div>
           </label>
         </div>
@@ -769,17 +779,18 @@
         </div>
 
         <div id="fund-init-section">
+          <div class="fund-init-subhint">固定期初設定（建帳時填入，平時買賣不會改變）</div>
           <div class="form-grid-3">
             <div class="form-group">
-              <label for="fund-initial-principal">初始本金 (TWD)</label>
+              <label for="fund-initial-principal">初始本金 (TWD)<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
               <input id="fund-initial-principal" type="number" step="any" min="0" class="input-control" placeholder="例如：1500000" />
             </div>
             <div class="form-group">
-              <label for="fund-initial-realized">初始已實現累積金額</label>
+              <label for="fund-initial-realized">初始已實現累積金額<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
               <input id="fund-initial-realized" type="number" step="any" class="input-control" placeholder="例如：50000" />
             </div>
             <div class="form-group">
-              <label for="fund-initial-cash">初始帳戶剩餘現金</label>
+              <label for="fund-initial-cash">初始帳戶剩餘現金<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
               <input id="fund-initial-cash" type="number" step="any" class="input-control" placeholder="目前交割戶餘額" />
             </div>
           </div>
@@ -1042,6 +1053,12 @@
             </button>
             <button type="button" class="cf-cat-chip" data-cf-cat="💵 薪資轉入" data-cf-default-type="收入">
               <span class="cf-emoji">💵</span><span>薪資轉入</span>
+            </button>
+            <button type="button" class="cf-cat-chip" data-cf-cat="📥 轉入本金" data-cf-default-type="收入">
+              <span class="cf-emoji">📥</span><span>轉入本金</span>
+            </button>
+            <button type="button" class="cf-cat-chip" data-cf-cat="📤 轉出本金" data-cf-default-type="支出">
+              <span class="cf-emoji">📤</span><span>轉出本金</span>
             </button>
             <button type="button" class="cf-cat-chip" data-cf-cat="🛒 生活轉出" data-cf-default-type="支出">
               <span class="cf-emoji">🛒</span><span>生活轉出</span>
@@ -1372,6 +1389,33 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-close-modal="modal-screenshot-import">取消</button>
         <button id="btn-confirm-screenshot-import" type="button" class="btn btn-primary" disabled>確認全部匯入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 15：核對實際帳戶現金餘額 ==================== -->
+  <div id="modal-verify-cash" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-verify-cash-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-verify-cash-title" class="modal-title">核對實際帳戶現金餘額</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-verify-cash" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="verify-cash-broker" type="hidden" />
+        <div id="verify-cash-current-banner" class="status-banner is-info" style="margin-bottom:12px;"></div>
+        <div class="form-group">
+          <label for="verify-cash-actual">請輸入券商／銀行實際餘額 (TWD) *</label>
+          <input id="verify-cash-actual" type="number" step="1" class="input-control num" placeholder="例如：512340" />
+          <p class="form-hint">此操作絕不會覆寫建帳時的「初始帳戶剩餘現金」，而是產生對帳調整紀錄（或轉為略過藍燈）。</p>
+        </div>
+        <div id="verify-cash-preview" class="status-banner hidden"></div>
+      </div>
+      <div class="modal-footer modal-footer-split">
+        <button id="btn-verify-cash-skip" type="button" class="btn btn-secondary">略過（轉藍燈）</button>
+        <div class="modal-footer-right">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-verify-cash">取消</button>
+          <button id="btn-verify-cash-apply" type="button" class="btn btn-primary">計入已實現損益</button>
+        </div>
       </div>
     </div>
   </div>

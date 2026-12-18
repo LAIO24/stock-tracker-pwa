@@ -24,6 +24,7 @@ const STORAGE_KEYS = {
   UI_THEME: 'stp_ui_theme',
   GEMINI_API_KEY: 'stp_gemini_api_key',
   GEMINI_MODEL: 'stp_gemini_model',
+  GEMINI_LOADED_MODELS: 'stp_gemini_loaded_models',
 };
 
 const THEME_META = {
@@ -104,6 +105,7 @@ const state = {
   isRefreshing: false,
   isImportingSectors: false,
   activeFormulaHelpType: 'leverage',
+  reconcileDetailExpanded: {},
   screenshotImport: {
     mode: 'ai',
     files: [],
@@ -690,13 +692,29 @@ function getApiUrl() {
   return saved || GAS_API_URL.trim();
 }
 
+function cleanAndValidateGeminiApiKey(rawKey) {
+  const cleanKey = String(rawKey || '').replace(/\s+/g, '');
+  if (!cleanKey) {
+    throw new Error('請先至設定頁輸入 Gemini API Key，或切換為「免 API 模式」');
+  }
+  if (/[^\x20-\x7E]/.test(cleanKey)) {
+    throw new Error('Gemini API Key 含有無效的非英文/特殊字元，請重新複製並貼上正確的 Key');
+  }
+  return cleanKey;
+}
+
 function getGeminiApiKey() {
-  return (localStorage.getItem(STORAGE_KEYS.GEMINI_API_KEY) || '').trim();
+  return String(localStorage.getItem(STORAGE_KEYS.GEMINI_API_KEY) || '').replace(/\s+/g, '');
 }
 
 function getGeminiModel() {
   const saved = (localStorage.getItem(STORAGE_KEYS.GEMINI_MODEL) || '').trim();
   return saved || 'gemini-3.8-flash';
+}
+
+function getGeminiLoadedModels() {
+  const parsed = safeJsonParse(localStorage.getItem(STORAGE_KEYS.GEMINI_LOADED_MODELS), []);
+  return Array.isArray(parsed) ? parsed : [];
 }
 
 function isDemoMode() {
@@ -923,11 +941,31 @@ function handleDemoMutation(payload) {
     const isShort = tradeType === '融券' || (isDeriv && (dir.includes('空') || dir.includes('賣')));
     const mult = isDeriv ? (toNum(h.合約乘數) || 1) : 1;
 
-    const gross = (isShort ? (cost - sellPrice) : (sellPrice - cost)) * sellShares * mult * fx;
-    const pnl = Math.round(gross - fee);
-
+    const origOwnCost = getHoldingOwnCostTwd(h, fx);
+    const origBuyFee = Math.max(0, Math.round(toNum(h.買進手續費) || 0));
     const remaining = roundTo(currentShares - sellShares, 4);
-    if (remaining <= 0.0001) {
+    const isFullClose = remaining <= 0.0001;
+    const sellRatio = currentShares > 0 ? sellShares / currentShares : 1;
+    const removedCost = isFullClose ? origOwnCost : Math.round(origOwnCost * sellRatio);
+    const removedBuyFee = isFullClose ? origBuyFee : Math.round(origBuyFee * sellRatio);
+
+    let netProceeds = 0;
+    let pnl = 0;
+    if (isDeriv || tradeType === '融券') {
+      const gross = (isShort ? (cost - sellPrice) : (sellPrice - cost)) * sellShares * mult * fx;
+      pnl = Math.round(gross - fee - removedBuyFee);
+      netProceeds = removedCost + pnl;
+    } else if (tradeType === '融資') {
+      const marginRatio = toNum(h['融資成數%']) !== null ? toNum(h['融資成數%']) : 60;
+      const repaidLoan = Math.round(cost * sellShares * fx * (marginRatio / 100));
+      netProceeds = Math.round(sellPrice * sellShares * fx - fee - repaidLoan);
+      pnl = netProceeds - removedCost;
+    } else {
+      netProceeds = Math.round(sellPrice * sellShares * fx - fee);
+      pnl = netProceeds - removedCost;
+    }
+
+    if (isFullClose) {
       db.dashboard.holdings.splice(idx, 1);
     } else {
       if (isDeriv && toNum(h.占用保證金)) {
@@ -938,6 +976,8 @@ function handleDemoMutation(payload) {
         h.是否質押 = h.質押股數 > 0;
       }
       h.股數 = remaining;
+      h.實付總成本 = Math.max(0, origOwnCost - removedCost);
+      h.買進手續費 = Math.max(0, origBuyFee - removedBuyFee);
       h.更新時間 = formatDateTimeNow();
     }
 
@@ -955,16 +995,11 @@ function handleDemoMutation(payload) {
       成交價: sellPrice,
       手續費與稅: fee,
       已實現損益: pnl,
+      現金異動金額: netProceeds,
+      持倉自有成本異動: -removedCost,
       策略: h.採用策略 || '',
       備註: payload.note || '',
     });
-
-    const fund = db.dashboard.funds.find((f) => f.券商 === h.券商);
-    if (fund) {
-      const curR = getFundFieldNum(fund, '初始已實現累積金額', ['累計已實現損益']) || 0;
-      fund.初始已實現累積金額 = curR + pnl;
-      fund.累計已實現損益 = fund.初始已實現累積金額;
-    }
   } else if (operation === 'batchImportTrades') {
     const broker = String(payload.broker || '').trim();
     if (!broker) throw new Error('請選擇目標券商／帳戶');
@@ -975,21 +1010,6 @@ function handleDemoMutation(payload) {
     const validTradeTypes = ['現股', '融資', '融券', '權證', '期貨', '選擇權'];
     db.dashboard.holdings = db.dashboard.holdings || [];
     db.dashboard.transactions = db.dashboard.transactions || [];
-    const fundRow = (db.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === broker);
-    const isLiabFund = !fundRow || String(fundRow.帳戶類型 || '證券戶').trim() === '貸款/負債';
-
-    const adjustDemoCash = (deltaTwd) => {
-      if (!isLiabFund && toNum(fundRow.初始帳戶剩餘現金) !== null) {
-        fundRow.初始帳戶剩餘現金 = Math.round(toNum(fundRow.初始帳戶剩餘現金) + deltaTwd);
-      }
-    };
-    const adjustDemoRealized = (deltaTwd) => {
-      if (fundRow) {
-        const curR = getFundFieldNum(fundRow, '初始已實現累積金額', ['累計已實現損益']) || 0;
-        fundRow.初始已實現累積金額 = Math.round(curR + deltaTwd);
-        fundRow.累計已實現損益 = fundRow.初始已實現累積金額;
-      }
-    };
 
     items.forEach((raw, idx) => {
       const actionRaw = String(raw.actionType || raw.action || 'buy').trim().toLowerCase();
@@ -1004,7 +1024,7 @@ function handleDemoMutation(payload) {
         : '現股';
       const shares = Math.abs(toNum(raw.shares) || 0);
       const price = toNum(raw.price) || 0;
-      const fee = Math.max(0, toNum(raw.feeAndTax) || 0);
+      const fee = Math.max(0, Math.round(toNum(raw.feeAndTax) || 0));
       const tradeDate = normalizeDateStr(raw.tradeDate) || formatDateToday();
       const strategy = String(raw.strategy || '').trim();
       const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
@@ -1014,7 +1034,7 @@ function handleDemoMutation(payload) {
       }
 
       if (actionType === 'initial_inventory') {
-        db.dashboard.holdings.push({
+        const initHolding = {
           ID: `H-DEMO-${Date.now().toString().slice(-6)}-${idx}`,
           _rowIndex: db.dashboard.holdings.length + 2,
           券商: broker,
@@ -1027,8 +1047,12 @@ function handleDemoMutation(payload) {
           '漲跌幅%': 0,
           交易類型: tradeType,
           採用策略: strategy,
+          買進手續費: 0,
+          期初庫存: true,
           更新時間: formatDateTimeNow(),
-        });
+        };
+        initHolding.實付總成本 = Math.round(computeHoldingCapitalOutlayTwd(initHolding, usdTwd));
+        db.dashboard.holdings.push(initHolding);
         return;
       }
 
@@ -1051,6 +1075,11 @@ function handleDemoMutation(payload) {
           '融資利率%': tradeType === '融資' ? 6.25 : '',
           採用策略: strategy,
         };
+        const totalPaid = Math.round(computeHoldingCapitalOutlayTwd(newHolding, usdTwd) + fee);
+        newHolding.實付總成本 = totalPaid;
+        newHolding.買進手續費 = fee;
+        newHolding.期初庫存 = false;
+
         const mergeTarget = !isDeriv
           ? db.dashboard.holdings.find((h) => {
               const hm = isUSMarket(h.市場) ? 'US' : 'TW';
@@ -1064,9 +1093,14 @@ function handleDemoMutation(payload) {
         if (mergeTarget) {
           const oldShares = Math.abs(toNum(mergeTarget.股數) || 0);
           const oldCost = toNum(mergeTarget.成本均價) || 0;
+          const oldOwnCost = getHoldingOwnCostTwd(mergeTarget, usdTwd);
+          const oldBuyFee = Math.max(0, Math.round(toNum(mergeTarget.買進手續費) || 0));
           const mergedShares = roundTo(oldShares + shares, 4);
           mergeTarget.股數 = mergedShares;
           mergeTarget.成本均價 = roundTo((oldShares * oldCost + shares * price) / mergedShares, 4);
+          mergeTarget.實付總成本 = oldOwnCost + totalPaid;
+          mergeTarget.買進手續費 = oldBuyFee + fee;
+          mergeTarget.期初庫存 = false;
           mergeTarget.更新時間 = formatDateTimeNow();
         } else {
           db.dashboard.holdings.push({
@@ -1076,10 +1110,6 @@ function handleDemoMutation(payload) {
             更新時間: formatDateTimeNow(),
           });
         }
-
-        const outlay = computeHoldingCapitalOutlayTwd(newHolding, usdTwd);
-        adjustDemoCash(-(outlay + fee));
-        if (fee > 0) adjustDemoRealized(-fee);
 
         db.dashboard.transactions.unshift({
           ID: `T-DEMO-${Date.now().toString().slice(-6)}-${idx}`,
@@ -1094,7 +1124,9 @@ function handleDemoMutation(payload) {
           股數: shares,
           成交價: price,
           手續費與稅: fee,
-          已實現損益: fee > 0 ? -Math.round(fee) : 0,
+          已實現損益: 0,
+          現金異動金額: -totalPaid,
+          持倉自有成本異動: totalPaid,
           策略: strategy,
           備註: '截圖批次匯入（新買進）',
         });
@@ -1114,7 +1146,10 @@ function handleDemoMutation(payload) {
       }
       let rem = shares;
       let grossTwd = 0;
-      let releasedCapTwd = 0;
+      let totalRemovedCost = 0;
+      let totalRemovedBuyFee = 0;
+      let grossProceedsBeforeFee = 0;
+      let allDerivOrShort = true;
       const toRemove = new Set();
       let isShortOrder = tradeType === '融券';
 
@@ -1129,23 +1164,30 @@ function handleDemoMutation(payload) {
         const dir = String(lot.方向 || '做多/買方').trim();
         const lotShort = lotType === '融券' || (lotDeriv && (dir.includes('空') || dir.includes('賣')));
         if (c === 0) isShortOrder = lotShort;
+        if (!lotDeriv && lotType !== '融券') allDerivOrShort = false;
         const mult = lotDeriv ? (toNum(lot.合約乘數) || 1) : 1;
 
+        const origOwnCost = getHoldingOwnCostTwd(lot, lotFx);
+        const origBuyFee = Math.max(0, Math.round(toNum(lot.買進手續費) || 0));
+        const left = roundTo(lotShares - part, 4);
+        const isLotFull = left <= 0.0001;
+        const ratio = lotShares > 0 ? part / lotShares : 1;
+        const partRemovedCost = isLotFull ? origOwnCost : Math.round(origOwnCost * ratio);
+        const partRemovedBuyFee = isLotFull ? origBuyFee : Math.round(origBuyFee * ratio);
+
+        totalRemovedCost += partRemovedCost;
+        totalRemovedBuyFee += partRemovedBuyFee;
+
         grossTwd += (lotShort ? (costAvg - price) : (price - costAvg)) * part * mult * lotFx;
-        if (lotDeriv) {
-          releasedCapTwd += lotShares > 0 ? (toNum(lot.占用保證金) || 0) * (part / lotShares) * lotFx : 0;
-        } else if (lotType === '融資') {
-          const ratio = toNum(lot['融資成數%']) !== null ? toNum(lot['融資成數%']) : 60;
-          releasedCapTwd += part * costAvg * lotFx * (1 - ratio / 100);
-        } else if (lotType === '融券') {
-          const ratio = toNum(lot['融券成數%']) !== null ? toNum(lot['融券成數%']) : 90;
-          releasedCapTwd += part * costAvg * lotFx * (ratio / 100);
-        } else {
-          releasedCapTwd += part * costAvg * lotFx;
+        if (lotType === '融資') {
+          const mRatio = toNum(lot['融資成數%']) !== null ? toNum(lot['融資成數%']) : 60;
+          const repaidLoan = Math.round(part * costAvg * lotFx * (mRatio / 100));
+          grossProceedsBeforeFee += price * part * lotFx - repaidLoan;
+        } else if (!lotDeriv && lotType !== '融券') {
+          grossProceedsBeforeFee += price * part * lotFx;
         }
 
-        const left = roundTo(lotShares - part, 4);
-        if (left <= 0.0001) {
+        if (isLotFull) {
           toRemove.add(lot.ID);
         } else {
           if (lotDeriv && toNum(lot.占用保證金)) {
@@ -1156,6 +1198,8 @@ function handleDemoMutation(payload) {
             lot.是否質押 = lot.質押股數 > 0;
           }
           lot.股數 = left;
+          lot.實付總成本 = Math.max(0, origOwnCost - partRemovedCost);
+          lot.買進手續費 = Math.max(0, origBuyFee - partRemovedBuyFee);
           lot.更新時間 = formatDateTimeNow();
         }
         rem = roundTo(rem - part, 4);
@@ -1164,10 +1208,15 @@ function handleDemoMutation(payload) {
         db.dashboard.holdings = db.dashboard.holdings.filter((h) => !toRemove.has(h.ID));
       }
 
-      const realizedPnL = Math.round(grossTwd - fee);
-      const netProceeds = releasedCapTwd + realizedPnL;
-      adjustDemoRealized(realizedPnL);
-      adjustDemoCash(netProceeds);
+      let realizedPnL = 0;
+      let netProceeds = 0;
+      if (allDerivOrShort) {
+        realizedPnL = Math.round(grossTwd - fee - totalRemovedBuyFee);
+        netProceeds = totalRemovedCost + realizedPnL;
+      } else {
+        netProceeds = Math.round(grossProceedsBeforeFee - fee);
+        realizedPnL = netProceeds - totalRemovedCost;
+      }
 
       db.dashboard.transactions.unshift({
         ID: `T-DEMO-${Date.now().toString().slice(-6)}-${idx}`,
@@ -1183,6 +1232,8 @@ function handleDemoMutation(payload) {
         成交價: price,
         手續費與稅: fee,
         已實現損益: realizedPnL,
+        現金異動金額: netProceeds,
+        持倉自有成本異動: -totalRemovedCost,
         策略: strategy || (candidates[0] && candidates[0].採用策略) || '',
         備註: '截圖批次匯入（賣出）',
       });
@@ -1190,16 +1241,7 @@ function handleDemoMutation(payload) {
   } else if (operation === 'deleteTransaction') {
     const idx = db.dashboard.transactions.findIndex((t) => t.ID === id || (rowIndex && t._rowIndex === Number(rowIndex)));
     if (idx === -1) throw new Error('找不到該交易紀錄');
-    const tx = db.dashboard.transactions[idx];
     db.dashboard.transactions.splice(idx, 1);
-    if (payload.revertPnL) {
-      const fund = db.dashboard.funds.find((f) => f.券商 === tx.券商);
-      if (fund) {
-        const curR = getFundFieldNum(fund, '初始已實現累積金額', ['累計已實現損益']) || 0;
-        fund.初始已實現累積金額 = curR - (toNum(tx.已實現損益) || 0);
-        fund.累計已實現損益 = fund.初始已實現累積金額;
-      }
-    }
   } else if (operation === 'saveBenchmark') {
     const sym = String(data.代號 || '').trim().toUpperCase();
     const exist = db.dashboard.benchmarks.find((b) => String(b.代號).toUpperCase() === sym);
@@ -1303,14 +1345,67 @@ function handleDemoMutation(payload) {
     const hit = (db.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === broker);
     if (!hit) throw new Error(`找不到帳戶：${broker}`);
     const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
-    const snap = computeBrokerFundSnapshot(hit, db.dashboard.holdings || [], db.dashboard.cashflows || [], db.dashboard.pledges || [], usdTwd);
+    const snap = computeBrokerFundSnapshot(hit, db.dashboard.holdings || [], db.dashboard.cashflows || [], db.dashboard.pledges || [], usdTwd, null, db.dashboard.transactions || []);
+    db.dashboard.transactions = db.dashboard.transactions || [];
     if (payload.mode === 'applyToRealized') {
-      if (snap.reconcileDiff === null) throw new Error('尚未填入帳戶剩餘現金');
-      const curR = getFundFieldNum(hit, '初始已實現累積金額', ['累計已實現損益']) || 0;
-      hit.初始已實現累積金額 = Math.round(curR + snap.reconcileDiff);
-      hit.累計已實現損益 = hit.初始已實現累積金額;
+      if (snap.reconcileDiff === null) throw new Error('尚未填入初始帳戶剩餘現金');
+      if (snap.reconcileDiff !== 0) {
+        db.dashboard.transactions.unshift({
+          ID: `T-DEMO-${Date.now().toString().slice(-6)}`,
+          _rowIndex: db.dashboard.transactions.length + 2,
+          日期: formatDateToday(),
+          券商: broker,
+          市場: 'TW',
+          代號: 'ADJUST',
+          名稱: '期初對帳調整',
+          買賣別: '對帳調整',
+          交易類型: '對帳',
+          股數: 0,
+          成交價: 0,
+          手續費與稅: 0,
+          已實現損益: snap.reconcileDiff,
+          現金異動金額: 0,
+          持倉自有成本異動: 0,
+          策略: '',
+          備註: '帳戶差異計入已實現損益（不改期初欄位）',
+        });
+      }
       hit.略過狀態 = false;
       hit.已略過差異金額 = '';
+    } else if (payload.mode === 'verifyActualCash') {
+      const actualCash = toNum(payload.actualCash);
+      if (actualCash === null) throw new Error('請填入實際帳戶餘額');
+      const curCash = snap.currentAccountCashTwd !== null ? snap.currentAccountCashTwd : snap.systemCashTwd;
+      const cashDelta = Math.round(actualCash - curCash);
+      const realizedDelta = Math.round(actualCash - snap.systemCashTwd);
+      if (payload.subMode === 'skip') {
+        hit.略過狀態 = true;
+        hit.已略過差異金額 = realizedDelta;
+      } else {
+        if (cashDelta !== 0 || realizedDelta !== 0) {
+          db.dashboard.transactions.unshift({
+            ID: `T-DEMO-${Date.now().toString().slice(-6)}`,
+            _rowIndex: db.dashboard.transactions.length + 2,
+            日期: formatDateToday(),
+            券商: broker,
+            市場: 'TW',
+            代號: 'VERIFY',
+            名稱: '實際現金核對',
+            買賣別: '對帳調整',
+            交易類型: '對帳',
+            股數: 0,
+            成交價: 0,
+            手續費與稅: 0,
+            已實現損益: realizedDelta,
+            現金異動金額: cashDelta,
+            持倉自有成本異動: 0,
+            策略: '',
+            備註: `核對實際餘額 NT$ ${Math.round(actualCash)}（不覆寫初始剩餘現金）`,
+          });
+        }
+        hit.略過狀態 = false;
+        hit.已略過差異金額 = '';
+      }
     } else if (payload.mode === 'skip') {
       hit.略過狀態 = true;
       hit.已略過差異金額 = snap.reconcileDiff !== null ? snap.reconcileDiff : '';
@@ -1358,30 +1453,28 @@ function handleDemoMutation(payload) {
   } else if (sheet === '1_持股明細' || sheet === 'holdings') {
     const list = db.dashboard.holdings;
     if (operation === 'create') {
+      const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
+      const buyFee = Math.max(0, Math.round(toNum(payload.buyFee !== undefined ? payload.buyFee : data.買進手續費) || 0));
+      const rawMode = String(payload.fundingMode || '').trim().toLowerCase();
+      const isBuyDeduct = rawMode ? rawMode === 'buy' : payload.deductCash === true;
+      const baseOutlay = computeHoldingCapitalOutlayTwd(data, usdTwd);
+      const totalPaid = isBuyDeduct ? Math.round(baseOutlay + buyFee) : Math.round(baseOutlay);
+
       const createdHolding = {
         ...data,
         ID: data.ID || `H-DEMO-${Date.now().toString().slice(-6)}`,
         _rowIndex: list.length + 2,
+        實付總成本: totalPaid,
+        買進手續費: isBuyDeduct ? buyFee : 0,
+        期初庫存: !isBuyDeduct,
         更新時間: formatDateTimeNow(),
       };
       list.push(createdHolding);
 
-      const rawMode = String(payload.fundingMode || '').trim().toLowerCase();
-      const isBuyDeduct = rawMode ? rawMode === 'buy' : payload.deductCash === true;
       if (isBuyDeduct) {
-        const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
-        const outlayTwd = computeHoldingCapitalOutlayTwd(createdHolding, usdTwd);
-        const deductedTwd = Math.round(outlayTwd);
         const brokerName = String(createdHolding.券商 || '').trim();
-        const fundRow = (db.dashboard.funds || []).find((f) => String(f.券商 || '').trim() === brokerName);
-        if (fundRow && String(fundRow.帳戶類型 || '證券戶').trim() !== '貸款/負債') {
-          const oldInitCash = toNum(fundRow.初始帳戶剩餘現金);
-          if (oldInitCash !== null) {
-            fundRow.初始帳戶剩餘現金 = Math.round(oldInitCash - outlayTwd);
-          }
-        }
         db.dashboard.transactions = db.dashboard.transactions || [];
-        db.dashboard.transactions.push({
+        db.dashboard.transactions.unshift({
           ID: `T-DEMO-${Date.now().toString().slice(-6)}`,
           _rowIndex: db.dashboard.transactions.length + 2,
           日期: formatDateToday(),
@@ -1393,10 +1486,12 @@ function handleDemoMutation(payload) {
           交易類型: createdHolding.交易類型 || '現股',
           股數: Math.abs(toNum(createdHolding.股數) || 0),
           成交價: toNum(createdHolding.成本均價) || 0,
-          手續費與稅: 0,
+          手續費與稅: buyFee,
           已實現損益: 0,
+          現金異動金額: -totalPaid,
+          持倉自有成本異動: totalPaid,
           策略: createdHolding.採用策略 || '',
-          備註: `新買進扣款（投入 NT$ ${deductedTwd}）`,
+          備註: `新買進（實付 NT$ ${totalPaid}${buyFee > 0 ? `，含手續費 NT$ ${buyFee}` : ''}）`,
         });
       }
     } else if (operation === 'update') {
@@ -1437,7 +1532,7 @@ function handleDemoMutation(payload) {
     const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
     (db.dashboard.funds || []).forEach((f) => {
       if (!isTruthyFlag(f.略過狀態)) return;
-      const snap = computeBrokerFundSnapshot(f, db.dashboard.holdings || [], db.dashboard.cashflows || [], db.dashboard.pledges || [], usdTwd);
+      const snap = computeBrokerFundSnapshot(f, db.dashboard.holdings || [], db.dashboard.cashflows || [], db.dashboard.pledges || [], usdTwd, null, db.dashboard.transactions || []);
       if (snap.reconcileDiff === null) return;
       const oldSkip = toNum(f.已略過差異金額);
       if (snap.reconcileDiff === 0 || oldSkip === null || Math.round(oldSkip) !== snap.reconcileDiff) {
@@ -1790,25 +1885,100 @@ function computeHoldingCapitalOutlayTwd(h, usdTwd) {
 }
 
 /**
- * 計算單一帳戶的現金流、質押、融資維持率與三色對帳狀態
+ * 取得單筆持股的「實付總成本 (TWD)」（優先讀取 實付總成本 欄，若舊資料未填則依成本均價與成數推算）
  */
-function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledges, usdTwd) {
+function getHoldingOwnCostTwd(h, usdTwd) {
+  if (!h) return 0;
+  const storedOwnCost = toNum(h.實付總成本);
+  if (storedOwnCost !== null && storedOwnCost >= 0) {
+    return Math.round(storedOwnCost);
+  }
+  return Math.round(computeHoldingCapitalOutlayTwd(h, usdTwd));
+}
+
+function resolveTxCashAndOwnCost(tx, usdTwd) {
+  const buySell = String(tx.買賣別 || '').trim();
+  const txRealized = Math.round(toNum(tx.已實現損益) || 0);
+  const storedCash = toNum(tx.現金異動金額);
+  const storedOwnCost = toNum(tx.持倉自有成本異動);
+
+  if (storedCash !== null) {
+    const ownCostDelta = storedOwnCost !== null ? Math.round(storedOwnCost) : (txRealized - Math.round(storedCash));
+    return {
+      cashDelta: Math.round(storedCash),
+      ownCostDelta,
+      txRealized,
+      isLegacy: false,
+    };
+  }
+
+  const shares = Math.abs(toNum(tx.股數) || 0);
+  const price = toNum(tx.成交價) || 0;
+  const fee = Math.max(0, Math.round(toNum(tx.手續費與稅) || 0));
+  const fx = isUSMarket(tx.市場) ? (toNum(usdTwd) || 32.0) : 1;
+  const tradeType = String(tx.交易類型 || '現股').trim();
+
+  if (buySell === '對帳調整') {
+    return { cashDelta: 0, ownCostDelta: 0, txRealized, isLegacy: false };
+  }
+
+  if (buySell === '買進') {
+    const outlay = Math.round(
+      computeHoldingCapitalOutlayTwd(
+        { 市場: tx.市場, 股數: shares, 成本均價: price, 交易類型: tradeType, 占用保證金: 0 },
+        usdTwd
+      ) + fee
+    );
+    return { cashDelta: -outlay, ownCostDelta: outlay, txRealized: 0, isLegacy: true };
+  }
+
+  let cashDelta = 0;
+  if (tradeType === '現股' || tradeType === '權證') {
+    cashDelta = Math.round(shares * price * fx - fee);
+  } else if (tradeType === '融資') {
+    cashDelta = Math.round(shares * price * fx * 0.4 - fee);
+  } else {
+    cashDelta = txRealized;
+  }
+  return { cashDelta, ownCostDelta: txRealized - cashDelta, txRealized, isLegacy: true };
+}
+
+/**
+ * 計算單一帳戶的現金流、質押、融資維持率與三色對帳狀態
+ * 若後端 getDashboard 已回傳單一引擎計算之 brokerAccounts，直接採用後端結果以維持前後端絕對一致
+ */
+function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledges, usdTwd, serverAccountMap = null, allTransactions = null) {
   const broker = String(fundRow.券商 || '').trim();
   const accountType = String(fundRow.帳戶類型 || '證券戶').trim();
   const brokerHoldings = (allHoldings || []).filter((h) => String(h.券商 || '').trim() === broker);
   const brokerCashflows = (allCashflows || []).filter((c) => String(c.帳戶名稱 || '').trim() === broker);
   const brokerRawPledges = (allPledges || []).filter((p) => String(p.券商 || '').trim() === broker);
+  const brokerTxs = (allTransactions || (state.dashboard && state.dashboard.transactions) || []).filter(
+    (t) => String(t.券商 || '').trim() === broker
+  );
 
-  let cashflowDelta = 0;
+  let cashflowIn = 0;
+  let cashflowOut = 0;
+  let principalTransferIn = 0;
+  let principalTransferOut = 0;
   brokerCashflows.forEach((cf) => {
     const amt = Math.abs(toNum(cf.金額) || 0);
-    cashflowDelta += String(cf.收支別 || '支出').trim() === '收入' ? amt : -amt;
+    const kind = String(cf.收支別 || '支出').trim();
+    const cat = String(cf.類別圖示 || '').trim();
+    if (kind === '收入') {
+      cashflowIn += amt;
+      if (cat.includes('轉入本金')) principalTransferIn += amt;
+    } else {
+      cashflowOut += amt;
+      if (cat.includes('轉出本金')) principalTransferOut += amt;
+    }
   });
+  const cashflowDelta = cashflowIn - cashflowOut;
 
-  const principal = getFundFieldNum(fundRow, '初始本金', ['總本金含貸款', '投入總本金']) ?? 0;
+  const initialPrincipal = getFundFieldNum(fundRow, '初始本金', ['總本金含貸款', '投入總本金']) ?? 0;
   const rawLoan = toNum(fundRow.貸款金額) || 0;
   const loanRate = toNum(fundRow['貸款利率%']) || 0;
-  const realizedPnL = getFundFieldNum(fundRow, '初始已實現累積金額', ['累計已實現損益']) ?? 0;
+  const initialRealizedPnL = getFundFieldNum(fundRow, '初始已實現累積金額', ['累計已實現損益']) ?? 0;
   const initialCash = toNum(fundRow.初始帳戶剩餘現金);
   const isSkipped = isTruthyFlag(fundRow.略過狀態);
   const skippedDiff = toNum(fundRow.已略過差異金額);
@@ -1817,9 +1987,8 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledge
   const isLiabilityAccount = accountType === '貸款/負債';
   const isBankAccount = accountType === '銀行活存/外幣';
   const isInvestmentAccount = !isLiabilityAccount && !isBankAccount;
-  const effectiveLoan = isLiabilityAccount ? (rawLoan > 0 ? rawLoan : principal) : rawLoan;
+  const effectiveLoan = isLiabilityAccount ? (rawLoan > 0 ? rawLoan : initialPrincipal) : rawLoan;
 
-  let spotWarrantCostTwd = 0;
   let marginDebtTwd = 0;
   let marginOwnTwd = 0;
   let marginMarketValTwd = 0;
@@ -1827,6 +1996,7 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledge
   let occupiedMarginTwd = 0;
   let marginMonthlyInterest = 0;
   let pledgedHoldingsMarketValTwd = 0;
+  let totalHoldingsOwnCostTwd = 0;
 
   const holdingById = {};
   const holdingByCode = {};
@@ -1841,6 +2011,8 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledge
 
     if (h.ID) holdingById[h.ID] = { h, price, fx, shares };
     if (h.代號) holdingByCode[String(h.代號).trim().toUpperCase()] = { h, price, fx, shares };
+
+    totalHoldingsOwnCostTwd += getHoldingOwnCostTwd(h, usdTwd);
 
     if (tradeType === '期貨' || tradeType === '選擇權') {
       occupiedMarginTwd += (toNum(h.占用保證金) || 0) * fx;
@@ -1863,12 +2035,9 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledge
       }
     } else if (tradeType === '融券') {
       shortDepositTwd += costBasisTwd * (shortRatio / 100);
-    } else {
-      spotWarrantCostTwd += costBasisTwd;
-      if (tradeType === '現股' && isTruthyFlag(h.是否質押)) {
-        const pShares = Math.min(shares, Math.max(0, toNum(h.質押股數) || 0));
-        pledgedHoldingsMarketValTwd += pShares * price * fx;
-      }
+    } else if (tradeType === '現股' && isTruthyFlag(h.是否質押)) {
+      const pShares = Math.min(shares, Math.max(0, toNum(h.質押股數) || 0));
+      pledgedHoldingsMarketValTwd += pShares * price * fx;
     }
   });
 
@@ -1927,33 +2096,86 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledge
   const brokerPledgeRatio = pledgeLoanTotalTwd > 0 ? (effectivePledgeCollateralTwd / pledgeLoanTotalTwd) * 100 : null;
   const brokerMarginRatio = marginDebtTwd > 0 ? (marginMarketValTwd / marginDebtTwd) * 100 : null;
 
-  const availableCashTwd = isLiabilityAccount
-    ? cashflowDelta
-    : (principal + realizedPnL + pledgedCashInTwd + cashflowDelta - spotWarrantCostTwd - marginOwnTwd - shortDepositTwd - occupiedMarginTwd);
-
   const loanMonthlyInterest = effectiveLoan > 0 && loanRate > 0
     ? (effectiveLoan * (loanRate / 100)) / 12
     : 0;
 
-  // 三色對帳狀態計算（需求 7 & 8）
-  const reconcileDiff = (!isLiabilityAccount && initialCash !== null)
-    ? Math.round(initialCash - availableCashTwd)
-    : null;
+  let txBuyOutflowTwd = 0;
+  let txSellInflowTwd = 0;
+  let txAdjustCashTwd = 0;
+  let txCashDeltaTotalTwd = 0;
+  let txRealizedPnLTotalTwd = 0;
+  let legacyTxCount = 0;
 
-  let reconcileStatus = 'none';
+  brokerTxs.forEach((tx) => {
+    const buySell = String(tx.買賣別 || '').trim();
+    const resolved = resolveTxCashAndOwnCost(tx, usdTwd);
+    if (resolved.isLegacy) legacyTxCount++;
+    txCashDeltaTotalTwd += resolved.cashDelta;
+    txRealizedPnLTotalTwd += resolved.txRealized;
+    if (buySell === '買進') txBuyOutflowTwd += resolved.cashDelta;
+    else if (buySell === '賣出' || buySell === '平倉/回補') txSellInflowTwd += resolved.cashDelta;
+    else if (buySell === '對帳調整') txAdjustCashTwd += resolved.cashDelta;
+  });
+
+  const netPrincipalTwd = roundTo(initialPrincipal + principalTransferIn - principalTransferOut, 0);
+  const currentRealizedPnLTwd = roundTo(initialRealizedPnL + txRealizedPnLTotalTwd, 0);
+  const currentAccountCashTwd = (!isLiabilityAccount && initialCash !== null)
+    ? Math.round(initialCash + txCashDeltaTotalTwd + cashflowDelta + pledgedCashInTwd)
+    : null;
+  const systemCashTwd = isLiabilityAccount
+    ? Math.round(cashflowDelta)
+    : Math.round(initialPrincipal + initialRealizedPnL + txRealizedPnLTotalTwd - totalHoldingsOwnCostTwd + cashflowDelta + pledgedCashInTwd);
+
+  const rawDiff = (!isLiabilityAccount && currentAccountCashTwd !== null)
+    ? Math.round(currentAccountCashTwd - systemCashTwd)
+    : null;
+  const localDiff = rawDiff !== null ? (Math.abs(rawDiff) <= 1 ? 0 : rawDiff) : null;
+
+  let localStatus = 'none';
   if (!isLiabilityAccount) {
-    if (reconcileDiff === 0) {
-      reconcileStatus = 'green';
+    if (localDiff === 0) {
+      localStatus = 'green';
     } else if (isSkipped && initialCash === null) {
-      reconcileStatus = 'blue';
-    } else if (isSkipped && reconcileDiff !== null && skippedDiff !== null && Math.round(skippedDiff) === reconcileDiff) {
-      reconcileStatus = 'blue';
+      localStatus = 'blue';
+    } else if (isSkipped && localDiff !== null && skippedDiff !== null && Math.round(skippedDiff) === localDiff) {
+      localStatus = 'blue';
     } else if (!isSkipped && initialCash === null) {
-      reconcileStatus = 'unset';
+      localStatus = 'unset';
     } else {
-      reconcileStatus = 'red';
+      localStatus = 'red';
     }
   }
+
+  // 優先採用 Code.gs 單一對帳引擎計算之欄位（非展示模式）
+  const srv = (!isDemoMode() && serverAccountMap && serverAccountMap[broker]) ? serverAccountMap[broker] : null;
+  const finalNetPrincipal = srv ? toNum(srv.netPrincipalTwd) ?? netPrincipalTwd : netPrincipalTwd;
+  const finalRealized = srv ? toNum(srv.currentRealizedPnLTwd) ?? currentRealizedPnLTwd : currentRealizedPnLTwd;
+  const finalCurCash = srv ? (srv.currentAccountCashTwd !== undefined ? srv.currentAccountCashTwd : currentAccountCashTwd) : currentAccountCashTwd;
+  const finalSysCash = srv ? toNum(srv.systemCashTwd) ?? systemCashTwd : systemCashTwd;
+  const finalDiff = srv ? (srv.reconcileDiff !== undefined ? srv.reconcileDiff : localDiff) : localDiff;
+  const finalStatus = srv && srv.reconcileStatus ? srv.reconcileStatus : localStatus;
+  const finalDetail = (srv && srv.reconcileDetail) || {
+    initialPrincipal,
+    initialRealizedPnL,
+    initialCash,
+    netPrincipalTwd: finalNetPrincipal,
+    principalTransferIn,
+    principalTransferOut,
+    txBuyOutflowTwd,
+    txSellInflowTwd,
+    txAdjustCashTwd,
+    txCashDeltaTotalTwd,
+    txRealizedPnLTotalTwd,
+    currentRealizedPnLTwd: finalRealized,
+    cashflowDelta,
+    pledgedCashInTwd,
+    totalHoldingsOwnCostTwd,
+    currentAccountCashTwd: finalCurCash,
+    systemCashTwd: finalSysCash,
+    reconcileDiff: finalDiff,
+    legacyTxCount,
+  };
 
   return {
     broker,
@@ -1961,15 +2183,25 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledge
     isLiabilityAccount,
     isBankAccount,
     isInvestmentAccount,
-    principal: isLiabilityAccount ? 0 : principal,
+    initialPrincipal: isLiabilityAccount ? 0 : initialPrincipal,
+    initialRealizedPnL,
+    netPrincipalTwd: isLiabilityAccount ? 0 : finalNetPrincipal,
+    principal: isLiabilityAccount ? 0 : finalNetPrincipal,
     loanAmount: effectiveLoan,
     loanRate,
-    realizedPnL,
+    realizedPnL: finalRealized,
+    currentRealizedPnLTwd: finalRealized,
     initialCash,
+    currentAccountCashTwd: finalCurCash,
+    systemCashTwd: finalSysCash,
+    availableCashTwd: finalSysCash,
     isSkipped,
     skippedDiff,
     warnRatio,
     cashflowDelta,
+    totalHoldingsOwnCostTwd,
+    txCashDeltaTotalTwd: finalDetail.txCashDeltaTotalTwd || 0,
+    txRealizedPnLTotalTwd: finalDetail.txRealizedPnLTotalTwd || 0,
     marginDebtTwd,
     marginMarketValTwd,
     marginOwnTwd,
@@ -1984,9 +2216,10 @@ function computeBrokerFundSnapshot(fundRow, allHoldings, allCashflows, allPledge
     shortDepositTwd,
     occupiedMarginTwd,
     marginAndShortDepositTwd: marginOwnTwd + shortDepositTwd + occupiedMarginTwd,
-    availableCashTwd,
-    reconcileDiff,
-    reconcileStatus,
+    reconcileDiff: finalDiff,
+    reconcileStatus: finalStatus,
+    legacyTxCount: finalDetail.legacyTxCount || 0,
+    reconcileDetail: finalDetail,
     monthlyInterest: loanMonthlyInterest + marginMonthlyInterest + pledgeMonthlyInterest,
   };
 }
@@ -2000,12 +2233,18 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
   const allFunds = state.dashboard.funds || [];
   const allCashflows = state.dashboard.cashflows || [];
   const allPledges = state.dashboard.pledges || [];
+  const allTransactions = state.dashboard.transactions || [];
+
+  const serverAccountMap = {};
+  (state.dashboard.brokerAccounts || []).forEach((acc) => {
+    if (acc && acc.broker) serverAccountMap[String(acc.broker).trim()] = acc;
+  });
 
   const filteredFunds = allFunds.filter(
     (f) => brokerFilter === 'ALL' || String(f.券商).trim() === brokerFilter
   );
   const brokerSnaps = filteredFunds.map((f) =>
-    computeBrokerFundSnapshot(f, allHoldings, allCashflows, allPledges, usdTwd)
+    computeBrokerFundSnapshot(f, allHoldings, allCashflows, allPledges, usdTwd, serverAccountMap, allTransactions)
   );
   const warnByBroker = {};
   brokerSnaps.forEach((s) => { warnByBroker[s.broker] = s.warnRatio; });
@@ -3540,14 +3779,58 @@ function buildAccountHoldingsSummaryHtml(brokerName, enrichedHoldings) {
   return `<div class="fund-holdings-summary">持有庫存：${top3.join('、')}${suffix}</div>`;
 }
 
+function buildReconcileDetailDrawerHtml(b) {
+  const d = b.reconcileDetail || {};
+  const initCashTxt = d.initialCash !== null && d.initialCash !== undefined
+    ? mMoney(formatCurrencyTwd(d.initialCash))
+    : '尚未設定';
+  const curCashTxt = d.currentAccountCashTwd !== null && d.currentAccountCashTwd !== undefined
+    ? mMoney(formatCurrencyTwd(d.currentAccountCashTwd))
+    : '尚未設定';
+  const diffTxt = d.reconcileDiff !== null && d.reconcileDiff !== undefined
+    ? mMoney(formatSignedCurrencyTwd(d.reconcileDiff))
+    : '--';
+  const netTransferTxt = (d.principalTransferIn || d.principalTransferOut)
+    ? `（轉入本金 +${mMoney(formatNum(d.principalTransferIn || 0, 0))} / 轉出本金 -${mMoney(formatNum(d.principalTransferOut || 0, 0))}）`
+    : '';
+
+  return `
+    <div class="reconcile-detail-drawer">
+      <div class="reconcile-detail-section">
+        <div class="reconcile-detail-section-title">1. 固定初始值（建帳快照）</div>
+        <div class="reconcile-detail-row"><span>初始本金</span><strong class="num">${mMoney(formatCurrencyTwd(d.initialPrincipal || 0))}</strong></div>
+        <div class="reconcile-detail-row"><span>初始已實現累積金額</span><strong class="num">${mMoney(formatSignedCurrencyTwd(d.initialRealizedPnL || 0))}</strong></div>
+        <div class="reconcile-detail-row"><span>初始帳戶剩餘現金</span><strong class="num">${initCashTxt}</strong></div>
+      </div>
+      <div class="reconcile-detail-section">
+        <div class="reconcile-detail-section-title">2. 建帳後累計</div>
+        <div class="reconcile-detail-row"><span>買進現金流出</span><strong class="num">${mMoney(formatSignedCurrencyTwd(d.txBuyOutflowTwd || 0))}</strong></div>
+        <div class="reconcile-detail-row"><span>賣出淨回收</span><strong class="num">${mMoney(formatSignedCurrencyTwd(d.txSellInflowTwd || 0))}</strong></div>
+        ${d.txAdjustCashTwd ? `<div class="reconcile-detail-row"><span>對帳現金調整</span><strong class="num">${mMoney(formatSignedCurrencyTwd(d.txAdjustCashTwd))}</strong></div>` : ''}
+        <div class="reconcile-detail-row"><span>建帳後已實現損益</span><strong class="num">${mMoney(formatSignedCurrencyTwd(d.txRealizedPnLTotalTwd || 0))}</strong></div>
+        <div class="reconcile-detail-row"><span>資金流水淨額${netTransferTxt}</span><strong class="num">${mMoney(formatSignedCurrencyTwd(d.cashflowDelta || 0))}</strong></div>
+        <div class="reconcile-detail-row"><span>已入戶質押借款</span><strong class="num">${mMoney(formatCurrencyTwd(d.pledgedCashInTwd || 0))}</strong></div>
+        <div class="reconcile-detail-row"><span>目前持股實付自有成本</span><strong class="num">${mMoney(formatCurrencyTwd(d.totalHoldingsOwnCostTwd || 0))}</strong></div>
+      </div>
+      <div class="reconcile-detail-section">
+        <div class="reconcile-detail-section-title">3. 結果比對</div>
+        <div class="reconcile-detail-row"><span>目前帳戶現金（初始現金＋交易異動＋流水＋質押）</span><strong class="num">${curCashTxt}</strong></div>
+        <div class="reconcile-detail-row"><span>系統推算現金（初始本金＋總已實現－持股自有成本＋流水＋質押）</span><strong class="num">${mMoney(formatCurrencyTwd(d.systemCashTwd || 0))}</strong></div>
+        <div class="reconcile-detail-row"><span>差異金額（目前帳戶現金 － 系統推算現金）</span><strong class="num">${diffTxt}</strong></div>
+      </div>
+      ${d.legacyTxCount > 0 ? `<div class="reconcile-legacy-warn">⚠️ 此帳戶有 ${d.legacyTxCount} 筆早期交易紀錄缺少「現金異動金額」欄位，系統已依預設公式相容估算；如有誤差請點「核對實際現金」補對齊。</div>` : ''}
+    </div>
+  `;
+}
+
 function renderPortfolioView() {
   const allMetrics = computePortfolioMetrics('ALL', 'ALL');
   const snaps = allMetrics.brokerSnaps;
 
   document.getElementById('funds-summary-strip').innerHTML = `
-    <span>資產帳戶本金：<strong class="num">${mMoney(formatCurrencyTwd(allMetrics.totalPrincipalAssetAccounts))}</strong></span>
+    <span>淨投入本金：<strong class="num">${mMoney(formatCurrencyTwd(allMetrics.totalPrincipalAssetAccounts))}</strong></span>
     <span>貸款＋融資＋質押：<strong class="num ${allMetrics.totalDebtAll > 0 ? 'text-warn' : ''}">${mMoney(formatCurrencyTwd(allMetrics.totalDebtAll))}</strong></span>
-    <span>自動可用現金：<strong class="num">${mMoney(formatCurrencyTwd(allMetrics.totalAvailableCashTwd))}</strong></span>
+    <span>系統推算可用現金：<strong class="num">${mMoney(formatCurrencyTwd(allMetrics.totalAvailableCashTwd))}</strong></span>
   `;
 
   const fundsListEl = document.getElementById('funds-list');
@@ -3559,31 +3842,72 @@ function renderPortfolioView() {
         const cashClass = b.availableCashTwd < 0 ? 'text-danger' : 'text-primary';
         const pnlClass = b.realizedPnL > 0 ? 'text-up' : b.realizedPnL < 0 ? 'text-down' : '';
         const showPledgeBtn = b.accountType === '證券戶' || b.pledgedHoldingsMarketValTwd > 0 || b.pledgeLoanTotalTwd > 0;
+        const isDetailOpen = Boolean(state.reconcileDetailExpanded && state.reconcileDetailExpanded[b.broker]);
+        const detailToggleBtn = !b.isLiabilityAccount
+          ? `<button type="button" class="reconcile-detail-btn" data-toggle-reconcile-detail="${escapeHtml(b.broker)}">查看對帳明細 ${isDetailOpen ? '▴' : '▾'}</button>`
+          : '';
+        const drawerHtml = (!b.isLiabilityAccount && isDetailOpen) ? buildReconcileDetailDrawerHtml(b) : '';
+        const verifyBtnHtml = !b.isLiabilityAccount
+          ? `<button type="button" class="btn btn-sm btn-reconcile-verify" data-verify-actual-cash="${escapeHtml(b.broker)}">核對實際現金</button>`
+          : '';
 
         let reconcileHtml = '';
         if (b.reconcileStatus === 'green') {
-          reconcileHtml = `<div class="reconcile-box is-green">✅ 帳戶金額已吻合（設定現金與系統推算現金一致：${mMoney(formatCurrencyTwd(b.availableCashTwd))}）</div>`;
+          reconcileHtml = `
+            <div class="reconcile-box is-green">
+              <div class="reconcile-top-row">
+                <span>✅ 帳戶金額已吻合（目前帳戶現金與系統推算一致：${mMoney(formatCurrencyTwd(b.availableCashTwd))}）</span>
+                ${detailToggleBtn}
+              </div>
+              <div class="reconcile-actions">${verifyBtnHtml}</div>
+              ${drawerHtml}
+            </div>
+          `;
         } else if (b.reconcileStatus === 'red') {
           const signDiff = formatSignedCurrencyTwd(b.reconcileDiff);
+          const curCashDisplay = b.currentAccountCashTwd !== null ? mMoney(formatCurrencyTwd(b.currentAccountCashTwd)) : '--';
           reconcileHtml = `
             <div class="reconcile-box is-red">
-              <div class="reconcile-red-title">⚠️ <strong>帳戶金額不符，差異金額：${mMoney(signDiff)}</strong></div>
+              <div class="reconcile-top-row">
+                <div class="reconcile-red-title">⚠️ <strong>帳戶金額不符，差異金額：${mMoney(signDiff)}</strong></div>
+                ${detailToggleBtn}
+              </div>
               <div class="reconcile-red-sub num">
-                目標剩餘現金 ${mMoney(formatCurrencyTwd(b.initialCash))} vs. 系統推算 ${mMoney(formatCurrencyTwd(b.availableCashTwd))}
+                目前帳戶現金 ${curCashDisplay} vs. 系統推算 ${mMoney(formatCurrencyTwd(b.availableCashTwd))}
               </div>
               <div class="reconcile-actions">
                 <button type="button" class="btn btn-sm btn-reconcile-apply" data-reconcile-apply="${escapeHtml(b.broker)}">計入已實現損益</button>
                 <button type="button" class="btn btn-sm btn-reconcile-skip" data-reconcile-skip="${escapeHtml(b.broker)}">略過</button>
+                ${verifyBtnHtml}
               </div>
+              ${drawerHtml}
             </div>
           `;
         } else if (b.reconcileStatus === 'blue') {
           const skipTxt = b.reconcileDiff !== null
             ? `已略過差異（差異金額：${mMoney(formatSignedCurrencyTwd(b.reconcileDiff))}）`
             : '已略過期初對帳（尚未核對初始現金）';
-          reconcileHtml = `<div class="reconcile-box is-blue">ℹ️ ${skipTxt}</div>`;
+          reconcileHtml = `
+            <div class="reconcile-box is-blue">
+              <div class="reconcile-top-row">
+                <span>ℹ️ ${skipTxt}</span>
+                ${detailToggleBtn}
+              </div>
+              <div class="reconcile-actions">${verifyBtnHtml}</div>
+              ${drawerHtml}
+            </div>
+          `;
         } else if (b.reconcileStatus === 'unset') {
-          reconcileHtml = `<div class="reconcile-box is-blue">ℹ️ 尚未設定帳戶剩餘現金（系統推算現金：${mMoney(formatCurrencyTwd(b.availableCashTwd))}）</div>`;
+          reconcileHtml = `
+            <div class="reconcile-box is-blue">
+              <div class="reconcile-top-row">
+                <span>ℹ️ 尚未設定初始帳戶剩餘現金（系統推算現金：${mMoney(formatCurrencyTwd(b.availableCashTwd))}）</span>
+                ${detailToggleBtn}
+              </div>
+              <div class="reconcile-actions">${verifyBtnHtml}</div>
+              ${drawerHtml}
+            </div>
+          `;
         }
 
         const marginRatioBadge = b.brokerMarginRatio !== null
@@ -3614,7 +3938,7 @@ function renderPortfolioView() {
             </div>
             <div class="fund-metrics-grid">
               <div>
-                <div class="fund-metric-label">${b.isLiabilityAccount ? '負債總額' : '初始本金'}</div>
+                <div class="fund-metric-label">${b.isLiabilityAccount ? '負債總額' : '目前淨投入本金'}</div>
                 <div class="fund-metric-val num ${b.isLiabilityAccount ? 'text-warn' : ''}">${mMoney(formatCompactTwd(b.isLiabilityAccount ? b.loanAmount : b.principal))}</div>
               </div>
               <div>
@@ -3622,15 +3946,15 @@ function renderPortfolioView() {
                 <div class="fund-metric-val num ${b.loanAmount > 0 ? 'text-warn' : ''}">${mMoney(formatCompactTwd(b.loanAmount))} (${b.loanRate}%)</div>
               </div>
               <div>
-                <div class="fund-metric-label">已實現累積金額</div>
+                <div class="fund-metric-label">目前累計已實現</div>
                 <div class="fund-metric-val num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(b.realizedPnL))}</div>
               </div>
             </div>
             <div class="fund-auto-strip num">
               <span>系統推算現金：<strong class="${cashClass}">${mMoney(formatCompactTwd(b.availableCashTwd))}</strong></span>
-              <span>流水淨變動：<strong class="${b.cashflowDelta >= 0 ? 'text-up' : 'text-down'}">${mMoney(formatSignedCurrencyTwd(b.cashflowDelta))}</strong></span>
+              <span>目前帳戶現金：<strong>${b.currentAccountCashTwd !== null ? mMoney(formatCompactTwd(b.currentAccountCashTwd)) : '尚未設定'}</strong></span>
               <span>融資 / 質押借款：<strong>${mMoney(formatCompactTwd(b.marginDebtTwd))} / ${mMoney(formatCompactTwd(b.pledgeLoanTotalTwd))}</strong></span>
-              <span>自備／保證金：<strong>${mMoney(formatCompactTwd(b.marginAndShortDepositTwd))}</strong></span>
+              <span>流水淨變動：<strong class="${b.cashflowDelta >= 0 ? 'text-up' : 'text-down'}">${mMoney(formatSignedCurrencyTwd(b.cashflowDelta))}</strong></span>
             </div>
             ${holdingsSummaryHtml}
             ${(marginRatioBadge || pledgeRatioBadge) ? `<div class="fund-ratio-row">${marginRatioBadge}${pledgeRatioBadge}<span class="kpi-sub num">警示水位 ${b.warnRatio}%</span></div>` : ''}
@@ -5045,21 +5369,66 @@ function closeModal(id) {
   document.getElementById(id).classList.add('hidden');
 }
 
+function populateGeminiModelSelect(selectedModel = 'gemini-3.8-flash', loadedModels = []) {
+  const selectEl = document.getElementById('input-gemini-model');
+  const customInput = document.getElementById('input-gemini-custom-model');
+  if (!selectEl) return;
+
+  const defaults = [
+    { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash（預設・最新快速視覺模型）' },
+    { id: 'gemini-3.6-flash', label: 'gemini-3.6-flash' },
+    { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash（備援相容模型）' },
+  ];
+  const seen = new Set();
+  const options = [];
+  (Array.isArray(loadedModels) ? loadedModels : []).forEach((id) => {
+    const clean = String(id || '').replace(/^models\//, '').trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    options.push({ id: clean, label: `${clean}（帳號可用）` });
+  });
+  defaults.forEach((d) => {
+    if (!seen.has(d.id)) {
+      seen.add(d.id);
+      options.push(d);
+    }
+  });
+
+  selectEl.innerHTML = options
+    .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`)
+    .concat('<option value="__custom__">手動輸入模型 ID...</option>')
+    .join('');
+
+  const targetModel = String(selectedModel || 'gemini-3.8-flash').trim() || 'gemini-3.8-flash';
+  if (seen.has(targetModel)) {
+    selectEl.value = targetModel;
+    if (customInput) {
+      customInput.classList.add('hidden');
+      customInput.value = '';
+    }
+  } else {
+    selectEl.value = '__custom__';
+    if (customInput) {
+      customInput.classList.remove('hidden');
+      customInput.value = targetModel;
+    }
+  }
+}
+
 function openSettingsModal() {
   applyTheme(state.uiTheme);
   document.getElementById('input-gas-url').value = getApiUrl();
   document.getElementById('input-default-warn-ratio').value = state.defaultWarnRatio || 150;
   const geminiKeyInput = document.getElementById('input-gemini-api-key');
-  const geminiModelSelect = document.getElementById('input-gemini-model');
   if (geminiKeyInput) {
     geminiKeyInput.type = 'password';
     geminiKeyInput.value = getGeminiApiKey();
   }
-  if (geminiModelSelect) {
-    geminiModelSelect.value = getGeminiModel();
-  }
+  populateGeminiModelSelect(getGeminiModel(), getGeminiLoadedModels());
   const toggleKeyBtn = document.getElementById('btn-toggle-gemini-key');
   if (toggleKeyBtn) toggleKeyBtn.textContent = '顯示';
+  const keyStatus = document.getElementById('gemini-key-test-status');
+  if (keyStatus) keyStatus.classList.add('hidden');
   document.getElementById('settings-test-status').classList.add('hidden');
   openModal('modal-settings');
 }
@@ -5089,16 +5458,19 @@ function toggleHoldingTradeFields() {
 function updateHoldingFundingPreview() {
   const groupEl = document.getElementById('holding-funding-mode-group');
   const previewEl = document.getElementById('holding-funding-preview');
+  const feeWrap = document.getElementById('holding-buy-fee-wrap');
   if (!groupEl || !previewEl) return;
 
   const checkedRadio = document.querySelector('input[name="holding-funding-mode"]:checked');
   const mode = checkedRadio ? checkedRadio.value : 'buy';
+  if (feeWrap) feeWrap.classList.toggle('hidden', mode !== 'buy');
   if (mode !== 'buy') {
-    previewEl.textContent = '不扣除帳戶現金';
+    previewEl.textContent = '不扣除帳戶現金（標記為期初庫存）';
     return;
   }
 
   const usdTwd = getUsdTwdRate();
+  const buyFee = Math.max(0, Math.round(toNum(document.getElementById('holding-buy-fee')?.value) || 0));
   const sample = {
     市場: document.getElementById('holding-market').value,
     股數: toNum(document.getElementById('holding-shares').value) || 0,
@@ -5108,7 +5480,7 @@ function updateHoldingFundingPreview() {
     '融資成數%': toNum(document.getElementById('holding-margin-ratio').value) ?? 60,
     '融券成數%': toNum(document.getElementById('holding-short-ratio').value) ?? 90,
   };
-  const outlayTwd = Math.round(computeHoldingCapitalOutlayTwd(sample, usdTwd));
+  const outlayTwd = Math.round(computeHoldingCapitalOutlayTwd(sample, usdTwd) + buyFee);
   previewEl.textContent = outlayTwd > 0 ? `預計扣款：NT$ ${formatNum(outlayTwd, 0)}` : '請輸入股數與成本均價';
 }
 
@@ -5151,6 +5523,8 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-short-ratio').value = 90;
     document.getElementById('holding-is-pledged').checked = false;
     document.getElementById('holding-pledged-shares').value = '';
+    const buyFeeEl = document.getElementById('holding-buy-fee');
+    if (buyFeeEl) buyFeeEl.value = 0;
     if (buyRadio) buyRadio.checked = true;
     if (fundingGroup) fundingGroup.classList.remove('hidden');
     if (shortcutBar) shortcutBar.classList.remove('hidden');
@@ -5262,7 +5636,7 @@ function updateFundModalReconcileHint() {
   const filledCount = [pVal, rVal, cVal].filter((v) => v !== null).length;
 
   const origBroker = document.getElementById('fund-original-broker').value.trim();
-  let usedAndFlowNet = 0;
+  let usedOffset = 0;
   if (origBroker) {
     const f = (state.dashboard.funds || []).find((item) => item.券商 === origBroker);
     if (f) {
@@ -5271,11 +5645,12 @@ function updateFundModalReconcileHint() {
         state.dashboard.holdings || [],
         state.dashboard.cashflows || [],
         state.dashboard.pledges || [],
-        getUsdTwdRate()
+        getUsdTwdRate(),
+        null,
+        state.dashboard.transactions || []
       );
-      // availableCashTwd = p + r + pledgedCashIn + cashflowDelta - usedCapital
-      // => p + r - cash = usedCapital - pledgedCashIn - cashflowDelta
-      usedAndFlowNet = snap.principal + snap.realizedPnL - snap.availableCashTwd;
+      // 令 初始帳戶剩餘現金 = 初始本金 + 初始已實現 - (目前持股自有成本 + 交易現金淨變動 - 建帳後已實現)
+      usedOffset = (snap.totalHoldingsOwnCostTwd || 0) + (snap.txCashDeltaTotalTwd || 0) - (snap.txRealizedPnLTotalTwd || 0);
     }
   }
 
@@ -5304,15 +5679,15 @@ function updateFundModalReconcileHint() {
     let inferLabel = '';
     if (cVal === null) {
       inferField = 'fund-initial-cash';
-      inferVal = Math.round(pVal + rVal - usedAndFlowNet);
+      inferVal = Math.round(pVal + rVal - usedOffset);
       inferLabel = '初始帳戶剩餘現金';
     } else if (rVal === null) {
       inferField = 'fund-initial-realized';
-      inferVal = Math.round(cVal + usedAndFlowNet - pVal);
+      inferVal = Math.round(cVal + usedOffset - pVal);
       inferLabel = '初始已實現累積金額';
     } else {
       inferField = 'fund-initial-principal';
-      inferVal = Math.round(cVal + usedAndFlowNet - rVal);
+      inferVal = Math.round(cVal + usedOffset - rVal);
       inferLabel = '初始本金';
     }
     hintEl.className = 'status-banner is-ok';
@@ -5322,15 +5697,73 @@ function updateFundModalReconcileHint() {
     applyBtn.dataset.inferVal = String(inferVal);
     applyBtn.classList.remove('hidden');
   } else {
-    const estSysCash = Math.round(pVal + rVal - usedAndFlowNet);
-    const diff = Math.round(cVal - estSysCash);
-    if (diff === 0) {
+    const estInitCash = Math.round(pVal + rVal - usedOffset);
+    const diff = Math.round(cVal - estInitCash);
+    if (Math.abs(diff) <= 1) {
       hintEl.className = 'status-banner is-ok';
-      hintEl.textContent = '✅ 三欄齊全且設定現金與目前推算現金完全吻合！';
+      hintEl.textContent = '✅ 三欄齊全且與目前對帳公式完全吻合！';
     } else {
       hintEl.className = 'status-banner is-info';
-      hintEl.textContent = `目前設定剩餘現金與推算現金差異 ${formatSignedCurrencyTwd(diff)}，儲存後可於帳戶卡片直接「計入已實現損益」或「略過」。`;
+      hintEl.textContent = `儲存後對帳差異將為 ${formatSignedCurrencyTwd(diff)}，可於帳戶卡片直接「計入已實現損益」或「略過」。`;
     }
+  }
+}
+
+function openVerifyCashModal(brokerName) {
+  const f = (state.dashboard.funds || []).find((item) => String(item.券商 || '').trim() === brokerName);
+  if (!f) return;
+  const serverMap = {};
+  (state.dashboard.brokerAccounts || []).forEach((acc) => { if (acc && acc.broker) serverMap[String(acc.broker).trim()] = acc; });
+  const snap = computeBrokerFundSnapshot(
+    f,
+    state.dashboard.holdings || [],
+    state.dashboard.cashflows || [],
+    state.dashboard.pledges || [],
+    getUsdTwdRate(),
+    serverMap,
+    state.dashboard.transactions || []
+  );
+
+  document.getElementById('verify-cash-broker').value = brokerName;
+  document.getElementById('modal-verify-cash-title').textContent = `核對實際現金餘額：${brokerName}`;
+  const curCashTxt = snap.currentAccountCashTwd !== null ? formatCurrencyTwd(snap.currentAccountCashTwd) : '尚未設定';
+  document.getElementById('verify-cash-current-banner').textContent =
+    `目前帳戶現金：${curCashTxt} ｜ 系統推算現金：${formatCurrencyTwd(snap.systemCashTwd)}`;
+  const actualInput = document.getElementById('verify-cash-actual');
+  actualInput.value = snap.currentAccountCashTwd !== null ? snap.currentAccountCashTwd : Math.round(snap.systemCashTwd);
+  updateVerifyCashPreview();
+  openModal('modal-verify-cash');
+}
+
+function updateVerifyCashPreview() {
+  const broker = document.getElementById('verify-cash-broker').value.trim();
+  const f = (state.dashboard.funds || []).find((item) => String(item.券商 || '').trim() === broker);
+  const preview = document.getElementById('verify-cash-preview');
+  if (!f || !preview) return;
+  const actual = toNum(document.getElementById('verify-cash-actual').value);
+  if (actual === null) {
+    preview.classList.add('hidden');
+    return;
+  }
+  const serverMap = {};
+  (state.dashboard.brokerAccounts || []).forEach((acc) => { if (acc && acc.broker) serverMap[String(acc.broker).trim()] = acc; });
+  const snap = computeBrokerFundSnapshot(
+    f,
+    state.dashboard.holdings || [],
+    state.dashboard.cashflows || [],
+    state.dashboard.pledges || [],
+    getUsdTwdRate(),
+    serverMap,
+    state.dashboard.transactions || []
+  );
+  const suggestedDiff = Math.round(actual - snap.systemCashTwd);
+  preview.classList.remove('hidden');
+  if (Math.abs(suggestedDiff) <= 1) {
+    preview.className = 'status-banner is-ok';
+    preview.textContent = '✅ 實際餘額與系統推算現金吻合（差異 NT$ 0）。';
+  } else {
+    preview.className = 'status-banner is-warn';
+    preview.textContent = `實際餘額與系統推算相差 ${formatSignedCurrencyTwd(suggestedDiff)}：點「計入已實現損益」將寫入一筆對帳調整紀錄並自動對齊，不會改寫初始剩餘現金。`;
   }
 }
 
@@ -5355,12 +5788,16 @@ function openFundModal(brokerName = '') {
   } else {
     const f = (state.dashboard.funds || []).find((item) => item.券商 === brokerName);
     if (!f) return;
+    const serverMap = {};
+    (state.dashboard.brokerAccounts || []).forEach((acc) => { if (acc && acc.broker) serverMap[String(acc.broker).trim()] = acc; });
     const snap = computeBrokerFundSnapshot(
       f,
       state.dashboard.holdings || [],
       state.dashboard.cashflows || [],
       state.dashboard.pledges || [],
-      getUsdTwdRate()
+      getUsdTwdRate(),
+      serverMap,
+      state.dashboard.transactions || []
     );
     document.getElementById('modal-fund-title').textContent = `編輯帳戶：${f.券商}`;
     document.getElementById('fund-original-broker').value = f.券商 || '';
@@ -6064,6 +6501,20 @@ function bindEvents() {
       return;
     }
 
+    const toggleDetailBtn = e.target.closest('[data-toggle-reconcile-detail]');
+    if (toggleDetailBtn) {
+      const broker = toggleDetailBtn.dataset.toggleReconcileDetail;
+      state.reconcileDetailExpanded[broker] = !state.reconcileDetailExpanded[broker];
+      renderPortfolioView();
+      return;
+    }
+
+    const verifyCashBtn = e.target.closest('[data-verify-actual-cash]');
+    if (verifyCashBtn) {
+      openVerifyCashModal(verifyCashBtn.dataset.verifyActualCash);
+      return;
+    }
+
     const editFund = e.target.closest('[data-edit-fund]');
     if (editFund) { openFundModal(editFund.dataset.editFund); return; }
     const editHold = e.target.closest('[data-edit-holding]');
@@ -6126,6 +6577,7 @@ function bindEvents() {
   [
     'holding-shares',
     'holding-cost',
+    'holding-buy-fee',
     'holding-occupied-margin',
     'holding-margin-ratio',
     'holding-short-ratio',
@@ -6608,13 +7060,26 @@ function bindEvents() {
 
     const geminiKeyEl = document.getElementById('input-gemini-api-key');
     const geminiModelEl = document.getElementById('input-gemini-model');
+    const geminiCustomEl = document.getElementById('input-gemini-custom-model');
     if (geminiKeyEl) {
-      const kVal = geminiKeyEl.value.trim();
-      if (kVal) localStorage.setItem(STORAGE_KEYS.GEMINI_API_KEY, kVal);
-      else localStorage.removeItem(STORAGE_KEYS.GEMINI_API_KEY);
+      const kVal = geminiKeyEl.value.replace(/\s+/g, '');
+      if (kVal) {
+        if (/[^\x20-\x7E]/.test(kVal)) {
+          showToast('Gemini API Key 含有無效字元，請重新貼上', 'err');
+          return;
+        }
+        localStorage.setItem(STORAGE_KEYS.GEMINI_API_KEY, kVal);
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.GEMINI_API_KEY);
+      }
     }
     if (geminiModelEl && geminiModelEl.value) {
-      localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, geminiModelEl.value.trim());
+      const chosenModel = geminiModelEl.value === '__custom__'
+        ? ((geminiCustomEl && geminiCustomEl.value) || '').trim()
+        : geminiModelEl.value.trim();
+      if (chosenModel) {
+        localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, chosenModel);
+      }
     }
 
     if (newUrl) localStorage.setItem(STORAGE_KEYS.API_URL, newUrl);
@@ -6631,6 +7096,57 @@ function bindEvents() {
     if (state.activeTab === 'sectors') await loadSectorsSWR(true);
     showToast(newUrl ? '已儲存 Web App URL 並同步試算表' : '已儲存設定（展示模式）', 'ok');
   });
+
+  const geminiModelSelect = document.getElementById('input-gemini-model');
+  if (geminiModelSelect) {
+    geminiModelSelect.addEventListener('change', (e) => {
+      const customInp = document.getElementById('input-gemini-custom-model');
+      if (customInp) customInp.classList.toggle('hidden', e.target.value !== '__custom__');
+    });
+  }
+
+  const testGeminiKeyBtn = document.getElementById('btn-test-gemini-key');
+  if (testGeminiKeyBtn) {
+    testGeminiKeyBtn.addEventListener('click', testGeminiKeyAndLoadModels);
+  }
+
+  const verifyCashActualInp = document.getElementById('verify-cash-actual');
+  if (verifyCashActualInp) {
+    verifyCashActualInp.addEventListener('input', updateVerifyCashPreview);
+  }
+
+  const submitVerifyCash = async (subMode) => {
+    const broker = document.getElementById('verify-cash-broker').value.trim();
+    const actualCash = toNum(document.getElementById('verify-cash-actual').value);
+    if (!broker || actualCash === null) {
+      showToast('請填入有效的實際帳戶餘額', 'warn');
+      return;
+    }
+    try {
+      await apiPost({
+        operation: 'reconcileFund',
+        broker,
+        mode: 'verifyActualCash',
+        actualCash,
+        subMode,
+      });
+      closeModal('modal-verify-cash');
+      await loadDashboardSWR(true);
+      showToast(
+        subMode === 'skip'
+          ? `已將「${broker}」轉為略過藍燈（未改寫初始現金）`
+          : `已完成「${broker}」實際餘額對齊（已寫入對帳調整紀錄） ✅`,
+        'ok'
+      );
+    } catch (err) {
+      showToast(`對帳失敗：${err.message}`, 'err');
+    }
+  };
+
+  const verifyApplyBtn = document.getElementById('btn-verify-cash-apply');
+  if (verifyApplyBtn) verifyApplyBtn.addEventListener('click', () => submitVerifyCash('applyToRealized'));
+  const verifySkipBtn = document.getElementById('btn-verify-cash-skip');
+  if (verifySkipBtn) verifySkipBtn.addEventListener('click', () => submitVerifyCash('skip'));
 
   const toggleGeminiKeyBtn = document.getElementById('btn-toggle-gemini-key');
   if (toggleGeminiKeyBtn) {
@@ -6701,6 +7217,9 @@ function bindEvents() {
 
     const fundingRadio = !id ? document.querySelector('input[name="holding-funding-mode"]:checked') : null;
     const fundingMode = fundingRadio ? fundingRadio.value : 'buy';
+    const buyFee = (!id && fundingMode === 'buy')
+      ? Math.max(0, Math.round(toNum(document.getElementById('holding-buy-fee')?.value) || 0))
+      : 0;
 
     try {
       await apiPost({
@@ -6710,13 +7229,14 @@ function bindEvents() {
         rowIndex: rowIndex ? Number(rowIndex) : undefined,
         fundingMode: id ? undefined : fundingMode,
         deductCash: id ? undefined : fundingMode === 'buy',
+        buyFee: id ? undefined : buyFee,
         data,
       });
       closeModal('modal-holding');
       await loadDashboardSWR(true);
       const toastMsg = id
         ? '部位已更新'
-        : (fundingMode === 'buy' ? '已新增部位並同步扣除帳戶現金與寫入買進紀錄' : '已補登期初既有庫存（未扣除帳戶現金）');
+        : (fundingMode === 'buy' ? '已新增部位並寫入買進交易紀錄（不改期初欄位）' : '已補登期初既有庫存（不扣除帳戶現金）');
       showToast(toastMsg, 'ok');
     } catch (err) {
       showToast(`儲存失敗：${err.message}`, 'err');
@@ -7276,8 +7796,9 @@ function compressImageToJpegBase64(file, maxWidth = 1200, quality = 0.82) {
         ctx.fillRect(0, 0, targetW, targetH);
         ctx.drawImage(img, 0, 0, targetW, targetH);
         const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        const base64 = dataUrl.split(',')[1] || '';
-        resolve({ mimeType: 'image/jpeg', data: base64 });
+        const base64 = dataUrl.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+        const sizeKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
+        resolve({ mimeType: 'image/jpeg', data: base64, sizeKb, width: targetW, height: targetH });
       } catch (err) {
         reject(err);
       } finally {
@@ -7294,14 +7815,114 @@ function compressImageToJpegBase64(file, maxWidth = 1200, quality = 0.82) {
   });
 }
 
-async function callGeminiVisionForScreenshots(files, apiKey, model) {
-  if (!apiKey) throw new Error('請先至設定頁輸入 Gemini API Key，或切換為「免 API 模式」');
+function diagnoseGeminiFetchError(err, model) {
+  const onlineState = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'online';
+  const host = 'generativelanguage.googleapis.com';
+  if (err && err.name === 'AbortError') {
+    return new Error(`請求逾時 (45s)｜網路狀態：${onlineState}｜模型：${model}｜網域：${host}（請檢查行動網路穩定度或切換模型再試）`);
+  }
+  const rawMsg = (err && err.message) || String(err || 'Failed to fetch');
+  if (err instanceof TypeError || /failed to fetch|load failed|networkerror/i.test(rawMsg)) {
+    return new Error(
+      `${rawMsg}｜網路狀態：${onlineState}｜模型：${model}｜請求網域：${host} — 可能受瀏覽器快取、擋廣告/DNS/VPN 或舊版 Service Worker 阻擋（請於設定測試 Key 或改用「免 API 模式」）`
+    );
+  }
+  return err instanceof Error ? err : new Error(rawMsg);
+}
+
+async function fetchGeminiAvailableModels(rawApiKey) {
+  const cleanKey = cleanAndValidateGeminiApiKey(rawApiKey);
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 20000) : null;
+
+  let resp;
+  try {
+    resp = await fetch(endpoint, {
+      method: 'GET',
+      signal: controller ? controller.signal : undefined,
+    });
+  } catch (err) {
+    throw diagnoseGeminiFetchError(err, 'models.list');
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+
+  const rawBody = await resp.text();
+  let json = null;
+  try {
+    json = JSON.parse(rawBody);
+  } catch (_) {
+    json = null;
+  }
+
+  if (!resp.ok) {
+    const apiMsg = (json && json.error && json.error.message) || rawBody.slice(0, 140) || `HTTP ${resp.status}`;
+    throw new Error(`HTTP ${resp.status}：${apiMsg}`);
+  }
+
+  const models = Array.isArray(json && json.models) ? json.models : [];
+  return models
+    .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+    .map((m) => String(m.name || '').replace(/^models\//, '').trim())
+    .filter(Boolean);
+}
+
+async function testGeminiKeyAndLoadModels() {
+  const keyInput = document.getElementById('input-gemini-api-key');
+  const statusEl = document.getElementById('gemini-key-test-status');
+  const testBtn = document.getElementById('btn-test-gemini-key');
+  if (!keyInput || !statusEl) return;
+
+  statusEl.classList.remove('hidden', 'is-ok', 'is-err', 'is-warn');
+  statusEl.textContent = '正在連線 Gemini API 並讀取可用模型清單...';
+  if (testBtn) testBtn.disabled = true;
+
+  try {
+    const cleanKey = cleanAndValidateGeminiApiKey(keyInput.value);
+    keyInput.value = cleanKey;
+    localStorage.setItem(STORAGE_KEYS.GEMINI_API_KEY, cleanKey);
+
+    const availableModels = await fetchGeminiAvailableModels(cleanKey);
+    if (availableModels.length === 0) {
+      throw new Error('連線成功但此 Key 查無支援 generateContent 的模型');
+    }
+
+    localStorage.setItem(STORAGE_KEYS.GEMINI_LOADED_MODELS, JSON.stringify(availableModels));
+    const currentModel = getGeminiModel();
+    const preferred = availableModels.includes(currentModel)
+      ? currentModel
+      : (availableModels.find((m) => m.includes('flash')) || availableModels[0]);
+    localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, preferred);
+    populateGeminiModelSelect(preferred, availableModels);
+
+    statusEl.textContent = `✅ Key 驗證成功！已載入 ${availableModels.length} 個可用模型（目前選用：${preferred}）`;
+    statusEl.classList.add('is-ok');
+  } catch (err) {
+    statusEl.textContent = `❌ 測試失敗：${err.message}`;
+    statusEl.classList.add('is-err');
+  } finally {
+    if (testBtn) testBtn.disabled = false;
+  }
+}
+
+async function callGeminiVisionForScreenshots(files, rawApiKey, model, onProgress = null) {
+  const cleanKey = cleanAndValidateGeminiApiKey(rawApiKey);
   if (!files || files.length === 0) throw new Error('請先選擇至少一張券商截圖');
 
   let encodedParts = [];
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 45000) : null;
+
   try {
     encodedParts = await Promise.all(files.map((f) => compressImageToJpegBase64(f, 1200, 0.82)));
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const totalKb = encodedParts.reduce((s, p) => s + (p.sizeKb || 0), 0);
+    const sizeDetail = encodedParts.map((p, idx) => `#${idx + 1} ${p.sizeKb}KB (${p.width}×${p.height})`).join('、');
+    if (typeof onProgress === 'function') {
+      onProgress(`圖片壓縮完成（共 ${encodedParts.length} 張，合計 ${totalKb} KB：${sizeDetail}），正送出至 ${model}...`);
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
     const parts = [{ text: buildBrokerScreenshotPrompt() }];
     encodedParts.forEach((imgPart) => {
       parts.push({
@@ -7312,17 +7933,23 @@ async function callGeminiVisionForScreenshots(files, apiKey, model) {
       });
     });
 
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+    let resp;
+    try {
+      resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller ? controller.signal : undefined,
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+    } catch (fetchErr) {
+      throw diagnoseGeminiFetchError(fetchErr, model);
+    }
 
     const rawBody = await resp.text();
     let json = null;
@@ -7333,8 +7960,8 @@ async function callGeminiVisionForScreenshots(files, apiKey, model) {
     }
 
     if (!resp.ok) {
-      const apiMsg = (json && json.error && json.error.message) || rawBody.slice(0, 120) || `HTTP ${resp.status}`;
-      throw new Error(`Gemini API 錯誤 (${resp.status})：${apiMsg}`);
+      const apiMsg = (json && json.error && json.error.message) || rawBody.slice(0, 140) || `HTTP ${resp.status}`;
+      throw new Error(`HTTP ${resp.status}：${apiMsg}`);
     }
 
     const candidateText = json
@@ -7348,8 +7975,11 @@ async function callGeminiVisionForScreenshots(files, apiKey, model) {
     if (!candidateText.trim()) {
       throw new Error('Gemini 未回傳有效辨識內容，請改用更清晰的截圖或切換不同模型');
     }
-    return parseAiTradeJsonResponse(candidateText);
+    const parsed = parseAiTradeJsonResponse(candidateText);
+    parsed.compressedTotalKb = totalKb;
+    return parsed;
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
     // 辨識完成後立即釋放壓縮後 Base64 記憶體，絕不保留任何圖片內容
     encodedParts.forEach((p) => { p.data = ''; });
     encodedParts = [];
@@ -7773,10 +8403,12 @@ function bindScreenshotImportEvents() {
       const model = getGeminiModel();
       state.screenshotImport.isRecognizing = true;
       renderScreenshotFilesList();
-      setScreenshotStatusBanner(`正在壓縮圖片並呼叫 ${model} 解析中...`, 'ok');
+      setScreenshotStatusBanner(`正在使用 Canvas 壓縮圖片（最大寬度 1200px）並準備呼叫 ${model}...`, 'ok');
 
       try {
-        const parsed = await callGeminiVisionForScreenshots(files, apiKey, model);
+        const parsed = await callGeminiVisionForScreenshots(files, apiKey, model, (progressMsg) => {
+          setScreenshotStatusBanner(progressMsg, 'ok');
+        });
         state.screenshotImport.rows = parsed.items;
         state.screenshotImport.detectedBroker = parsed.detectedBroker || '';
         state.screenshotImport.files = [];
@@ -7784,7 +8416,8 @@ function bindScreenshotImportEvents() {
           populateScreenshotTargetBrokerSelect(parsed.detectedBroker);
         }
         renderScreenshotReviewTable();
-        setScreenshotStatusBanner(`✅ 成功辨識 ${parsed.items.length} 筆明細！請核對下方欄位後點擊「確認全部匯入」。`, 'ok');
+        const kbHint = parsed.compressedTotalKb ? `（圖片壓縮約 ${parsed.compressedTotalKb} KB）` : '';
+        setScreenshotStatusBanner(`✅ 成功辨識 ${parsed.items.length} 筆明細${kbHint}！請核對下方欄位後點擊「確認全部匯入」。`, 'ok');
       } catch (err) {
         setScreenshotStatusBanner(`AI 辨識失敗：${err.message}`, 'err');
       } finally {
