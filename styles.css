@@ -3627,3 +3627,137 @@ textarea.input-control {
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* 賣出視窗：證交稅三層上下分層與雙欄輸入框等高切齊 */
+.tax-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.sell-tax-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: end;
+  margin-top: 10px;
+}
+
+.sell-tax-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sell-tax-field label {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 1.3;
+  margin-bottom: 6px;
+}
+
+.sell-tax-field input.input-control {
+  width: 100%;
+  height: 42px;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.sell-tax-formula-footer {
+  margin-top: 8px;
+}
+
+/* 未實現手續費折數切換器 & 除權息顯示樣式 */
+.unrealized-fee-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.unrealized-fee-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.unrealized-fee-seg .seg-btn {
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+.unrealized-custom-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.unrealized-custom-wrap input {
+  width: 66px;
+  height: 30px;
+  padding: 2px 6px;
+  text-align: right;
+}
+
+.unrealized-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1.5px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--accent, #38bdf8);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.unrealized-mode-chip:hover {
+  background: rgba(56, 189, 248, 0.22);
+}
+
+.hero-dividend-subline {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.holding-exit-cost-hint {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.holding-dividend-row {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.compact-div-sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-up, #10b981);
+  margin-top: 1px;
+}
+
+.sell-dividend-ref-line {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dotted rgba(148, 163, 184, 0.3);
+  font-size: 11px;
+  color: var(--text-muted);
+}

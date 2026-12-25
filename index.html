@@ -147,6 +147,18 @@
               </label>
               <button id="btn-toggle-holdings-view" type="button" class="btn btn-secondary btn-sm holdings-view-toggle-btn" data-toggle-holdings-view="1">☰ 精簡列表</button>
             </div>
+            <div id="unrealized-fee-toolbar" class="unrealized-fee-toolbar">
+              <span class="unrealized-fee-label">未實現賣出費</span>
+              <div class="segmented-row unrealized-fee-seg" role="group" aria-label="未實現手續費折數檢視模式">
+                <button type="button" class="seg-btn active" data-unrealized-fee-mode="broker">各券商折數</button>
+                <button type="button" class="seg-btn" data-unrealized-fee-mode="full10">10折 (券商APP)</button>
+                <button type="button" class="seg-btn" data-unrealized-fee-mode="custom">自訂折數</button>
+              </div>
+              <label id="unrealized-custom-discount-wrap" class="unrealized-custom-wrap hidden" for="input-unrealized-custom-discount">
+                <input id="input-unrealized-custom-discount" type="number" step="0.1" min="0" max="10" class="input-control input-control-sm num" value="2.8" />
+                <span>折</span>
+              </label>
+            </div>
           </div>
           <div id="holdings-list" class="holdings-list"></div>
         </div>
@@ -724,6 +736,12 @@
           <div id="holding-buy-fee-formula" class="fee-formula-hint"></div>
         </div>
 
+        <div id="holding-dividend-wrap" class="form-group" style="margin-bottom:10px;">
+          <label id="holding-dividend-label" for="holding-dividend-total">累計除權息金額 (NT$)</label>
+          <input id="holding-dividend-total" type="number" step="any" min="0" class="input-control num" value="0" />
+          <div class="fee-formula-hint">僅供補登或修正歷史已領配息，直接修改此欄不會變動帳戶現金</div>
+        </div>
+
         <div id="holding-funding-mode-group" class="funding-mode-box">
           <div class="funding-mode-head">
             <span>資金扣款方式</span>
@@ -918,29 +936,27 @@
         </div>
 
         <div id="sell-tax-section" class="fee-config-box">
-          <div class="fee-config-head">
-            <span class="fee-config-title">證券／期交稅設定</span>
-            <div class="tax-rate-pills">
-              <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.3">一般股 0.3%</button>
-              <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.1">ETF/權證 0.1%</button>
-              <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.15">當沖 0.15%</button>
-              <button type="button" class="tax-rate-pill" data-sell-tax-rate="0">債券ETF 0%</button>
-            </div>
+          <div class="tax-section-header">
+            <span class="fee-config-title">交易稅 / 證交稅設定</span>
+            <button id="btn-reset-sell-tax" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
           </div>
-          <div class="form-grid-2">
-            <div class="form-group" style="margin-bottom:0;">
+          <div class="tax-rate-pills">
+            <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.3">一般股 0.3%</button>
+            <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.1">ETF/權證 0.1%</button>
+            <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.15">當沖 0.15%</button>
+            <button type="button" class="tax-rate-pill" data-sell-tax-rate="0">債券ETF 0%</button>
+          </div>
+          <div class="sell-tax-grid">
+            <div class="sell-tax-field">
               <label for="sell-tax-rate">交易稅率 (%)</label>
               <input id="sell-tax-rate" type="number" step="0.001" min="0" class="input-control num" value="0.3" />
             </div>
-            <div class="form-group" style="margin-bottom:0;">
-              <div class="fee-label-row">
-                <label id="sell-tax-label" for="sell-tax">交易稅金額 (NT$)</label>
-                <button id="btn-reset-sell-tax" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
-              </div>
+            <div class="sell-tax-field">
+              <label id="sell-tax-label" for="sell-tax">交易稅金額 (NT$)</label>
               <input id="sell-tax" type="number" step="any" min="0" class="input-control num" value="0" />
             </div>
           </div>
-          <div id="sell-tax-formula" class="fee-formula-hint" style="margin-top:6px;"></div>
+          <div id="sell-tax-formula" class="fee-formula-hint sell-tax-formula-footer"></div>
         </div>
 
         <div id="sell-margin-fields" class="form-grid-2 hidden">
@@ -1488,6 +1504,84 @@
           <button id="btn-verify-cash-apply" type="button" class="btn btn-primary">計入已實現損益</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 16：記錄除權息（現金股利／配股） ==================== -->
+  <div id="modal-dividend" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-dividend-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-dividend-title" class="modal-title">記錄除權息</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-dividend" aria-label="關閉">✕</button>
+      </div>
+      <form id="form-dividend" class="modal-body">
+        <input id="dividend-holding-id" type="hidden" />
+        <input id="dividend-holding-row-index" type="hidden" />
+
+        <div id="dividend-holding-summary" class="status-banner is-info" style="margin-bottom:12px;"></div>
+
+        <div class="form-group">
+          <label for="dividend-ex-date">除權息／入帳日期 *</label>
+          <input id="dividend-ex-date" type="date" class="input-control" required />
+        </div>
+
+        <div class="fee-config-box">
+          <div class="fee-config-head">
+            <span class="fee-config-title">除息（現金股利）</span>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="dividend-cash-per-share">每股配息 (元)</label>
+              <input id="dividend-cash-per-share" type="number" step="any" min="0" class="input-control num" placeholder="例如：2.5" />
+            </div>
+            <div class="form-group">
+              <label for="dividend-remit-fee">匯費／補充保費</label>
+              <input id="dividend-remit-fee" type="number" step="1" min="0" class="input-control num" value="10" />
+            </div>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label id="dividend-cash-net-label" for="dividend-cash-net">實領除權息金額 (NT$)</label>
+            <input id="dividend-cash-net" type="number" step="any" min="0" class="input-control num" value="0" />
+            <div class="fee-formula-hint">可自動依每股配息試算，亦可直接手填實際入帳淨額（不更動買進實付總成本）</div>
+          </div>
+        </div>
+
+        <div class="fee-config-box">
+          <div class="fee-config-head">
+            <span class="fee-config-title">除權（股票股利，選填）</span>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="dividend-stock-per-share">每股配股 (元)</label>
+              <input id="dividend-stock-per-share" type="number" step="any" min="0" class="input-control num" placeholder="例如：0.5" />
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="dividend-stock-shares">配股股數</label>
+              <input id="dividend-stock-shares" type="number" step="any" min="0" class="input-control num" value="0" />
+            </div>
+          </div>
+          <div class="fee-formula-hint" style="margin-top:6px;">換算公式：floor((每股配股 ÷ 10) × 持有股數)，配股後均價自動降低、總成本不變</div>
+        </div>
+
+        <div class="pledge-inline-box" style="margin-bottom:10px;">
+          <label class="inline-checkbox-row" for="dividend-sync-cashflow">
+            <input id="dividend-sync-cashflow" type="checkbox" checked />
+            <span>同步寫入帳戶<strong>「股息入帳」</strong>流水（增加帳戶現金，對帳維持平衡）</span>
+          </label>
+        </div>
+
+        <div class="form-group">
+          <label for="dividend-note">備註</label>
+          <input id="dividend-note" type="text" class="input-control" placeholder="例如：2026Q4 配息 2.5 元、匯費 10 元" />
+        </div>
+
+        <div id="dividend-live-preview" class="summary-strip" style="margin-bottom:0;"></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-dividend">取消</button>
+          <button id="btn-save-dividend" type="submit" class="btn btn-primary">確認記錄除權息</button>
+        </div>
+      </form>
     </div>
   </div>
 

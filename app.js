@@ -25,6 +25,8 @@ const STORAGE_KEYS = {
   GEMINI_API_KEY: 'stp_gemini_api_key',
   GEMINI_MODEL: 'stp_gemini_model',
   GEMINI_LOADED_MODELS: 'stp_gemini_loaded_models',
+  UNREALIZED_FEE_MODE: 'stp_unrealized_fee_mode',
+  UNREALIZED_CUSTOM_DISCOUNT: 'stp_unrealized_custom_discount',
 };
 
 const THEME_META = {
@@ -106,6 +108,12 @@ const state = {
   isImportingSectors: false,
   activeFormulaHelpType: 'leverage',
   reconcileDetailExpanded: {},
+  unrealizedFeeMode: localStorage.getItem(STORAGE_KEYS.UNREALIZED_FEE_MODE) || 'broker', // 'broker' | 'full10' | 'custom'
+  unrealizedCustomDiscount: (() => {
+    const raw = Number(localStorage.getItem(STORAGE_KEYS.UNREALIZED_CUSTOM_DISCOUNT));
+    return Number.isFinite(raw) && raw >= 0 && raw <= 10 ? raw : 2.8;
+  })(),
+  dividendModalManual: { cashNet: false, stockShares: false },
   holdingFeeManual: false,
   sellFeeState: {
     manualFee: false,
@@ -981,11 +989,13 @@ function handleDemoMutation(payload) {
 
     const origOwnCost = getHoldingOwnCostTwd(h, fx);
     const origBuyFee = getHoldingBuyFeeTwd(h);
+    const origDiv = getHoldingDividendRaw(h);
     const remaining = roundTo(currentShares - sellShares, 4);
     const isFullClose = remaining <= 0.0001;
     const sellRatio = currentShares > 0 ? sellShares / currentShares : 1;
     const removedCost = isFullClose ? origOwnCost : Math.round(origOwnCost * sellRatio);
     const removedBuyFee = isFullClose ? origBuyFee : Math.round(origBuyFee * sellRatio);
+    const removedDiv = isFullClose ? origDiv : roundTo(origDiv * sellRatio, 2);
 
     let netProceeds = 0;
     let pnl = 0;
@@ -1020,6 +1030,8 @@ function handleDemoMutation(payload) {
       h.股數 = remaining;
       h.實付總成本 = Math.max(0, origOwnCost - removedCost);
       h.買進手續費 = Math.max(0, origBuyFee - removedBuyFee);
+      h.累計除權息金額 = Math.max(0, roundTo(origDiv - removedDiv, 2));
+      h.dividendTotal = h.累計除權息金額;
       h.更新時間 = formatDateTimeNow();
     }
 
@@ -1045,6 +1057,50 @@ function handleDemoMutation(payload) {
       策略: h.採用策略 || '',
       備註: payload.note || '',
     });
+  } else if (operation === 'recordDividend') {
+    const idx = db.dashboard.holdings.findIndex((h) => h.ID === id || (rowIndex && h._rowIndex === Number(rowIndex)));
+    if (idx === -1) throw new Error('找不到要記錄除權息的部位');
+    const h = db.dashboard.holdings[idx];
+    const exDate = normalizeDateStr(payload.exDate || payload.date) || formatDateToday();
+    const cashDividendNet = Math.max(0, roundTo(toNum(payload.cashDividendNet) || 0, 2));
+    const stockDividendShares = Math.max(0, roundTo(toNum(payload.stockDividendShares) || 0, 4));
+    const syncToCashFlow = isTruthyFlag(payload.syncToCashFlow);
+    const note = String(payload.note || '').trim();
+    if (cashDividendNet <= 0 && stockDividendShares <= 0) {
+      throw new Error('請填入大於 0 的實領現金股利金額或除權配股股數');
+    }
+
+    const origShares = Math.abs(toNum(h.股數) || 0);
+    const origCostAvg = toNum(h.成本均價) || 0;
+    const origDiv = getHoldingDividendRaw(h);
+    const newDivTotal = roundTo(origDiv + cashDividendNet, 2);
+    h.累計除權息金額 = newDivTotal;
+    h.dividendTotal = newDivTotal;
+    if (stockDividendShares > 0) {
+      const nextShares = roundTo(origShares + stockDividendShares, 4);
+      h.股數 = nextShares;
+      if (nextShares > 0 && origShares > 0 && origCostAvg > 0) {
+        h.成本均價 = roundTo((origShares * origCostAvg) / nextShares, 4);
+      }
+    }
+    h.更新時間 = formatDateTimeNow();
+
+    if (syncToCashFlow && cashDividendNet > 0) {
+      const isUS = isUSMarket(h.市場);
+      const usdTwd = toNum(db.dashboard.meta && db.dashboard.meta.usdTwd) || 32.15;
+      const amtTwd = isUS ? Math.round(cashDividendNet * usdTwd) : Math.round(cashDividendNet);
+      db.dashboard.cashflows = db.dashboard.cashflows || [];
+      db.dashboard.cashflows.unshift({
+        ID: `CF-DEMO-${Date.now().toString().slice(-6)}`,
+        _rowIndex: db.dashboard.cashflows.length + 2,
+        日期: exDate,
+        帳戶名稱: h.券商,
+        收支別: '收入',
+        類別圖示: '💰 股息入帳',
+        金額: amtTwd,
+        備註: note || `${h.代號} ${h.名稱} 除權息入帳`,
+      });
+    }
   } else if (operation === 'batchImportTrades') {
     const broker = String(payload.broker || '').trim();
     if (!broker) throw new Error('請選擇目標券商／帳戶');
@@ -1166,21 +1222,27 @@ function handleDemoMutation(payload) {
                 && String(h.採用策略 || '').trim() === strategy;
             })
           : null;
+        const incomingDiv = Math.max(0, roundTo(toNum(raw.dividendTotal) || 0, 2));
         if (mergeTarget) {
           const oldShares = Math.abs(toNum(mergeTarget.股數) || 0);
           const oldCost = toNum(mergeTarget.成本均價) || 0;
           const oldOwnCost = getHoldingOwnCostTwd(mergeTarget, usdTwd);
-          const oldBuyFee = Math.max(0, Math.round(toNum(mergeTarget.買進手續費) || 0));
+          const oldBuyFee = getHoldingBuyFeeTwd(mergeTarget);
+          const oldDiv = getHoldingDividendRaw(mergeTarget);
           const mergedShares = roundTo(oldShares + shares, 4);
           mergeTarget.股數 = mergedShares;
           mergeTarget.成本均價 = roundTo((oldShares * oldCost + shares * price) / mergedShares, 4);
           mergeTarget.實付總成本 = oldOwnCost + totalPaid;
           mergeTarget.買進手續費 = oldBuyFee + itemFee;
+          mergeTarget.累計除權息金額 = roundTo(oldDiv + incomingDiv, 2);
+          mergeTarget.dividendTotal = mergeTarget.累計除權息金額;
           mergeTarget.期初庫存 = false;
           mergeTarget.更新時間 = formatDateTimeNow();
         } else {
           db.dashboard.holdings.push({
             ...newHolding,
+            累計除權息金額: incomingDiv,
+            dividendTotal: incomingDiv,
             ID: `H-DEMO-${Date.now().toString().slice(-6)}-${idx}`,
             _rowIndex: db.dashboard.holdings.length + 2,
             更新時間: formatDateTimeNow(),
@@ -1248,11 +1310,13 @@ function handleDemoMutation(payload) {
 
         const origOwnCost = getHoldingOwnCostTwd(lot, lotFx);
         const origBuyFee = getHoldingBuyFeeTwd(lot);
+        const origDiv = getHoldingDividendRaw(lot);
         const left = roundTo(lotShares - part, 4);
         const isLotFull = left <= 0.0001;
         const ratio = lotShares > 0 ? part / lotShares : 1;
         const partRemovedCost = isLotFull ? origOwnCost : Math.round(origOwnCost * ratio);
         const partRemovedBuyFee = isLotFull ? origBuyFee : Math.round(origBuyFee * ratio);
+        const partRemovedDiv = isLotFull ? origDiv : roundTo(origDiv * ratio, 2);
 
         totalRemovedCost += partRemovedCost;
         totalRemovedBuyFee += partRemovedBuyFee;
@@ -1279,6 +1343,8 @@ function handleDemoMutation(payload) {
           lot.股數 = left;
           lot.實付總成本 = Math.max(0, origOwnCost - partRemovedCost);
           lot.買進手續費 = Math.max(0, origBuyFee - partRemovedBuyFee);
+          lot.累計除權息金額 = Math.max(0, roundTo(origDiv - partRemovedDiv, 2));
+          lot.dividendTotal = lot.累計除權息金額;
           lot.更新時間 = formatDateTimeNow();
         }
         rem = roundTo(rem - part, 4);
@@ -1545,12 +1611,16 @@ function handleDemoMutation(payload) {
       const baseOutlay = computeHoldingCapitalOutlayTwd(data, usdTwd);
       const totalPaid = Math.round(baseOutlay + buyFee);
 
+      const dividendTotal = Math.max(0, roundTo(toNum(payload.dividendTotal !== undefined ? payload.dividendTotal : data.累計除權息金額) || 0, 2));
       const createdHolding = {
         ...data,
         ID: data.ID || `H-DEMO-${Date.now().toString().slice(-6)}`,
         _rowIndex: list.length + 2,
         實付總成本: totalPaid,
         買進手續費: buyFee,
+        buyFee,
+        累計除權息金額: dividendTotal,
+        dividendTotal,
         期初庫存: !isBuyDeduct,
         更新時間: formatDateTimeNow(),
       };
@@ -1593,6 +1663,12 @@ function handleDemoMutation(payload) {
       const buyFeeTwd = Math.max(0, Math.round(toNum(rawFee) || 0));
       merged.買進手續費 = buyFeeTwd;
       merged.buyFee = buyFeeTwd;
+      const rawDiv = data.累計除權息金額 !== undefined && data.累計除權息金額 !== ''
+        ? data.累計除權息金額
+        : (payload.dividendTotal !== undefined && payload.dividendTotal !== '' ? payload.dividendTotal : list[idx].累計除權息金額);
+      const divVal = Math.max(0, roundTo(toNum(rawDiv) || 0, 2));
+      merged.累計除權息金額 = divVal;
+      merged.dividendTotal = divVal;
       if (data.實付總成本 === undefined || data.實付總成本 === '') {
         merged.實付總成本 = Math.round(computeHoldingCapitalOutlayTwd(merged, usdTwd) + buyFeeTwd);
       }
@@ -2080,6 +2156,73 @@ function computeHoldingCapitalOutlayTwd(h, usdTwd) {
   return costBasisTwd;
 }
 
+function getHoldingDividendRaw(h) {
+  if (!h) return 0;
+  const raw = h.累計除權息金額 !== undefined && h.累計除權息金額 !== '' ? h.累計除權息金額 : h.dividendTotal;
+  return Math.max(0, roundTo(toNum(raw) || 0, 2));
+}
+
+function getHoldingDividendTwd(h, usdTwd) {
+  const raw = getHoldingDividendRaw(h);
+  if (raw <= 0) return 0;
+  return isUSMarket(h && h.市場) ? Math.round(raw * (toNum(usdTwd) || 32.15)) : Math.round(raw);
+}
+
+function resolveUnrealizedFeeConfig(brokerName) {
+  const mode = state.unrealizedFeeMode || 'broker';
+  const baseCfg = getBrokerFeeConfig(brokerName);
+  if (mode === 'full10') {
+    return { ...baseCfg, discount: 10 };
+  }
+  if (mode === 'custom') {
+    const raw = toNum(state.unrealizedCustomDiscount);
+    const customDisc = (raw !== null && raw >= 0 && raw <= 10) ? raw : 2.8;
+    return { ...baseCfg, discount: customDisc };
+  }
+  return baseCfg;
+}
+
+function getUnrealizedFeeModeLabel() {
+  const mode = state.unrealizedFeeMode || 'broker';
+  if (mode === 'full10') return '10折對照';
+  if (mode === 'custom') {
+    const raw = toNum(state.unrealizedCustomDiscount);
+    const customDisc = (raw !== null && raw >= 0 && raw <= 10) ? raw : 2.8;
+    return `自訂 ${customDisc}折`;
+  }
+  return '各券商折數';
+}
+
+function syncUnrealizedFeeToolbarUI() {
+  const toolbar = document.getElementById('unrealized-fee-toolbar');
+  if (!toolbar) return;
+  const mode = state.unrealizedFeeMode || 'broker';
+  toolbar.querySelectorAll('[data-unrealized-fee-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.unrealizedFeeMode === mode);
+  });
+  const customWrap = document.getElementById('unrealized-custom-discount-wrap');
+  const customInp = document.getElementById('input-unrealized-custom-discount');
+  if (customWrap) customWrap.classList.toggle('hidden', mode !== 'custom');
+  if (customInp && document.activeElement !== customInp) {
+    customInp.value = state.unrealizedCustomDiscount;
+  }
+}
+
+function setUnrealizedFeeMode(mode, customDiscount = undefined) {
+  const validMode = (mode === 'full10' || mode === 'custom') ? mode : 'broker';
+  state.unrealizedFeeMode = validMode;
+  localStorage.setItem(STORAGE_KEYS.UNREALIZED_FEE_MODE, validMode);
+  if (customDiscount !== undefined) {
+    const parsed = toNum(customDiscount);
+    const clamped = (parsed !== null && parsed >= 0 && parsed <= 10) ? parsed : 2.8;
+    state.unrealizedCustomDiscount = clamped;
+    localStorage.setItem(STORAGE_KEYS.UNREALIZED_CUSTOM_DISCOUNT, String(clamped));
+  }
+  syncUnrealizedFeeToolbarUI();
+  renderDashboardView();
+  renderPortfolioView();
+}
+
 /**
  * 取得單筆持股既有的「買進手續費 (TWD)」（沿用 1_持股明細 既有 買進手續費 欄）
  */
@@ -2480,6 +2623,11 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
 
   let totalExposureTwd = 0;
   let totalUnrealizedPnlTwd = 0;
+  let totalDividendAllTwd = 0;
+  let twDividendTwd = 0;
+  let usDividendTwd = 0;
+  let twUnrealizedNetPnlTwd = 0;
+  let usUnrealizedNetPnlTwd = 0;
 
   const enrichedHoldings = holdingsByBroker
     .map((h) => {
@@ -2512,53 +2660,87 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
       const isPledged = tradeType === '現股' && isTruthyFlag(h.是否質押);
       const pledgedShares = isPledged ? Math.min(shares, Math.max(0, toNum(h.質押股數) || 0)) : 0;
 
-      let pnl = 0;
+      // 依目前「未實現手續費折數」檢視模式試算預估賣出費稅（絕不影響 NAV / 市值 / 成本 / 現金 / 對帳）
+      const exitFeeCfg = resolveUnrealizedFeeConfig(h.券商);
+      const exitCalc = calcFeesAndTax({
+        side: 'sell',
+        market: h.市場,
+        code: h.代號,
+        tradeType,
+        shares,
+        price,
+        multiplier: mult,
+        brokerConfig: exitFeeCfg,
+      });
+      const estSellFeeTwd = exitCalc.fee;
+      const estSellTaxTwd = exitCalc.tax;
+      const estExitDiscount = exitFeeCfg.discount;
+
+      const ownCostTwd = getHoldingOwnCostTwd(h, usdTwd);
+      const dividendRaw = getHoldingDividendRaw(h);
+      const dividendTwd = getHoldingDividendTwd(h, usdTwd);
+
+      let grossDerivPnl = 0;
+      let grossShortPnl = 0;
+      let pnlTwd = 0;
       let effectiveAvgCost = cost;
-      let denom = totalCostWithFee;
+      let ownInvestedBaseTwd = ownCostTwd;
+
       if (isDeriv) {
-        pnl = (isShortDir ? (cost - price) : (price - cost)) * shares * mult - buyFeeInCcy;
-        denom = occMargin > 0 ? (occMargin + buyFeeInCcy) : totalCostWithFee;
+        grossDerivPnl = (isShortDir ? (cost - price) : (price - cost)) * shares * mult;
+        pnlTwd = Math.round(grossDerivPnl * fx - buyFeeTwd - estSellFeeTwd - estSellTaxTwd);
+        ownInvestedBaseTwd = occMargin > 0 ? Math.round(occMargin * fx + buyFeeTwd) : Math.round(costBasis * fx + buyFeeTwd);
       } else if (tradeType === '融券') {
-        pnl = (costBasis - marketValue) - buyFeeInCcy;
-        denom = totalCostWithFee;
+        grossShortPnl = costBasis - marketValue;
+        pnlTwd = Math.round(grossShortPnl * fx - buyFeeTwd - estSellFeeTwd - estSellTaxTwd);
+        ownInvestedBaseTwd = ownCostTwd > 0 ? ownCostTwd : Math.round(costBasis * fx * (shortRatio / 100) + buyFeeTwd);
+      } else if (tradeType === '融資') {
+        effectiveAvgCost = (shares * mult) > 0 ? (totalCostWithFee / (shares * mult)) : cost;
+        pnlTwd = Math.round(marketValueTwd - marginDebtTwd - estSellFeeTwd - estSellTaxTwd - ownCostTwd);
+        ownInvestedBaseTwd = ownCostTwd;
       } else {
         effectiveAvgCost = (shares * mult) > 0 ? (totalCostWithFee / (shares * mult)) : cost;
-        pnl = marketValue - totalCostWithFee;
-        denom = totalCostWithFee;
+        pnlTwd = Math.round(marketValueTwd - estSellFeeTwd - estSellTaxTwd - ownCostTwd);
+        ownInvestedBaseTwd = ownCostTwd;
       }
 
-      const pnlTwd = pnl * fx;
-      const pnlPct = denom > 0 ? (pnl / denom) * 100 : 0;
-      const totalCostWithFeeTwd = isDeriv
-        ? Math.round((occMargin > 0 ? occMargin : costBasis) * fx + buyFeeTwd)
-        : Math.round(costBasis * fx + buyFeeTwd);
+      const pnl = fx > 0 ? pnlTwd / fx : pnlTwd;
+      const pnlPct = ownInvestedBaseTwd > 0 ? roundTo((pnlTwd / ownInvestedBaseTwd) * 100, 2) : 0;
+      const pnlWithDivTwd = pnlTwd + dividendTwd;
+      const pnlWithDivPct = ownInvestedBaseTwd > 0 ? roundTo((pnlWithDivTwd / ownInvestedBaseTwd) * 100, 2) : 0;
+      const totalCostWithFeeTwd = ownInvestedBaseTwd;
 
       const matchMarket = marketFilter === 'ALL' || (marketFilter === 'US' ? isUS : !isUS);
       if (matchMarket) {
         totalExposureTwd += marketValueTwd;
         totalUnrealizedPnlTwd += pnlTwd;
+        totalDividendAllTwd += dividendTwd;
       }
 
       if (isUS) {
+        usDividendTwd += dividendTwd;
+        usUnrealizedNetPnlTwd += pnlTwd;
         if (isDeriv) {
           usDerivMarginUsd += occMargin;
-          usDerivPnlUsd += pnl;
+          usDerivPnlUsd += grossDerivPnl;
         } else {
           usMarketValUsd += marketValue;
           usCostAllUsd += costBasis;
         }
         usUnrealizedPnlUsd += pnl;
       } else {
-        twUnrealizedPnlTwd += pnl;
+        twDividendTwd += dividendTwd;
+        twUnrealizedNetPnlTwd += pnlTwd;
+        twUnrealizedPnlTwd += pnlTwd;
         if (isDeriv) {
           twDerivMarginTwd += occMargin;
-          twDerivPnlTwd += pnl;
+          twDerivPnlTwd += grossDerivPnl;
         } else if (tradeType === '融資') {
           twMarginDebtTwd += costBasis * (marginRatio / 100);
           twMarketValTwd += marketValue;
         } else if (tradeType === '融券') {
           twShortDepositTwd += costBasis * (shortRatio / 100);
-          twShortPnlTwd += (costBasis - marketValue);
+          twShortPnlTwd += grossShortPnl;
         } else {
           twMarketValTwd += marketValue;
         }
@@ -2575,6 +2757,13 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
         _shares: shares,
         _cost: cost,
         _buyFeeTwd: buyFeeTwd,
+        _estSellFeeTwd: estSellFeeTwd,
+        _estSellTaxTwd: estSellTaxTwd,
+        _estExitTaxRate: exitCalc.taxRate,
+        _estExitDiscount: estExitDiscount,
+        _dividendRaw: dividendRaw,
+        _dividendTwd: dividendTwd,
+        _ownCostTwd: ownInvestedBaseTwd,
         _effectiveAvgCost: effectiveAvgCost,
         _totalCostWithFeeTwd: totalCostWithFeeTwd,
         _price: price,
@@ -2583,6 +2772,8 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
         _pnl: pnl,
         _pnlTwd: pnlTwd,
         _pnlPct: pnlPct,
+        _pnlWithDivTwd: pnlWithDivTwd,
+        _pnlWithDivPct: pnlWithDivPct,
         _marginDebtTwd: marginDebtTwd,
         _maintRatio: maintRatio,
         _warnRatio: warnRatio,
@@ -2631,17 +2822,22 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
 
   let displayNavTwd = totalNetWorthTwd;
   let displayUnrealizedPnlTwd = totalUnrealizedPnlTwd;
+  let displayDividendTwd = totalDividendAllTwd;
   let leverageDenominatorTwd = investNavTwd;
 
   if (marketFilter === 'TW') {
     displayNavTwd = twNetTwd;
-    displayUnrealizedPnlTwd = twUnrealizedPnlTwd;
+    displayUnrealizedPnlTwd = twUnrealizedNetPnlTwd;
+    displayDividendTwd = twDividendTwd;
     leverageDenominatorTwd = twNetTwd;
   } else if (marketFilter === 'US') {
     displayNavTwd = usNetTwd;
-    displayUnrealizedPnlTwd = usUnrealizedPnlUsd * usdTwd;
+    displayUnrealizedPnlTwd = usUnrealizedNetPnlTwd;
+    displayDividendTwd = usDividendTwd;
     leverageDenominatorTwd = usNetTwd;
   }
+  const displayUnrealizedWithDivTwd = displayUnrealizedPnlTwd + displayDividendTwd;
+  const unrealizedFeeModeLabel = getUnrealizedFeeModeLabel();
 
   // 槓桿倍數 = 總持倉曝險市值 ÷ 投資部位淨值
   const leverageRatio = leverageDenominatorTwd > 0 ? totalExposureTwd / leverageDenominatorTwd : 0;
@@ -2662,6 +2858,9 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     usCostAllUsd,
     displayNavTwd,
     displayUnrealizedPnlTwd,
+    displayDividendTwd,
+    displayUnrealizedWithDivTwd,
+    unrealizedFeeModeLabel,
     totalExposureTwd,
     investEquityTwd,
     totalPrincipalAssetAccounts,
@@ -3206,7 +3405,13 @@ function renderDashboardView() {
           ${heroMainBlock}
           <div class="hero-subline">
             <span>未實現損益：<strong class="num ${pnlClass}">${mMoney(formatSignedCurrencyTwd(m.displayUnrealizedPnlTwd))}</strong></span>
+            <button type="button" class="unrealized-mode-chip" data-cycle-unrealized-fee-mode="1" title="點擊切換未實現賣出手續費折數對照模式">已預扣賣出稅費｜${escapeHtml(m.unrealizedFeeModeLabel || '各券商折數')} ↻</button>
           </div>
+          ${(m.displayDividendTwd || 0) > 0 ? `
+            <div class="hero-dividend-subline">
+              累計持股除權息：<strong class="num text-up">${mMoney(`+${formatCurrencyTwd(m.displayDividendTwd)}`)}</strong>（含息總未實現：<strong class="num ${m.displayUnrealizedWithDivTwd > 0 ? 'text-up' : m.displayUnrealizedWithDivTwd < 0 ? 'text-down' : ''}">${mMoney(formatSignedCurrencyTwd(m.displayUnrealizedWithDivTwd))}</strong>）
+            </div>
+          ` : ''}
         </div>
         <div class="leverage-pill ${levClass}">
           <span class="leverage-num num ${levTextClass}">${lev.toFixed(2)}x</span>
@@ -4270,6 +4475,9 @@ function groupHoldingsByBrokerAndSymbol(filtered, totalNavBase) {
     let totalMarginDebtTwd = 0;
     let totalOccMarginTwd = 0;
     let totalBuyFeeTwd = 0;
+    let totalEstSellFeeTwd = 0;
+    let totalEstSellTaxTwd = 0;
+    let totalDividendTwd = 0;
     let dayPct = null;
     const tradeTypeSet = new Set();
 
@@ -4282,11 +4490,16 @@ function groupHoldingsByBrokerAndSymbol(filtered, totalNavBase) {
       totalMarketValueTwd += l._marketValueTwd || 0;
       totalPnlTwd += l._pnlTwd || 0;
       totalBuyFeeTwd += l._buyFeeTwd || 0;
-      totalCostBasisTwd += l._totalCostWithFeeTwd !== undefined
-        ? l._totalCostWithFeeTwd
-        : (l._isDeriv
-          ? (l._occMargin > 0 ? l._occMargin * l._fx : sh * (l._cost || 0) * mult * l._fx)
-          : (sh * (l._cost || 0) * mult * l._fx));
+      totalEstSellFeeTwd += l._estSellFeeTwd || 0;
+      totalEstSellTaxTwd += l._estSellTaxTwd || 0;
+      totalDividendTwd += l._dividendTwd || 0;
+      totalCostBasisTwd += l._ownCostTwd !== undefined
+        ? l._ownCostTwd
+        : (l._totalCostWithFeeTwd !== undefined
+          ? l._totalCostWithFeeTwd
+          : (l._isDeriv
+            ? (l._occMargin > 0 ? l._occMargin * l._fx : sh * (l._cost || 0) * mult * l._fx)
+            : (sh * (l._cost || 0) * mult * l._fx)));
       totalPledgedShares += l._pledgedShares || 0;
       totalMarginDebtTwd += l._marginDebtTwd || 0;
       if (l._isDeriv && l._occMargin > 0) totalOccMarginTwd += l._occMargin * l._fx;
@@ -4301,7 +4514,9 @@ function groupHoldingsByBrokerAndSymbol(filtered, totalNavBase) {
     const latestPrice = first._price || avgCost;
     const totalPnlPct = g.lots.length === 1
       ? first._pnlPct
-      : (totalCostBasisTwd > 0 ? (totalPnlTwd / totalCostBasisTwd) * 100 : 0);
+      : (totalCostBasisTwd > 0 ? roundTo((totalPnlTwd / totalCostBasisTwd) * 100, 2) : 0);
+    const totalPnlWithDivTwd = totalPnlTwd + totalDividendTwd;
+    const totalPnlWithDivPct = totalCostBasisTwd > 0 ? roundTo((totalPnlWithDivTwd / totalCostBasisTwd) * 100, 2) : 0;
     const weightPct = totalNavBase > 0 ? (totalMarketValueTwd / totalNavBase) * 100 : 0;
 
     return {
@@ -4311,6 +4526,11 @@ function groupHoldingsByBrokerAndSymbol(filtered, totalNavBase) {
       totalShares,
       avgCost,
       totalBuyFeeTwd,
+      totalEstSellFeeTwd,
+      totalEstSellTaxTwd,
+      totalDividendTwd,
+      totalPnlWithDivTwd,
+      totalPnlWithDivPct,
       latestPrice,
       dayPct,
       totalMarketValueTwd,
@@ -4384,6 +4604,17 @@ function renderSingleHoldingCardHtml(h, totalNavBase) {
         </div>
       </div>
 
+      ${(h._dividendTwd || 0) > 0 ? `
+        <div class="holding-dividend-row num">
+          累計除權息 <strong class="text-up">${mMoney(`+NT$${formatNum(h._dividendTwd, 0)}`)}</strong>｜含息總損益 <strong class="${h._pnlWithDivTwd > 0 ? 'text-up' : h._pnlWithDivTwd < 0 ? 'text-down' : 'text-muted'}">${mMoney(formatSignedCurrencyTwd(h._pnlWithDivTwd))}</strong> (${formatSignedPct(h._pnlWithDivPct)})
+        </div>
+      ` : ''}
+      ${!h._isUS ? `
+        <div class="holding-exit-cost-hint num">
+          預估賣出成本：手續費 ${mMoney(`NT$${formatNum(h._estSellFeeTwd || 0, 0)}`)} ＋ 交易稅 ${mMoney(`NT$${formatNum(h._estSellTaxTwd || 0, 0)}`)}（以 ${h._estExitDiscount ?? 6} 折計）
+        </div>
+      ` : ''}
+
       <div class="holding-mid-grid">
         <div>
           <div class="holding-mid-label">${h._isDeriv ? '口數' : '持有數量'}</div>
@@ -4407,6 +4638,7 @@ function renderSingleHoldingCardHtml(h, totalNavBase) {
       <div class="holding-bottom-bar">
         <span>${h.智慧單設定紀錄 ? `智慧單：${escapeHtml(h.智慧單設定紀錄)}` : `策略：${escapeHtml(h.採用策略 || '未指定')}`}</span>
         <div class="holding-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-record-dividend="${escapeHtml(h.ID)}">＋ 除權息</button>
           <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(h.ID)}">智慧單試算</button>
           <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(h.ID)}">${h._isDeriv ? '平倉' : '賣出'}</button>
           <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(h.ID)}">編輯</button>
@@ -4448,11 +4680,22 @@ function renderHoldingSublotHtml(h) {
       <div class="holding-sublot-bottom">
         <span>${h.智慧單設定紀錄 ? `智慧單：${escapeHtml(h.智慧單設定紀錄)}` : `策略：${escapeHtml(h.採用策略 || '未指定')}`}</span>
         <div class="holding-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-record-dividend="${escapeHtml(h.ID)}">＋ 除權息</button>
           <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(h.ID)}">智慧單試算</button>
           <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(h.ID)}">${h._isDeriv ? '平倉' : '賣出'}</button>
           <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(h.ID)}">編輯</button>
         </div>
       </div>
+      ${(h._dividendTwd || 0) > 0 ? `
+        <div class="holding-dividend-row num">
+          累計除權息 <strong class="text-up">${mMoney(`+NT$${formatNum(h._dividendTwd, 0)}`)}</strong>｜含息總損益 <strong class="${h._pnlWithDivTwd > 0 ? 'text-up' : h._pnlWithDivTwd < 0 ? 'text-down' : 'text-muted'}">${mMoney(formatSignedCurrencyTwd(h._pnlWithDivTwd))}</strong> (${formatSignedPct(h._pnlWithDivPct)})
+        </div>
+      ` : ''}
+      ${!h._isUS ? `
+        <div class="holding-exit-cost-hint num">
+          預估賣出成本：手續費 ${mMoney(`NT$${formatNum(h._estSellFeeTwd || 0, 0)}`)} ＋ 交易稅 ${mMoney(`NT$${formatNum(h._estSellTaxTwd || 0, 0)}`)}（以 ${h._estExitDiscount ?? 6} 折計）
+        </div>
+      ` : ''}
     </div>
   `;
 }
@@ -4506,6 +4749,12 @@ function renderGroupedHoldingCardHtml(g, totalNavBase) {
             <span class="holding-group-chevron" aria-hidden="true">▾</span>
           </div>
         </div>
+
+        ${(g.totalDividendTwd || 0) > 0 ? `
+          <div class="holding-dividend-row num" style="text-align:left;">
+            累計除權息 <strong class="text-up">${mMoney(`+NT$${formatNum(g.totalDividendTwd, 0)}`)}</strong>｜含息總損益 <strong class="${g.totalPnlWithDivTwd > 0 ? 'text-up' : g.totalPnlWithDivTwd < 0 ? 'text-down' : 'text-muted'}">${mMoney(formatSignedCurrencyTwd(g.totalPnlWithDivTwd))}</strong> (${formatSignedPct(g.totalPnlWithDivPct)})
+          </div>
+        ` : ''}
 
         <div class="holding-mid-grid">
           <div>
@@ -4576,6 +4825,7 @@ function renderCompactHoldingsTableHtml(groups) {
                   <td class="is-num num ${pnlClass}">
                     <div style="font-weight:700;">${mMoney(formatSignedCurrencyTwd(g.totalPnlTwd))}</div>
                     <div style="font-size:11px;">${formatSignedPct(g.totalPnlPct)}</div>
+                    ${(g.totalDividendTwd || 0) > 0 ? `<div class="compact-div-sub">息 ${mMoney(`+${formatNum(g.totalDividendTwd, 0)}`)}</div>` : ''}
                   </td>
                 </tr>
                 ${isExpanded ? `
@@ -4597,6 +4847,7 @@ function renderCompactHoldingsTableHtml(groups) {
                                   ${lot.採用策略 ? ` ｜ ${escapeHtml(lot.採用策略)}` : ''}
                                 </span>
                                 <span class="holding-actions">
+                                  <button type="button" class="btn btn-secondary btn-sm" data-record-dividend="${escapeHtml(lot.ID)}">除權息</button>
                                   <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(lot.ID)}">試算</button>
                                   <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(lot.ID)}">${lot._isDeriv ? '平倉' : '賣出'}</button>
                                   <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(lot.ID)}">編輯</button>
@@ -4652,6 +4903,7 @@ function renderHoldingsListPanel(allMetrics) {
   if (viewToggleBtn) {
     viewToggleBtn.textContent = state.portfolioViewMode === 'compact' ? '▦ 群組卡片' : '☰ 精簡列表';
   }
+  syncUnrealizedFeeToolbarUI();
 
   const totalNavBase = allMetrics.combinedNavTwd > 0 ? allMetrics.combinedNavTwd : allMetrics.totalExposureTwd;
   const filtered = allMetrics.enrichedHoldings.filter((h) => {
@@ -5815,6 +6067,10 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-pledged-shares').value = '';
     const buyFeeEl = document.getElementById('holding-buy-fee');
     if (buyFeeEl) buyFeeEl.value = 0;
+    const divTotalEl = document.getElementById('holding-dividend-total');
+    if (divTotalEl) divTotalEl.value = 0;
+    const divLabelEl = document.getElementById('holding-dividend-label');
+    if (divLabelEl) divLabelEl.textContent = '累計除權息金額 (NT$)';
     state.holdingFeeManual = false;
     if (buyRadio) buyRadio.checked = true;
     if (fundingGroup) fundingGroup.classList.remove('hidden');
@@ -5848,6 +6104,10 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-pledged-shares').value = isSpotPledged ? (toNum(h.質押股數) ?? '') : '';
     const buyFeeEl = document.getElementById('holding-buy-fee');
     if (buyFeeEl) buyFeeEl.value = getHoldingBuyFeeTwd(h);
+    const divTotalEl = document.getElementById('holding-dividend-total');
+    if (divTotalEl) divTotalEl.value = getHoldingDividendRaw(h);
+    const divLabelEl = document.getElementById('holding-dividend-label');
+    if (divLabelEl) divLabelEl.textContent = `累計除權息金額 (${isUSMarket(h.市場) ? 'USD' : 'NT$'})`;
     state.holdingFeeManual = true;
     stratSelect.value = h.採用策略 || (strategies[0] && strategies[0].策略名稱) || '';
     document.getElementById('holding-smart-note').value = h.智慧單設定紀錄 || '';
@@ -6326,6 +6586,14 @@ function updateSellPreview() {
     realizedPnL = netProceeds - removedCost;
   }
 
+  const divTwd = getHoldingDividendTwd(h, fx);
+  const proratedDivTwd = isFullClose ? divTwd : Math.round(divTwd * sellRatio);
+  const divRefHtml = divTwd > 0 ? `
+    <div class="sell-dividend-ref-line num">
+      含本次攤提歷史除權息 ${mMoney(`NT$${formatNum(proratedDivTwd, 0)}`)} → 含息累計總損益：<strong class="${realizedPnL + proratedDivTwd > 0 ? 'text-up' : realizedPnL + proratedDivTwd < 0 ? 'text-down' : ''}">${mMoney(formatSignedCurrencyTwd(realizedPnL + proratedDivTwd))}</strong>（僅供參考，不影響本次入帳現金）
+    </div>
+  ` : '';
+
   const pnlCls = realizedPnL > 0 ? 'text-up' : realizedPnL < 0 ? 'text-down' : '';
   document.getElementById('sell-pnl-preview').innerHTML = `
     <div class="sell-settlement-line"><span>${isDeriv ? '契約名目總額' : '成交總額'}</span><strong class="num">${formatCurrencyTwd(turnoverTwd)}</strong></div>
@@ -6340,7 +6608,80 @@ function updateSellPreview() {
       <span>預估淨回收現金：<strong class="num">${formatCurrencyTwd(netProceeds)}</strong></span>
       <span>預估已實現損益：<strong class="num ${pnlCls}">${formatSignedCurrencyTwd(realizedPnL)}</strong></span>
     </div>
+    ${divRefHtml}
   `;
+}
+
+function recalcDividendModal(opts = {}) {
+  const id = document.getElementById('dividend-holding-id')?.value;
+  const h = (state.dashboard.holdings || []).find((item) => item.ID === id);
+  if (!h) return;
+  const isUS = isUSMarket(h.市場);
+  const shares = Math.abs(toNum(h.股數) || 0);
+  const origCostAvg = toNum(h.成本均價) || 0;
+  const origDiv = getHoldingDividendRaw(h);
+
+  const cashPerShare = Math.max(0, toNum(document.getElementById('dividend-cash-per-share')?.value) || 0);
+  const remitFee = Math.max(0, Math.round(toNum(document.getElementById('dividend-remit-fee')?.value) || 0));
+  const cashNetEl = document.getElementById('dividend-cash-net');
+  if (cashNetEl && (opts.forceCash || !state.dividendModalManual.cashNet)) {
+    const grossCash = cashPerShare * shares;
+    cashNetEl.value = grossCash > 0 ? Math.max(0, roundTo(grossCash - remitFee, isUS ? 2 : 0)) : 0;
+    if (opts.forceCash) state.dividendModalManual.cashNet = false;
+  }
+
+  const stockPerShare = Math.max(0, toNum(document.getElementById('dividend-stock-per-share')?.value) || 0);
+  const stockSharesEl = document.getElementById('dividend-stock-shares');
+  if (stockSharesEl && (opts.forceStock || !state.dividendModalManual.stockShares)) {
+    stockSharesEl.value = stockPerShare > 0 ? Math.floor((stockPerShare / 10) * shares) : 0;
+    if (opts.forceStock) state.dividendModalManual.stockShares = false;
+  }
+
+  const cashNetVal = Math.max(0, toNum(cashNetEl?.value) || 0);
+  const stockSharesVal = Math.max(0, toNum(stockSharesEl?.value) || 0);
+  const syncCash = Boolean(document.getElementById('dividend-sync-cashflow')?.checked);
+  const newDivTotal = roundTo(origDiv + cashNetVal, 2);
+  const newShares = roundTo(shares + stockSharesVal, 4);
+  const newAvgCost = (newShares > 0 && shares > 0 && origCostAvg > 0)
+    ? roundTo((shares * origCostAvg) / newShares, 4)
+    : origCostAvg;
+  const unit = isUS ? 'USD' : 'NT$';
+
+  const previewEl = document.getElementById('dividend-live-preview');
+  if (previewEl) {
+    previewEl.innerHTML = `
+      <span>新累計除權息：<strong class="num text-up">${mMoney(`${unit} ${formatPrice(newDivTotal, 2)}`)}</strong></span>
+      ${stockSharesVal > 0 ? `<span>配股後：<strong class="num">${formatPrice(newShares, 2)} 股</strong>（均價降至 ${formatPrice(newAvgCost, 2)}）</span>` : ''}
+      <span>${syncCash && cashNetVal > 0 ? '將同步寫入「💰 股息入帳」流水' : '僅更新除權息累計（不動帳戶現金）'}</span>
+    `;
+  }
+}
+
+function openDividendModal(holdingId) {
+  const h = (state.dashboard.holdings || []).find((item) => item.ID === holdingId);
+  if (!h) return;
+  const isUS = isUSMarket(h.市場);
+  const shares = Math.abs(toNum(h.股數) || 0);
+  const origDiv = getHoldingDividendRaw(h);
+
+  state.dividendModalManual = { cashNet: false, stockShares: false };
+  document.getElementById('dividend-holding-id').value = h.ID || '';
+  document.getElementById('dividend-holding-row-index').value = h._rowIndex || '';
+  document.getElementById('modal-dividend-title').textContent = `記錄除權息：${h.代號} ${h.名稱}`;
+  document.getElementById('dividend-holding-summary').textContent =
+    `持有 ${formatSharesDisplay(shares, isUS)}｜帳戶：${h.券商}｜目前累計除權息：${isUS ? '$' : 'NT$'}${formatPrice(origDiv, 2)}`;
+  document.getElementById('dividend-ex-date').value = formatDateToday();
+  document.getElementById('dividend-cash-per-share').value = '';
+  document.getElementById('dividend-remit-fee').value = isUS ? 0 : 10;
+  document.getElementById('dividend-cash-net').value = 0;
+  document.getElementById('dividend-cash-net-label').textContent = `實領除權息金額 (${isUS ? 'USD' : 'NT$'})`;
+  document.getElementById('dividend-stock-per-share').value = '';
+  document.getElementById('dividend-stock-shares').value = 0;
+  document.getElementById('dividend-sync-cashflow').checked = true;
+  document.getElementById('dividend-note').value = '';
+
+  recalcDividendModal({ forceCash: true, forceStock: true });
+  openModal('modal-dividend');
 }
 
 function openDeleteTxModal(txId) {
@@ -6786,8 +7127,17 @@ function bindEvents() {
     });
   });
 
-  // 總覽互動（含智慧單提醒勾選排序）
+  // 總覽互動（含智慧單提醒勾選排序 & 未實現手續費折數快切）
   document.getElementById('view-dashboard').addEventListener('click', (e) => {
+    const cycleFeeBtn = e.target.closest('[data-cycle-unrealized-fee-mode]');
+    if (cycleFeeBtn) {
+      const order = ['broker', 'full10', 'custom'];
+      const curIdx = order.indexOf(state.unrealizedFeeMode || 'broker');
+      const nextMode = order[(curIdx + 1) % order.length];
+      setUnrealizedFeeMode(nextMode);
+      showToast(`未實現賣出費檢視已切換：${getUnrealizedFeeModeLabel()}`, 'ok');
+      return;
+    }
     const brokerBtn = e.target.closest('[data-dash-broker]');
     if (brokerBtn) {
       state.dashboardBroker = brokerBtn.dataset.dashBroker;
@@ -6983,8 +7333,15 @@ function bindEvents() {
     if (editFund) { openFundModal(editFund.dataset.editFund); return; }
     const editHold = e.target.closest('[data-edit-holding]');
     if (editHold) { openHoldingModal(editHold.dataset.editHolding); return; }
+    const recDiv = e.target.closest('[data-record-dividend]');
+    if (recDiv) { openDividendModal(recDiv.dataset.recordDividend); return; }
     const sellHold = e.target.closest('[data-sell-holding]');
     if (sellHold) { openSellModal(sellHold.dataset.sellHolding); return; }
+    const unrealizedModeBtn = e.target.closest('[data-unrealized-fee-mode]');
+    if (unrealizedModeBtn) {
+      setUnrealizedFeeMode(unrealizedModeBtn.dataset.unrealizedFeeMode);
+      return;
+    }
     const delTx = e.target.closest('[data-delete-tx]');
     if (delTx) { openDeleteTxModal(delTx.dataset.deleteTx); return; }
     const editCf = e.target.closest('[data-edit-cashflow]');
@@ -7011,6 +7368,80 @@ function bindEvents() {
     state.portfolioSortBy = e.target.value || 'marketValue';
     renderPortfolioView();
   });
+
+  const unrealizedCustomInp = document.getElementById('input-unrealized-custom-discount');
+  if (unrealizedCustomInp) {
+    unrealizedCustomInp.addEventListener('input', (e) => {
+      const val = toNum(e.target.value);
+      if (val !== null && val >= 0 && val <= 10) {
+        state.unrealizedCustomDiscount = val;
+        localStorage.setItem(STORAGE_KEYS.UNREALIZED_CUSTOM_DISCOUNT, String(val));
+        renderDashboardView();
+        renderPortfolioView();
+      }
+    });
+  }
+
+  // Modal：記錄除權息互動
+  ['dividend-cash-per-share', 'dividend-remit-fee'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', () => recalcDividendModal({ forceCash: true }));
+  });
+  const divCashNetEl = document.getElementById('dividend-cash-net');
+  if (divCashNetEl) {
+    divCashNetEl.addEventListener('input', () => {
+      state.dividendModalManual.cashNet = true;
+      recalcDividendModal();
+    });
+  }
+  const divStockPerShareEl = document.getElementById('dividend-stock-per-share');
+  if (divStockPerShareEl) {
+    divStockPerShareEl.addEventListener('input', () => recalcDividendModal({ forceStock: true }));
+  }
+  const divStockSharesEl = document.getElementById('dividend-stock-shares');
+  if (divStockSharesEl) {
+    divStockSharesEl.addEventListener('input', () => {
+      state.dividendModalManual.stockShares = true;
+      recalcDividendModal();
+    });
+  }
+  const divSyncEl = document.getElementById('dividend-sync-cashflow');
+  if (divSyncEl) divSyncEl.addEventListener('change', () => recalcDividendModal());
+
+  const formDividend = document.getElementById('form-dividend');
+  if (formDividend) {
+    formDividend.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('dividend-holding-id').value.trim();
+      const rowIndex = document.getElementById('dividend-holding-row-index').value.trim();
+      const exDate = document.getElementById('dividend-ex-date').value;
+      const cashDividendNet = Math.max(0, roundTo(toNum(document.getElementById('dividend-cash-net').value) || 0, 2));
+      const stockDividendShares = Math.max(0, roundTo(toNum(document.getElementById('dividend-stock-shares').value) || 0, 4));
+      const syncToCashFlow = Boolean(document.getElementById('dividend-sync-cashflow').checked);
+      const note = document.getElementById('dividend-note').value.trim();
+      if (cashDividendNet <= 0 && stockDividendShares <= 0) {
+        showToast('請輸入大於 0 的實領現金股利或配股股數', 'warn');
+        return;
+      }
+      try {
+        await apiPost({
+          operation: 'recordDividend',
+          id,
+          rowIndex: rowIndex ? Number(rowIndex) : undefined,
+          exDate,
+          cashDividendNet,
+          stockDividendShares,
+          syncToCashFlow,
+          note,
+        });
+        closeModal('modal-dividend');
+        await loadDashboardSWR(true);
+        showToast('已記錄除權息並更新持股資料 ✅', 'ok');
+      } catch (err) {
+        showToast(`記錄除權息失敗：${err.message}`, 'err');
+      }
+    });
+  }
 
   document.getElementById('btn-add-fund').addEventListener('click', () => openFundModal(''));
   document.getElementById('btn-add-holding').addEventListener('click', () => openHoldingModal(''));
@@ -7801,6 +8232,8 @@ function bindEvents() {
     const fundingRadio = !id ? document.querySelector('input[name="holding-funding-mode"]:checked') : null;
     const fundingMode = fundingRadio ? fundingRadio.value : 'buy';
     const inputBuyFee = Math.max(0, toNum(document.getElementById('holding-buy-fee')?.value) || 0);
+    const inputDividendTotal = Math.max(0, roundTo(toNum(document.getElementById('holding-dividend-total')?.value) || 0, 2));
+    data.累計除權息金額 = inputDividendTotal;
     if (id) {
       data.買進手續費 = Math.round(inputBuyFee);
     }
@@ -7814,6 +8247,7 @@ function bindEvents() {
         fundingMode: id ? undefined : fundingMode,
         deductCash: id ? undefined : fundingMode === 'buy',
         buyFee: id ? Math.round(inputBuyFee) : inputBuyFee,
+        dividendTotal: inputDividendTotal,
         feeCurrency: id ? 'TWD' : (isUSMarket(market) ? 'USD' : 'TWD'),
         data,
       });

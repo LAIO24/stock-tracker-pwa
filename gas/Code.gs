@@ -61,7 +61,7 @@ const HEADERS = {
     '現價', '漲跌幅%', '交易類型', '方向', '合約乘數', '占用保證金',
     '融資成數%', '融券成數%', '融資利率%',
     '採用策略', '建倉基數張數', '智慧單參數JSON', '智慧單設定紀錄', '更新時間',
-    '是否質押', '質押股數', '實付總成本', '買進手續費', '期初庫存',
+    '是否質押', '質押股數', '實付總成本', '買進手續費', '期初庫存', '累計除權息金額',
   ],
   [SHEET_NAMES.FUNDS]: [
     '券商', '帳戶類型', '初始本金', '初始已實現累積金額', '初始帳戶剩餘現金',
@@ -386,6 +386,16 @@ function setupHoldingsFormatting_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '質押股數', maxRows, '#,##0.####');
   setColFormatIfPresent_(sheet, colMap, '實付總成本', maxRows, '#,##0');
   setColFormatIfPresent_(sheet, colMap, '買進手續費', maxRows, '#,##0');
+  setColFormatIfPresent_(sheet, colMap, '累計除權息金額', maxRows, '#,##0.##');
+
+  // 安全補齊既有持股的空白 累計除權息金額 為 0（絕不覆蓋已填數值或實付總成本）
+  const holdingRows = readSheetObjects_(sheet);
+  holdingRows.forEach((row) => {
+    const val = row['累計除權息金額'];
+    if (val === '' || val === null || val === undefined) {
+      updateRowByObject_(sheet, row._rowIndex, { 累計除權息金額: 0 });
+    }
+  });
 }
 
 function setupFundsExtras_(sheet) {
@@ -3020,9 +3030,12 @@ function getDashboardData_(options) {
 
   const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS)).map((h) => {
     const buyFee = getHoldingBuyFeeTwd_(h);
+    const dividendTotal = getHoldingDividend_(h);
     return Object.assign({}, h, {
       買進手續費: buyFee,
       buyFee,
+      累計除權息金額: dividendTotal,
+      dividendTotal,
     });
   });
   const funds = readSheetObjects_(fundsSheet);
@@ -3241,6 +3254,10 @@ function doPost(e) {
       result = handleSellHolding_(ss, body);
       shouldAutoResetSkip = true;
       if (result && result.broker) skipResetBrokers = [result.broker];
+    } else if (opLower === 'recorddividend') {
+      result = handleRecordDividend_(ss, body);
+      shouldAutoResetSkip = true;
+      if (result && result.broker) skipResetBrokers = [result.broker];
     } else if (opLower === 'batchimporttrades') {
       result = handleBatchImportTrades_(ss, body);
       shouldAutoResetSkip = true;
@@ -3432,11 +3449,13 @@ function handleSellHolding_(ss, body) {
 
   const origOwnCost = getHoldingOwnCostTwd_(h, usdTwd);
   const origBuyFee = getHoldingBuyFeeTwd_(h);
+  const origDividend = getHoldingDividend_(h);
   const remainingShares = roundTo_(currentShares - sellShares, 4);
   const isFullClose = remainingShares <= 0.0001;
   const sellRatio = currentShares > 0 ? sellShares / currentShares : 1;
   const removedCost = isFullClose ? origOwnCost : Math.round(origOwnCost * sellRatio);
   const removedBuyFee = isFullClose ? origBuyFee : Math.round(origBuyFee * sellRatio);
+  const proratedDividend = isFullClose ? origDividend : roundTo_(origDividend * sellRatio, 2);
 
   let netProceeds = 0;
   let realizedPnLTwd = 0;
@@ -3468,6 +3487,7 @@ function handleSellHolding_(ss, body) {
       股數: remainingShares,
       實付總成本: Math.max(0, origOwnCost - removedCost),
       買進手續費: Math.max(0, origBuyFee - removedBuyFee),
+      累計除權息金額: Math.max(0, roundTo_(origDividend - proratedDividend, 2)),
       更新時間: getNowDateTimeString_(),
     };
     const oldOccMargin = parseNumber_(h['占用保證金']) || 0;
@@ -3518,6 +3538,88 @@ function handleSellHolding_(ss, body) {
     sellFeeTwd,
     sellTaxTwd,
     taxRate: parsedTaxRate,
+    proratedDividend,
+  };
+}
+
+/**
+ * 記錄單筆持股的除權息（現金股利淨額＋除權配股股數），嚴格維持 實付總成本 與三個固定初始值不動
+ */
+function handleRecordDividend_(ss, body) {
+  const holdingsSheet = ss.getSheetByName(SHEET_NAMES.HOLDINGS);
+  const cashflowSheet = ss.getSheetByName(SHEET_NAMES.CASHFLOWS) || ss.insertSheet(SHEET_NAMES.CASHFLOWS);
+  const fundsSheet = ss.getSheetByName(SHEET_NAMES.FUNDS);
+  if (!holdingsSheet || !fundsSheet) {
+    throw new Error('缺少必要工作表，請先執行 setupSheets()');
+  }
+
+  ensureSheetColumnsSafely_(holdingsSheet, HEADERS[SHEET_NAMES.HOLDINGS]);
+  ensureSheetColumnsSafely_(cashflowSheet, HEADERS[SHEET_NAMES.CASHFLOWS]);
+
+  const targetRowIndex = resolveTargetRowIndex_(holdingsSheet, SHEET_NAMES.HOLDINGS, body);
+  if (!targetRowIndex) throw new Error('找不到要記錄除權息的持股紀錄');
+
+  const holdingRows = readSheetObjects_(holdingsSheet);
+  const h = holdingRows.find((r) => r._rowIndex === targetRowIndex);
+  if (!h) throw new Error('找不到目標持股列');
+
+  const exDate = formatDateYMD_(body.exDate || body.date) || getTodayString_();
+  const cashDividendNet = Math.max(0, roundTo_(parseNumber_(body.cashDividendNet) || 0, 2));
+  const stockDividendShares = Math.max(0, roundTo_(parseNumber_(body.stockDividendShares) || 0, 4));
+  const syncToCashFlow = isTruthyFlag_(body.syncToCashFlow);
+  const note = String(body.note || '').trim();
+
+  if (cashDividendNet <= 0 && stockDividendShares <= 0) {
+    throw new Error('請填入大於 0 的實領現金股利金額或除權配股股數');
+  }
+
+  const broker = String(h['券商'] || '').trim();
+  const isUS = isUSMarket_(h['市場']);
+  const origShares = Math.abs(parseNumber_(h['股數']) || 0);
+  const origCostAvg = parseNumber_(h['成本均價']) || 0;
+  const origDiv = getHoldingDividend_(h);
+  const newDividendTotal = roundTo_(origDiv + cashDividendNet, 2);
+
+  // 嚴格不更動 實付總成本（避免日後賣出重複計入獲利或破壞對帳）
+  const patch = {
+    累計除權息金額: newDividendTotal,
+    更新時間: getNowDateTimeString_(),
+  };
+
+  let newShares = origShares;
+  if (stockDividendShares > 0) {
+    newShares = roundTo_(origShares + stockDividendShares, 4);
+    patch['股數'] = newShares;
+    if (newShares > 0 && origShares > 0 && origCostAvg > 0) {
+      patch['成本均價'] = roundTo_((origShares * origCostAvg) / newShares, 4);
+    }
+  }
+  updateRowByObject_(holdingsSheet, targetRowIndex, patch);
+
+  let cashflowId = '';
+  if (syncToCashFlow && cashDividendNet > 0) {
+    const usdTwd = isUS ? getUsdTwdRate_(fundsSheet, []) : 1;
+    const cashAmtTwd = isUS ? Math.round(cashDividendNet * usdTwd) : Math.round(cashDividendNet);
+    cashflowId = 'CF-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
+    handleCreateRow_(cashflowSheet, SHEET_NAMES.CASHFLOWS, {
+      ID: cashflowId,
+      日期: exDate,
+      帳戶名稱: broker,
+      收支別: '收入',
+      類別圖示: '💰 股息入帳',
+      金額: cashAmtTwd,
+      備註: note || `${h['代號']} ${h['名稱']} 除權息入帳`,
+    });
+  }
+
+  return {
+    holdingId: h['ID'],
+    broker,
+    cashDividendNet,
+    stockDividendShares,
+    newDividendTotal,
+    newShares,
+    cashflowId,
   };
 }
 
@@ -4006,6 +4108,15 @@ function computeHoldingCapitalOutlayTwd_(record, usdTwd) {
 }
 
 /**
+ * 讀取單筆持股既有的「累計除權息金額」（原幣/台幣實領淨額，預設 0）
+ */
+function getHoldingDividend_(h) {
+  if (!h) return 0;
+  const raw = h['累計除權息金額'] !== undefined && h['累計除權息金額'] !== '' ? h['累計除權息金額'] : h.dividendTotal;
+  return Math.max(0, roundTo_(parseNumber_(raw) || 0, 2));
+}
+
+/**
  * 讀取單筆持股既有的「買進手續費 (TWD)」（沿用 1_持股明細 既有 買進手續費 欄，不新增重複欄位）
  */
 function getHoldingBuyFeeTwd_(h) {
@@ -4273,12 +4384,14 @@ function handleCreateHoldingWithFunding_(ss, holdingsSheet, body) {
     body.buyFee !== undefined ? body.buyFee : (body.fee !== undefined ? body.fee : inputData['買進手續費'])
   ) || 0;
   const buyFee = Math.max(0, Math.round(rawBuyFee * feeFx));
+  const dividendTotal = Math.max(0, roundTo_(parseNumber_(body.dividendTotal !== undefined ? body.dividendTotal : inputData['累計除權息金額']) || 0, 2));
   const baseOutlay = computeHoldingCapitalOutlayTwd_(inputData, usdTwd);
 
   if (!isBuyDeduct) {
     const initialOwnCost = Math.round(baseOutlay + buyFee);
     inputData['實付總成本'] = initialOwnCost;
     inputData['買進手續費'] = buyFee;
+    inputData['累計除權息金額'] = dividendTotal;
     inputData['期初庫存'] = true;
     const created = handleCreateRow_(holdingsSheet, SHEET_NAMES.HOLDINGS, inputData);
     return Object.assign({}, created, { fundingMode: 'initial', deductedCashTwd: 0 });
@@ -4287,6 +4400,7 @@ function handleCreateHoldingWithFunding_(ss, holdingsSheet, body) {
   const totalPaidTwd = Math.round(baseOutlay + buyFee);
   inputData['實付總成本'] = totalPaidTwd;
   inputData['買進手續費'] = buyFee;
+  inputData['累計除權息金額'] = dividendTotal;
   inputData['期初庫存'] = false;
 
   const created = handleCreateRow_(holdingsSheet, SHEET_NAMES.HOLDINGS, inputData);
@@ -4446,6 +4560,7 @@ function handleBatchImportTrades_(ss, body) {
       };
       initPayload['實付總成本'] = Math.round(computeHoldingCapitalOutlayTwd_(initPayload, usdTwd));
       initPayload['買進手續費'] = 0;
+      initPayload['累計除權息金額'] = Math.max(0, roundTo_(parseNumber_(raw.dividendTotal) || 0, 2));
       initPayload['期初庫存'] = true;
       handleCreateRow_(holdingsSheet, SHEET_NAMES.HOLDINGS, initPayload);
       initialCount++;
@@ -4474,9 +4589,11 @@ function handleBatchImportTrades_(ss, body) {
         更新時間: getNowDateTimeString_(),
       };
 
+      const incomingDiv = Math.max(0, roundTo_(parseNumber_(raw.dividendTotal) || 0, 2));
       const totalPaidTwd = Math.round(computeHoldingCapitalOutlayTwd_(newHoldingPayload, usdTwd) + fee);
       newHoldingPayload['實付總成本'] = totalPaidTwd;
       newHoldingPayload['買進手續費'] = fee;
+      newHoldingPayload['累計除權息金額'] = incomingDiv;
       newHoldingPayload['期初庫存'] = false;
 
       const existingRows = readSheetObjects_(holdingsSheet);
@@ -4497,6 +4614,7 @@ function handleBatchImportTrades_(ss, body) {
         const oldCost = parseNumber_(mergeTarget['成本均價']) || 0;
         const oldOwnCost = getHoldingOwnCostTwd_(mergeTarget, usdTwd);
         const oldBuyFee = getHoldingBuyFeeTwd_(mergeTarget);
+        const oldDiv = getHoldingDividend_(mergeTarget);
         const mergedShares = roundTo_(oldShares + shares, 4);
         const mergedCost = mergedShares > 0
           ? roundTo_((oldShares * oldCost + shares * price) / mergedShares, 4)
@@ -4506,6 +4624,7 @@ function handleBatchImportTrades_(ss, body) {
           成本均價: mergedCost,
           實付總成本: oldOwnCost + totalPaidTwd,
           買進手續費: oldBuyFee + fee,
+          累計除權息金額: roundTo_(oldDiv + incomingDiv, 2),
           期初庫存: false,
           更新時間: getNowDateTimeString_(),
         };
@@ -4595,11 +4714,13 @@ function handleBatchImportTrades_(ss, body) {
 
       const origOwnCost = getHoldingOwnCostTwd_(lot, usdTwd);
       const origBuyFee = getHoldingBuyFeeTwd_(lot);
+      const origDiv = getHoldingDividend_(lot);
       const leftShares = roundTo_(lotShares - partShares, 4);
       const isLotFull = leftShares <= 0.0001;
       const partRatio = lotShares > 0 ? partShares / lotShares : 1;
       const partRemovedCost = isLotFull ? origOwnCost : Math.round(origOwnCost * partRatio);
       const partRemovedBuyFee = isLotFull ? origBuyFee : Math.round(origBuyFee * partRatio);
+      const partRemovedDiv = isLotFull ? origDiv : roundTo_(origDiv * partRatio, 2);
 
       totalRemovedCost += partRemovedCost;
       totalRemovedBuyFee += partRemovedBuyFee;
@@ -4624,6 +4745,7 @@ function handleBatchImportTrades_(ss, body) {
           股數: leftShares,
           實付總成本: Math.max(0, origOwnCost - partRemovedCost),
           買進手續費: Math.max(0, origBuyFee - partRemovedBuyFee),
+          累計除權息金額: Math.max(0, roundTo_(origDiv - partRemovedDiv, 2)),
           更新時間: getNowDateTimeString_(),
         };
         const oldOccMargin = parseNumber_(lot['占用保證金']) || 0;
@@ -4701,9 +4823,12 @@ function handleBatchImportTrades_(ss, body) {
 function computeBrokerCashDiffForServer_(ss, fundRow, usdTwd) {
   const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS)).map((h) => {
     const buyFee = getHoldingBuyFeeTwd_(h);
+    const dividendTotal = getHoldingDividend_(h);
     return Object.assign({}, h, {
       買進手續費: buyFee,
       buyFee,
+      累計除權息金額: dividendTotal,
+      dividendTotal,
     });
   });
   const transactions = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.TRANSACTIONS));
@@ -4850,6 +4975,11 @@ function handleUpdateRow_(sheet, sheetName, body) {
     const buyFeeTwd = Math.max(0, Math.round(parseNumber_(rawFee) || 0));
     merged['買進手續費'] = buyFeeTwd;
 
+    const rawDiv = patchData['累計除權息金額'] !== undefined && patchData['累計除權息金額'] !== ''
+      ? patchData['累計除權息金額']
+      : (body.dividendTotal !== undefined && body.dividendTotal !== '' ? body.dividendTotal : currentObj['累計除權息金額']);
+    merged['累計除權息金額'] = Math.max(0, roundTo_(parseNumber_(rawDiv) || 0, 2));
+
     if (patchData['實付總成本'] === undefined || patchData['實付總成本'] === '') {
       const parentSs = sheet.getParent ? sheet.getParent() : SpreadsheetApp.getActiveSpreadsheet();
       const fundsSheet = parentSs ? parentSs.getSheetByName(SHEET_NAMES.FUNDS) : null;
@@ -4871,6 +5001,7 @@ function handleUpdateRow_(sheet, sheetName, body) {
   const outRecord = rowArrayToObject_(headers, updatedValues, targetRowIndex);
   if (sheetName === SHEET_NAMES.HOLDINGS) {
     outRecord.buyFee = getHoldingBuyFeeTwd_(outRecord);
+    outRecord.dividendTotal = getHoldingDividend_(outRecord);
   }
   return { rowIndex: targetRowIndex, record: outRecord };
 }
