@@ -66,6 +66,7 @@ const HEADERS = {
   [SHEET_NAMES.FUNDS]: [
     '券商', '帳戶類型', '初始本金', '初始已實現累積金額', '初始帳戶剩餘現金',
     '略過狀態', '已略過差異金額', '貸款金額', '貸款利率%', '維持率警示水位%', '備註',
+    '手續費折數(折)', '整股最低手續費', '零股最低手續費', '期權每口手續費',
   ],
   [SHEET_NAMES.NAV_HISTORY]: [
     '日期', '合併總淨值TWD', '台股淨值TWD', '美股淨值USD', '美股淨值TWD',
@@ -86,7 +87,7 @@ const HEADERS = {
   [SHEET_NAMES.TRANSACTIONS]: [
     'ID', '日期', '券商', '市場', '代號', '名稱', '買賣別',
     '交易類型', '股數', '成交價', '手續費與稅', '已實現損益', '策略', '備註',
-    '現金異動金額', '持倉自有成本異動',
+    '現金異動金額', '持倉自有成本異動', '手續費', '交易稅', '交易稅率%',
   ],
   [SHEET_NAMES.BENCHMARKS]: [
     '代號', '顯示名稱', '市場別', '月初收盤', '季初收盤',
@@ -399,6 +400,25 @@ function setupFundsExtras_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '貸款利率%', maxRows, '0.00');
   setColFormatIfPresent_(sheet, colMap, '維持率警示水位%', maxRows, '0.00');
   setColFormatIfPresent_(sheet, colMap, '累計已實現損益', maxRows, '#,##0');
+  setColFormatIfPresent_(sheet, colMap, '手續費折數(折)', maxRows, '0.##');
+  setColFormatIfPresent_(sheet, colMap, '整股最低手續費', maxRows, '#,##0');
+  setColFormatIfPresent_(sheet, colMap, '零股最低手續費', maxRows, '#,##0');
+  setColFormatIfPresent_(sheet, colMap, '期權每口手續費', maxRows, '#,##0');
+
+  // 安全補齊既有帳戶的空白手續費預設值（絕不覆蓋已填數值或期初欄位）
+  const fundRows = readSheetObjects_(sheet);
+  fundRows.forEach((row) => {
+    const patch = {};
+    let needPatch = false;
+    const isBlank = (v) => v === '' || v === null || v === undefined;
+    if (isBlank(row['手續費折數(折)'])) { patch['手續費折數(折)'] = 6; needPatch = true; }
+    if (isBlank(row['整股最低手續費'])) { patch['整股最低手續費'] = 20; needPatch = true; }
+    if (isBlank(row['零股最低手續費'])) { patch['零股最低手續費'] = 1; needPatch = true; }
+    if (isBlank(row['期權每口手續費'])) { patch['期權每口手續費'] = 0; needPatch = true; }
+    if (needPatch) {
+      updateRowByObject_(sheet, row._rowIndex, patch);
+    }
+  });
 
   // 於 Z1 / Z2 維護即時美元匯率（遠離左側資料欄）
   sheet.getRange(FX_CELL_LABEL)
@@ -550,6 +570,9 @@ function setupTransactionsFormatting_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '股數', maxRows, '#,##0.####');
   setColFormatIfPresent_(sheet, colMap, '成交價', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '手續費與稅', maxRows, '#,##0');
+  setColFormatIfPresent_(sheet, colMap, '手續費', maxRows, '#,##0');
+  setColFormatIfPresent_(sheet, colMap, '交易稅', maxRows, '#,##0');
+  setColFormatIfPresent_(sheet, colMap, '交易稅率%', maxRows, '0.###');
   setColFormatIfPresent_(sheet, colMap, '已實現損益', maxRows, '#,##0');
   setColFormatIfPresent_(sheet, colMap, '現金異動金額', maxRows, '#,##0');
   setColFormatIfPresent_(sheet, colMap, '持倉自有成本異動', maxRows, '#,##0');
@@ -3355,7 +3378,6 @@ function handleSellHolding_(ss, body) {
 
   const sellShares = parseNumber_(body.sellShares);
   const sellPrice = parseNumber_(body.sellPrice);
-  const feeAndTax = Math.max(0, Math.round(parseNumber_(body.feeAndTax) || 0));
   const sellDate = formatDateYMD_(body.date) || getTodayString_();
   const note = String(body.note || '').trim();
 
@@ -3371,11 +3393,36 @@ function handleSellHolding_(ss, body) {
   const isUS = isUSMarket_(h['市場']);
   const usdTwd = isUS ? getUsdTwdRate_(fundsSheet, []) : 1;
   const fx = isUS ? usdTwd : 1;
+  const feeFx = (isUS && String(body.feeCurrency || '').toUpperCase() === 'USD') ? usdTwd : 1;
   const tradeType = String(h['交易類型'] || '現股').trim();
   const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
   const dir = String(h['方向'] || '做多/買方').trim();
   const isShort = tradeType === '融券' || (isDeriv && (dir.indexOf('空') !== -1 || dir.indexOf('賣') !== -1));
   const multiplier = isDeriv ? (parseNumber_(h['合約乘數']) || 1) : 1;
+
+  const hasExplicitSellFee = body.sellFee !== undefined || body.fee !== undefined;
+  const hasExplicitSellTax = body.sellTax !== undefined || body.tax !== undefined;
+  let sellFeeTwd = 0;
+  let sellTaxTwd = 0;
+  let parsedTaxRate = 0;
+  if (hasExplicitSellFee || hasExplicitSellTax) {
+    const rawFee = parseNumber_(body.sellFee !== undefined ? body.sellFee : body.fee) || 0;
+    const rawTax = parseNumber_(body.sellTax !== undefined ? body.sellTax : body.tax) || 0;
+    sellFeeTwd = Math.max(0, Math.round(rawFee * feeFx));
+    sellTaxTwd = Math.max(0, Math.round(rawTax * feeFx));
+    parsedTaxRate = (body.taxRate !== undefined && body.taxRate !== null && body.taxRate !== '')
+      ? Math.max(0, parseNumber_(body.taxRate) || 0)
+      : getDefaultTaxRate_(h['代號'], tradeType, h['市場']);
+  } else {
+    // 相容舊版單一 feeAndTax 呼叫
+    const legacyFeeAndTax = Math.max(0, Math.round((parseNumber_(body.feeAndTax) || 0) * feeFx));
+    sellFeeTwd = legacyFeeAndTax;
+    sellTaxTwd = 0;
+    parsedTaxRate = (body.taxRate !== undefined && body.taxRate !== null && body.taxRate !== '')
+      ? Math.max(0, parseNumber_(body.taxRate) || 0)
+      : 0;
+  }
+  const totalFeeAndTax = sellFeeTwd + sellTaxTwd;
 
   const origOwnCost = getHoldingOwnCostTwd_(h, usdTwd);
   const origBuyFee = Math.max(0, Math.round(parseNumber_(h['買進手續費']) || 0));
@@ -3391,15 +3438,19 @@ function handleSellHolding_(ss, body) {
     const grossPnL = isShort
       ? (costAvg - sellPrice) * sellShares * multiplier * fx
       : (sellPrice - costAvg) * sellShares * multiplier * fx;
-    realizedPnLTwd = Math.round(grossPnL - feeAndTax - removedBuyFee);
+    realizedPnLTwd = Math.round(grossPnL - sellFeeTwd - sellTaxTwd - removedBuyFee);
     netProceeds = removedCost + realizedPnLTwd;
   } else if (tradeType === '融資') {
     const marginRatio = parseNumber_(h['融資成數%']) !== null ? parseNumber_(h['融資成數%']) : 60;
-    const repaidMarginLoan = Math.round(costAvg * sellShares * fx * (marginRatio / 100));
-    netProceeds = Math.round(sellPrice * sellShares * fx - feeAndTax - repaidMarginLoan);
+    const defaultRepaid = Math.round(costAvg * sellShares * fx * (marginRatio / 100));
+    const repaidMarginLoan = (body.repaidMarginLoan !== undefined && body.repaidMarginLoan !== null && body.repaidMarginLoan !== '')
+      ? Math.max(0, Math.round(parseNumber_(body.repaidMarginLoan) || 0))
+      : defaultRepaid;
+    const marginInterest = Math.max(0, Math.round(parseNumber_(body.marginInterest) || 0));
+    netProceeds = Math.round(sellPrice * sellShares * fx - sellFeeTwd - sellTaxTwd - repaidMarginLoan - marginInterest);
     realizedPnLTwd = netProceeds - removedCost;
   } else {
-    netProceeds = Math.round(sellPrice * sellShares * fx - feeAndTax);
+    netProceeds = Math.round(sellPrice * sellShares * fx - sellFeeTwd - sellTaxTwd);
     realizedPnLTwd = netProceeds - removedCost;
   }
 
@@ -3439,7 +3490,10 @@ function handleSellHolding_(ss, body) {
     交易類型: tradeType,
     股數: sellShares,
     成交價: sellPrice,
-    手續費與稅: feeAndTax,
+    手續費與稅: totalFeeAndTax,
+    手續費: sellFeeTwd,
+    交易稅: sellTaxTwd,
+    '交易稅率%': parsedTaxRate,
     已實現損益: realizedPnLTwd,
     現金異動金額: netProceeds,
     持倉自有成本異動: -removedCost,
@@ -3455,6 +3509,9 @@ function handleSellHolding_(ss, body) {
     realizedPnLTwd,
     netProceedsTwd: netProceeds,
     removedCostTwd: removedCost,
+    sellFeeTwd,
+    sellTaxTwd,
+    taxRate: parsedTaxRate,
   };
 }
 
@@ -3686,6 +3743,9 @@ function handleReconcileFund_(ss, body) {
         股數: 0,
         成交價: 0,
         手續費與稅: 0,
+        手續費: 0,
+        交易稅: 0,
+        '交易稅率%': 0,
         已實現損益: diff,
         現金異動金額: 0,
         持倉自有成本異動: 0,
@@ -3730,6 +3790,9 @@ function handleReconcileFund_(ss, body) {
         股數: 0,
         成交價: 0,
         手續費與稅: 0,
+        手續費: 0,
+        交易稅: 0,
+        '交易稅率%': 0,
         已實現損益: realizedDelta,
         現金異動金額: cashDelta,
         持倉自有成本異動: 0,
@@ -3829,6 +3892,85 @@ function handleDeleteNavSnapshot_(ss, body) {
 
   sheet.deleteRow(hit._rowIndex);
   return { deletedDate: formatDateYMD_(hit['日期']) || hit['日期'], deletedRowIndex: hit._rowIndex };
+}
+
+/**
+ * 讀取帳戶的手續費折數與最低手續費設定（缺漏時安全回退為市場預設值）
+ */
+function getBrokerFeeConfig_(fundRow) {
+  const row = fundRow || {};
+  const rawDiscount = parseNumber_(row['手續費折數(折)']);
+  const discount = (rawDiscount !== null && rawDiscount >= 0 && rawDiscount <= 10) ? rawDiscount : 6;
+  const rawBoardMin = parseNumber_(row['整股最低手續費']);
+  const boardMinFee = (rawBoardMin !== null && rawBoardMin >= 0) ? Math.floor(rawBoardMin) : 20;
+  const rawOddMin = parseNumber_(row['零股最低手續費']);
+  const oddMinFee = (rawOddMin !== null && rawOddMin >= 0) ? Math.floor(rawOddMin) : 1;
+  const rawFutOpt = parseNumber_(row['期權每口手續費']);
+  const futOptFee = (rawFutOpt !== null && rawFutOpt >= 0) ? Math.floor(rawFutOpt) : 0;
+  return { discount, boardMinFee, oddMinFee, futOptFee };
+}
+
+/**
+ * 依標的代號、交易類型與市場判定預設法定交易稅率（%）
+ */
+function getDefaultTaxRate_(code, tradeType, market) {
+  if (isUSMarket_(market)) return 0;
+  const t = String(tradeType || '現股').trim();
+  if (t === '期貨') return 0.002;
+  if (t === '選擇權') return 0.1;
+  if (t === '權證') return 0.1;
+  const sym = String(code || '').trim().toUpperCase();
+  if (/^00/.test(sym)) {
+    return /^00.*B$/i.test(sym) ? 0 : 0.1;
+  }
+  return 0.3;
+}
+
+/**
+ * 共用手續費與交易稅試算工具（與前端 app.js 規則完全一致，無條件捨去至整數元）
+ */
+function calcFeesAndTax_(params) {
+  const p = params || {};
+  const side = String(p.side || 'buy').toLowerCase();
+  const isUS = isUSMarket_(p.market);
+  const tradeType = String(p.tradeType || '現股').trim();
+  const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
+  const qty = Math.abs(parseNumber_(p.shares) || 0);
+  const px = Math.max(0, parseNumber_(p.price) || 0);
+  const mult = isDeriv ? (parseNumber_(p.multiplier) || 1) : 1;
+  const turnover = px * qty;
+  const notional = px * qty * mult;
+  const cfg = p.brokerConfig || getBrokerFeeConfig_(null);
+
+  let fee = 0;
+  if (isUS) {
+    fee = 0;
+  } else if (isDeriv) {
+    fee = qty > 0 ? Math.floor(qty * cfg.futOptFee) : 0;
+  } else if (turnover > 0) {
+    const rawFee = Math.floor(turnover * 0.001425 * (cfg.discount / 10));
+    const minFee = qty < 1000 ? cfg.oddMinFee : cfg.boardMinFee;
+    fee = Math.max(rawFee, minFee);
+  }
+
+  let taxRate = 0;
+  let tax = 0;
+  if (side === 'sell' && !isUS) {
+    taxRate = (p.taxRateOverride !== undefined && p.taxRateOverride !== null && p.taxRateOverride !== '')
+      ? Math.max(0, parseNumber_(p.taxRateOverride) || 0)
+      : getDefaultTaxRate_(p.code, tradeType, p.market);
+    const taxableBase = isDeriv ? notional : turnover;
+    tax = Math.floor(taxableBase * (taxRate / 100));
+  }
+
+  return {
+    fee,
+    tax,
+    taxRate,
+    total: fee + tax,
+    turnover,
+    notional,
+  };
 }
 
 /**
@@ -4104,13 +4246,18 @@ function handleCreateHoldingWithFunding_(ss, holdingsSheet, body) {
   const usdTwd = fundsSheet ? getUsdTwdRate_(fundsSheet, []) : 32.0;
 
   const inputData = Object.assign({}, body.data || {});
-  const buyFee = Math.max(0, Math.round(parseNumber_(body.buyFee !== undefined ? body.buyFee : inputData['買進手續費']) || 0));
+  const isUS = isUSMarket_(inputData['市場']);
+  const feeFx = (isUS && String(body.feeCurrency || '').toUpperCase() === 'USD') ? usdTwd : 1;
+  const rawBuyFee = parseNumber_(
+    body.buyFee !== undefined ? body.buyFee : (body.fee !== undefined ? body.fee : inputData['買進手續費'])
+  ) || 0;
+  const buyFee = Math.max(0, Math.round(rawBuyFee * feeFx));
   const baseOutlay = computeHoldingCapitalOutlayTwd_(inputData, usdTwd);
 
   if (!isBuyDeduct) {
-    const initialOwnCost = Math.round(baseOutlay);
+    const initialOwnCost = Math.round(baseOutlay + buyFee);
     inputData['實付總成本'] = initialOwnCost;
-    inputData['買進手續費'] = 0;
+    inputData['買進手續費'] = buyFee;
     inputData['期初庫存'] = true;
     const created = handleCreateRow_(holdingsSheet, SHEET_NAMES.HOLDINGS, inputData);
     return Object.assign({}, created, { fundingMode: 'initial', deductedCashTwd: 0 });
@@ -4128,12 +4275,12 @@ function handleCreateHoldingWithFunding_(ss, holdingsSheet, body) {
   const txSheet = ss.getSheetByName(SHEET_NAMES.TRANSACTIONS) || ss.insertSheet(SHEET_NAMES.TRANSACTIONS);
   ensureSheetColumnsSafely_(txSheet, HEADERS[SHEET_NAMES.TRANSACTIONS]);
   const txId = 'T-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
-  const isUS = isUSMarket_(record['市場']);
+  const txIsUS = isUSMarket_(record['市場']);
   const txRecord = {
     ID: txId,
     日期: getTodayString_(),
     券商: broker,
-    市場: isUS ? 'US' : 'TW',
+    市場: txIsUS ? 'US' : 'TW',
     代號: record['代號'],
     名稱: record['名稱'],
     買賣別: '買進',
@@ -4141,6 +4288,9 @@ function handleCreateHoldingWithFunding_(ss, holdingsSheet, body) {
     股數: Math.abs(parseNumber_(record['股數']) || 0),
     成交價: parseNumber_(record['成本均價']) || 0,
     手續費與稅: buyFee,
+    手續費: buyFee,
+    交易稅: 0,
+    '交易稅率%': 0,
     已實現損益: 0,
     現金異動金額: -totalPaidTwd,
     持倉自有成本異動: totalPaidTwd,
@@ -4180,6 +4330,9 @@ function handleBatchImportTrades_(ss, body) {
   if (items.length === 0) throw new Error('沒有可匯入的明細資料');
 
   const usdTwd = getUsdTwdRate_(fundsSheet, []);
+  const fundRows = readSheetObjects_(fundsSheet);
+  const brokerFundRow = fundRows.find((r) => String(r['券商'] || '').trim() === broker) || null;
+  const brokerConfig = getBrokerFeeConfig_(brokerFundRow);
   const validTradeTypes = ['現股', '融資', '融券', '權證', '期貨', '選擇權'];
   let buyCount = 0;
   let sellCount = 0;
@@ -4202,9 +4355,55 @@ function handleBatchImportTrades_(ss, body) {
     const tradeType = validTradeTypes.indexOf(rawTradeType) !== -1 ? rawTradeType : '現股';
     const shares = Math.abs(parseNumber_(raw.shares) || 0);
     const price = parseNumber_(raw.price) || 0;
-    const feeAndTax = Math.max(0, Math.round(parseNumber_(raw.feeAndTax) || 0));
     const tradeDate = formatDateYMD_(raw.tradeDate) || getTodayString_();
     const strategy = String(raw.strategy || '').trim();
+    const marginInterest = Math.max(0, Math.round(parseNumber_(raw.marginInterest !== undefined ? raw.marginInterest : raw.interest) || 0));
+
+    const hasFeeVal = raw.fee !== undefined && raw.fee !== null && raw.fee !== '';
+    const hasTaxVal = raw.tax !== undefined && raw.tax !== null && raw.tax !== '';
+    const hasLegacyFeeAndTax = raw.feeAndTax !== undefined && raw.feeAndTax !== null && raw.feeAndTax !== '';
+    let fee = 0;
+    let tax = 0;
+    let taxRate = 0;
+    if (actionType === 'buy') {
+      const autoBuy = calcFeesAndTax_({
+        side: 'buy',
+        market: inferredMarket,
+        code,
+        tradeType,
+        shares,
+        price,
+        multiplier: raw.multiplier,
+        brokerConfig,
+      });
+      fee = hasFeeVal
+        ? Math.max(0, Math.round(parseNumber_(raw.fee) || 0))
+        : (hasLegacyFeeAndTax ? Math.max(0, Math.round(parseNumber_(raw.feeAndTax) || 0)) : autoBuy.fee);
+      tax = 0;
+      taxRate = 0;
+    } else if (actionType === 'sell') {
+      const autoSell = calcFeesAndTax_({
+        side: 'sell',
+        market: inferredMarket,
+        code,
+        tradeType,
+        shares,
+        price,
+        multiplier: raw.multiplier,
+        brokerConfig,
+        taxRateOverride: raw.taxRate,
+      });
+      if (!hasFeeVal && !hasTaxVal && hasLegacyFeeAndTax) {
+        fee = Math.max(0, Math.round(parseNumber_(raw.feeAndTax) || 0));
+        tax = 0;
+        taxRate = autoSell.taxRate;
+      } else {
+        fee = hasFeeVal ? Math.max(0, Math.round(parseNumber_(raw.fee) || 0)) : autoSell.fee;
+        tax = hasTaxVal ? Math.max(0, Math.round(parseNumber_(raw.tax) || 0)) : autoSell.tax;
+        taxRate = autoSell.taxRate;
+      }
+    }
+    const feeAndTax = fee + tax;
 
     if (!code) throw new Error(`第 ${idx + 1} 列缺少標的代號`);
     if (!isValidPositiveNumber_(shares)) throw new Error(`第 ${idx + 1} 列「${code}」數量必須大於 0`);
@@ -4254,9 +4453,9 @@ function handleBatchImportTrades_(ss, body) {
         更新時間: getNowDateTimeString_(),
       };
 
-      const totalPaidTwd = Math.round(computeHoldingCapitalOutlayTwd_(newHoldingPayload, usdTwd) + feeAndTax);
+      const totalPaidTwd = Math.round(computeHoldingCapitalOutlayTwd_(newHoldingPayload, usdTwd) + fee);
       newHoldingPayload['實付總成本'] = totalPaidTwd;
-      newHoldingPayload['買進手續費'] = feeAndTax;
+      newHoldingPayload['買進手續費'] = fee;
       newHoldingPayload['期初庫存'] = false;
 
       const existingRows = readSheetObjects_(holdingsSheet);
@@ -4285,7 +4484,7 @@ function handleBatchImportTrades_(ss, body) {
           股數: mergedShares,
           成本均價: mergedCost,
           實付總成本: oldOwnCost + totalPaidTwd,
-          買進手續費: oldBuyFee + feeAndTax,
+          買進手續費: oldBuyFee + fee,
           期初庫存: false,
           更新時間: getNowDateTimeString_(),
         };
@@ -4310,6 +4509,9 @@ function handleBatchImportTrades_(ss, body) {
         股數: shares,
         成交價: price,
         手續費與稅: feeAndTax,
+        手續費: fee,
+        交易稅: 0,
+        '交易稅率%': 0,
         已實現損益: 0,
         現金異動金額: -totalPaidTwd,
         持倉自有成本異動: totalPaidTwd,
@@ -4430,7 +4632,7 @@ function handleBatchImportTrades_(ss, body) {
       realizedPnLTwd = Math.round(totalGrossPnLTwd - feeAndTax - totalRemovedBuyFee);
       netProceedsTwd = totalRemovedCost + realizedPnLTwd;
     } else {
-      netProceedsTwd = Math.round(totalGrossProceedsBeforeFee - feeAndTax);
+      netProceedsTwd = Math.round(totalGrossProceedsBeforeFee - feeAndTax - marginInterest);
       realizedPnLTwd = netProceedsTwd - totalRemovedCost;
     }
     totalRealizedPnLTwd += realizedPnLTwd;
@@ -4448,6 +4650,9 @@ function handleBatchImportTrades_(ss, body) {
       股數: shares,
       成交價: price,
       手續費與稅: feeAndTax,
+      手續費: fee,
+      交易稅: tax,
+      '交易稅率%': taxRate,
       已實現損益: realizedPnLTwd,
       現金異動金額: netProceedsTwd,
       持倉自有成本異動: -totalRemovedCost,

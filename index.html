@@ -720,9 +720,13 @@
             <span>資金扣款方式</span>
             <span id="holding-funding-preview" class="funding-mode-preview num"></span>
           </div>
-          <div id="holding-buy-fee-wrap" class="form-group" style="margin-bottom:4px;">
-            <label for="holding-buy-fee">買進手續費 (TWD，計入實付總成本)</label>
-            <input id="holding-buy-fee" type="number" step="1" min="0" class="input-control" value="0" />
+          <div id="holding-buy-fee-wrap" class="form-group" style="margin-bottom:6px;">
+            <div class="fee-label-row">
+              <label id="holding-buy-fee-label" for="holding-buy-fee">買進手續費 (NT$)</label>
+              <button id="btn-reset-buy-fee" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
+            </div>
+            <input id="holding-buy-fee" type="number" step="any" min="0" class="input-control num" value="0" />
+            <div id="holding-buy-fee-formula" class="fee-formula-hint"></div>
           </div>
           <label class="funding-mode-option" for="holding-funding-buy">
             <input id="holding-funding-buy" type="radio" name="holding-funding-mode" value="buy" checked />
@@ -810,6 +814,31 @@
           </div>
         </div>
 
+        <div id="fund-fee-section" class="fee-config-box">
+          <div class="fee-config-head">
+            <span class="fee-config-title">券商手續費折數與低消設定</span>
+            <span id="fund-fee-discount-rate" class="fee-rate-badge num">折後費率 0.0855%</span>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="fund-fee-discount">手續費折數 (折)</label>
+              <input id="fund-fee-discount" type="number" step="0.1" min="0" max="10" class="input-control num" value="6" placeholder="例如：2.8 代表 2.8 折，10 為不打折" />
+            </div>
+            <div class="form-group">
+              <label for="fund-board-min-fee">整股最低手續費 (元)</label>
+              <input id="fund-board-min-fee" type="number" step="1" min="0" class="input-control num" value="20" />
+            </div>
+            <div class="form-group">
+              <label for="fund-odd-min-fee">零股最低手續費 (元)</label>
+              <input id="fund-odd-min-fee" type="number" step="1" min="0" class="input-control num" value="1" />
+            </div>
+            <div class="form-group">
+              <label for="fund-fut-opt-fee">期權每口手續費 (元，選填)</label>
+              <input id="fund-fut-opt-fee" type="number" step="1" min="0" class="input-control num" value="0" />
+            </div>
+          </div>
+        </div>
+
         <div class="form-grid-3">
           <div class="form-group">
             <label for="fund-loan-amount">額外信用貸款 (TWD)</label>
@@ -874,12 +903,53 @@
 
         <div class="form-grid-2">
           <div class="form-group">
-            <label for="sell-fee">手續費與交易稅 (TWD)</label>
-            <input id="sell-fee" type="number" step="any" min="0" class="input-control" value="0" />
+            <div class="fee-label-row">
+              <label id="sell-fee-label" for="sell-fee">賣出手續費 (NT$)</label>
+              <button id="btn-reset-sell-fee" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
+            </div>
+            <input id="sell-fee" type="number" step="any" min="0" class="input-control num" value="0" />
+            <div id="sell-fee-formula" class="fee-formula-hint"></div>
           </div>
           <div class="form-group">
             <label for="sell-date">成交日期</label>
             <input id="sell-date" type="date" class="input-control" required />
+          </div>
+        </div>
+
+        <div id="sell-tax-section" class="fee-config-box">
+          <div class="fee-config-head">
+            <span class="fee-config-title">證券／期交稅設定</span>
+            <div class="tax-rate-pills">
+              <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.3">一般股 0.3%</button>
+              <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.1">ETF/權證 0.1%</button>
+              <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.15">當沖 0.15%</button>
+              <button type="button" class="tax-rate-pill" data-sell-tax-rate="0">債券ETF 0%</button>
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="sell-tax-rate">交易稅率 (%)</label>
+              <input id="sell-tax-rate" type="number" step="0.001" min="0" class="input-control num" value="0.3" />
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <div class="fee-label-row">
+                <label id="sell-tax-label" for="sell-tax">交易稅金額 (NT$)</label>
+                <button id="btn-reset-sell-tax" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
+              </div>
+              <input id="sell-tax" type="number" step="any" min="0" class="input-control num" value="0" />
+            </div>
+          </div>
+          <div id="sell-tax-formula" class="fee-formula-hint" style="margin-top:6px;"></div>
+        </div>
+
+        <div id="sell-margin-fields" class="form-grid-2 hidden">
+          <div class="form-group">
+            <label for="sell-repay-margin">償還融資金額 (NT$)</label>
+            <input id="sell-repay-margin" type="number" step="1" min="0" class="input-control num" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="sell-margin-interest">融資利息 (NT$)</label>
+            <input id="sell-margin-interest" type="number" step="1" min="0" class="input-control num" value="0" />
           </div>
         </div>
 
@@ -888,7 +958,7 @@
           <input id="sell-note" type="text" class="input-control" placeholder="例如：達停利點位獲利了結" />
         </div>
 
-        <div id="sell-pnl-preview" class="summary-strip"></div>
+        <div id="sell-pnl-preview" class="sell-settlement-box"></div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="modal-sell">取消</button>
@@ -1362,7 +1432,7 @@
             <div class="screenshot-manual-step" style="margin-top:10px;">
               <strong>步驟 2：</strong>將 AI 回傳的 JSON 陣列貼到下方後載入核對清單
             </div>
-            <textarea id="screenshot-manual-json" rows="4" class="input-control num" placeholder='例如：[{"actionType":"buy","code":"0050","name":"元大台灣50","tradeType":"現股","shares":2000,"price":192.5,"feeAndTax":285,"tradeDate":"2026-12-16"}]'></textarea>
+            <textarea id="screenshot-manual-json" rows="4" class="input-control num" placeholder='例如：[{"actionType":"buy","code":"0050","name":"元大台灣50","tradeType":"現股","shares":2000,"price":192.5,"fee":285,"tax":0,"tradeDate":"2026-12-16"}]'></textarea>
             <div style="margin-top:8px;display:flex;justify-content:flex-end;">
               <button id="btn-parse-manual-json" type="button" class="btn btn-primary btn-sm">🔍 解析 JSON 載入核對清單</button>
             </div>
