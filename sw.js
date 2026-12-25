@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stp-shell-v14';
+const CACHE_NAME = 'stp-shell-v15';
 const APP_SHELL = [
   '/',
   '/styles.css',

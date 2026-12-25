@@ -3018,7 +3018,13 @@ function getDashboardData_(options) {
     || (lastSummary && (lastSummary.lastSyncAt || lastSummary.timestamp))
     || '';
 
-  const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS));
+  const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS)).map((h) => {
+    const buyFee = getHoldingBuyFeeTwd_(h);
+    return Object.assign({}, h, {
+      買進手續費: buyFee,
+      buyFee,
+    });
+  });
   const funds = readSheetObjects_(fundsSheet);
   const transactions = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.TRANSACTIONS));
   const cashflows = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.CASHFLOWS));
@@ -3425,7 +3431,7 @@ function handleSellHolding_(ss, body) {
   const totalFeeAndTax = sellFeeTwd + sellTaxTwd;
 
   const origOwnCost = getHoldingOwnCostTwd_(h, usdTwd);
-  const origBuyFee = Math.max(0, Math.round(parseNumber_(h['買進手續費']) || 0));
+  const origBuyFee = getHoldingBuyFeeTwd_(h);
   const remainingShares = roundTo_(currentShares - sellShares, 4);
   const isFullClose = remainingShares <= 0.0001;
   const sellRatio = currentShares > 0 ? sellShares / currentShares : 1;
@@ -4000,15 +4006,30 @@ function computeHoldingCapitalOutlayTwd_(record, usdTwd) {
 }
 
 /**
- * 取得單筆持股的「實付總成本 (TWD)」（優先讀取 實付總成本 欄，若舊資料未填則依成本均價與成數即時推算）
+ * 讀取單筆持股既有的「買進手續費 (TWD)」（沿用 1_持股明細 既有 買進手續費 欄，不新增重複欄位）
+ */
+function getHoldingBuyFeeTwd_(h) {
+  if (!h) return 0;
+  const raw = h['買進手續費'] !== undefined && h['買進手續費'] !== '' ? h['買進手續費'] : h.buyFee;
+  return Math.max(0, Math.round(parseNumber_(raw) || 0));
+}
+
+/**
+ * 取得單筆持股的「實付總成本 (TWD)」（優先讀取 實付總成本 欄，若舊資料未填或遺漏買進手續費則自動補齊，絕不重複加計）
  */
 function getHoldingOwnCostTwd_(h, usdTwd) {
   if (!h) return 0;
+  const buyFee = getHoldingBuyFeeTwd_(h);
+  const baseOutlay = Math.round(computeHoldingCapitalOutlayTwd_(h, usdTwd));
   const storedOwnCost = parseNumber_(h['實付總成本']);
   if (storedOwnCost !== null && storedOwnCost >= 0) {
-    return Math.round(storedOwnCost);
+    const roundedStored = Math.round(storedOwnCost);
+    if (buyFee > 0 && Math.abs(roundedStored - baseOutlay) <= 1) {
+      return Math.round(baseOutlay + buyFee);
+    }
+    return roundedStored;
   }
-  return Math.round(computeHoldingCapitalOutlayTwd_(h, usdTwd));
+  return Math.round(baseOutlay + buyFee);
 }
 
 /**
@@ -4475,7 +4496,7 @@ function handleBatchImportTrades_(ss, body) {
         const oldShares = Math.abs(parseNumber_(mergeTarget['股數']) || 0);
         const oldCost = parseNumber_(mergeTarget['成本均價']) || 0;
         const oldOwnCost = getHoldingOwnCostTwd_(mergeTarget, usdTwd);
-        const oldBuyFee = Math.max(0, Math.round(parseNumber_(mergeTarget['買進手續費']) || 0));
+        const oldBuyFee = getHoldingBuyFeeTwd_(mergeTarget);
         const mergedShares = roundTo_(oldShares + shares, 4);
         const mergedCost = mergedShares > 0
           ? roundTo_((oldShares * oldCost + shares * price) / mergedShares, 4)
@@ -4573,7 +4594,7 @@ function handleBatchImportTrades_(ss, body) {
       const mult = isDeriv ? (parseNumber_(lot['合約乘數']) || 1) : 1;
 
       const origOwnCost = getHoldingOwnCostTwd_(lot, usdTwd);
-      const origBuyFee = Math.max(0, Math.round(parseNumber_(lot['買進手續費']) || 0));
+      const origBuyFee = getHoldingBuyFeeTwd_(lot);
       const leftShares = roundTo_(lotShares - partShares, 4);
       const isLotFull = leftShares <= 0.0001;
       const partRatio = lotShares > 0 ? partShares / lotShares : 1;
@@ -4678,7 +4699,13 @@ function handleBatchImportTrades_(ss, body) {
  * 計算單一帳戶的系統推算現金、目前帳戶現金與差異金額（委由單一對帳引擎計算）
  */
 function computeBrokerCashDiffForServer_(ss, fundRow, usdTwd) {
-  const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS));
+  const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS)).map((h) => {
+    const buyFee = getHoldingBuyFeeTwd_(h);
+    return Object.assign({}, h, {
+      買進手續費: buyFee,
+      buyFee,
+    });
+  });
   const transactions = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.TRANSACTIONS));
   const cashflows = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.CASHFLOWS));
   const pledges = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.PLEDGES));
@@ -4804,13 +4831,33 @@ function handleCreateRow_(sheet, sheetName, data) {
 }
 
 function handleUpdateRow_(sheet, sheetName, body) {
+  if (sheetName === SHEET_NAMES.HOLDINGS) {
+    ensureSheetColumnsSafely_(sheet, HEADERS[SHEET_NAMES.HOLDINGS]);
+  }
   const headers = getSheetHeaders_(sheet);
   const targetRowIndex = resolveTargetRowIndex_(sheet, sheetName, body);
   if (!targetRowIndex) throw new Error('找不到要修改的資料列');
 
   const currentValues = sheet.getRange(targetRowIndex, 1, 1, headers.length).getValues()[0];
   const currentObj = rowArrayToObject_(headers, currentValues, targetRowIndex);
-  const merged = Object.assign({}, currentObj, body.data || {});
+  const patchData = body.data || {};
+  const merged = Object.assign({}, currentObj, patchData);
+
+  if (sheetName === SHEET_NAMES.HOLDINGS) {
+    const rawFee = patchData['買進手續費'] !== undefined && patchData['買進手續費'] !== ''
+      ? patchData['買進手續費']
+      : (body.buyFee !== undefined && body.buyFee !== '' ? body.buyFee : currentObj['買進手續費']);
+    const buyFeeTwd = Math.max(0, Math.round(parseNumber_(rawFee) || 0));
+    merged['買進手續費'] = buyFeeTwd;
+
+    if (patchData['實付總成本'] === undefined || patchData['實付總成本'] === '') {
+      const parentSs = sheet.getParent ? sheet.getParent() : SpreadsheetApp.getActiveSpreadsheet();
+      const fundsSheet = parentSs ? parentSs.getSheetByName(SHEET_NAMES.FUNDS) : null;
+      const usdTwd = fundsSheet ? getUsdTwdRate_(fundsSheet, []) : 32.0;
+      merged['實付總成本'] = Math.round(computeHoldingCapitalOutlayTwd_(merged, usdTwd) + buyFeeTwd);
+    }
+  }
+
   const normalized = normalizeWriteData_(sheetName, merged, false);
 
   const updatedValues = headers.map((h) => (normalized[h] !== undefined ? normalized[h] : ''));
@@ -4821,7 +4868,11 @@ function handleUpdateRow_(sheet, sheetName, body) {
     maybeInjectUSFormula_(sheet, sheetName, targetRowIndex, normalized);
   }
 
-  return { rowIndex: targetRowIndex, record: rowArrayToObject_(headers, updatedValues, targetRowIndex) };
+  const outRecord = rowArrayToObject_(headers, updatedValues, targetRowIndex);
+  if (sheetName === SHEET_NAMES.HOLDINGS) {
+    outRecord.buyFee = getHoldingBuyFeeTwd_(outRecord);
+  }
+  return { rowIndex: targetRowIndex, record: outRecord };
 }
 
 function handleDeleteRow_(sheet, sheetName, body) {

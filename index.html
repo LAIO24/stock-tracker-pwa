@@ -715,18 +715,19 @@
           <textarea id="holding-smart-note" rows="2" class="input-control" placeholder="可由策略試算頁帶入或手動備註"></textarea>
         </div>
 
+        <div id="holding-buy-fee-wrap" class="form-group" style="margin-bottom:10px;">
+          <div class="fee-label-row">
+            <label id="holding-buy-fee-label" for="holding-buy-fee">買進手續費 (NT$)</label>
+            <button id="btn-reset-buy-fee" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
+          </div>
+          <input id="holding-buy-fee" type="number" step="any" min="0" class="input-control num" value="0" />
+          <div id="holding-buy-fee-formula" class="fee-formula-hint"></div>
+        </div>
+
         <div id="holding-funding-mode-group" class="funding-mode-box">
           <div class="funding-mode-head">
             <span>資金扣款方式</span>
             <span id="holding-funding-preview" class="funding-mode-preview num"></span>
-          </div>
-          <div id="holding-buy-fee-wrap" class="form-group" style="margin-bottom:6px;">
-            <div class="fee-label-row">
-              <label id="holding-buy-fee-label" for="holding-buy-fee">買進手續費 (NT$)</label>
-              <button id="btn-reset-buy-fee" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
-            </div>
-            <input id="holding-buy-fee" type="number" step="any" min="0" class="input-control num" value="0" />
-            <div id="holding-buy-fee-formula" class="fee-formula-hint"></div>
           </div>
           <label class="funding-mode-option" for="holding-funding-buy">
             <input id="holding-funding-buy" type="radio" name="holding-funding-mode" value="buy" checked />
