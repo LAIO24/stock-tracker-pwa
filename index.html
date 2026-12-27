@@ -79,7 +79,10 @@
     <section id="view-dashboard" class="tab-view active" aria-label="總覽儀表板">
       <div id="dashboard-quote-bar" class="quote-status-bar">
         <span id="dashboard-quote-text" class="quote-status-text num">報價基準日：--/--/--（最後同步：--:--）</span>
-        <button id="btn-sync-now-inline" type="button" class="btn btn-secondary btn-xs">立即同步</button>
+        <div class="quote-status-actions">
+          <button id="btn-jump-xray-top" type="button" class="btn btn-xray-shortcut btn-xs" data-jump-xray="1">配置分析 →</button>
+          <button id="btn-sync-now-inline" type="button" class="btn btn-secondary btn-xs">立即同步</button>
+        </div>
       </div>
 
       <div class="dashboard-filter-bar">
@@ -105,87 +108,108 @@
 
     <!-- ==================== 分頁二：全資產帳戶與部位管理 ==================== -->
     <section id="view-portfolio" class="tab-view" aria-label="資產與部位管理">
-      <div class="card section-block">
-        <div class="card-header-row">
-          <div>
-            <h2 class="card-title">全資產帳戶總管</h2>
-            <p class="card-subtitle">先建立券商／保證金／活存／貸款帳戶，再新增持股與記錄流水</p>
-          </div>
-          <div class="portfolio-hero-actions">
-            <button id="btn-open-screenshot-import" type="button" class="btn btn-accent-import btn-sm" data-open-screenshot-import="portfolio">📷 截圖辨識記帳 / 匯入</button>
-            <button id="btn-add-fund" type="button" class="btn btn-primary btn-sm">+ 新增帳戶</button>
-          </div>
+      <!-- 資產頁頂部主切換：庫存與帳戶 ／ 配置分析 -->
+      <div class="portfolio-top-switcher section-block">
+        <div id="portfolio-top-tabs" class="segmented-row portfolio-top-tabs" role="tablist" aria-label="資產檢視切換">
+          <button id="port-toptab-accounts" type="button" class="seg-btn active" data-port-toptab="accounts" role="tab" aria-selected="true">庫存與帳戶</button>
+          <button id="port-toptab-xray" type="button" class="seg-btn" data-port-toptab="xray" role="tab" aria-selected="false">📊 配置分析</button>
         </div>
-        <div id="funds-summary-strip" class="summary-strip"></div>
-        <div id="funds-list" class="funds-grid"></div>
       </div>
 
-      <div class="card section-block">
-        <div class="subtab-bar-row">
-          <div id="portfolio-subtabs" class="segmented-row">
-            <button id="subtab-holdings" type="button" class="seg-btn active" data-port-subtab="holdings">持股明細</button>
-            <button id="subtab-transactions" type="button" class="seg-btn" data-port-subtab="transactions">交易紀錄</button>
-            <button id="subtab-cashflows" type="button" class="seg-btn" data-port-subtab="cashflows">收支流水</button>
+      <!-- 面板 1：原有庫存與帳戶管理 -->
+      <div id="portfolio-accounts-pane">
+        <div class="card section-block">
+          <div class="card-header-row">
+            <div>
+              <h2 class="card-title">全資產帳戶總管</h2>
+              <p class="card-subtitle">先建立券商／保證金／活存／貸款帳戶，再新增持股與記錄流水</p>
+            </div>
+            <div class="portfolio-hero-actions">
+              <button id="btn-open-screenshot-import" type="button" class="btn btn-accent-import btn-sm" data-open-screenshot-import="portfolio">📷 截圖辨識記帳 / 匯入</button>
+              <button id="btn-add-fund" type="button" class="btn btn-primary btn-sm">+ 新增帳戶</button>
+            </div>
           </div>
-          <button id="btn-add-holding" type="button" class="btn btn-primary btn-sm">+ 新增持股</button>
-          <button id="btn-add-cashflow-inline" type="button" class="btn btn-primary btn-sm hidden">+ 快速記帳</button>
+          <div id="funds-summary-strip" class="summary-strip"></div>
+          <div id="funds-list" class="funds-grid"></div>
         </div>
 
-        <!-- 子頁籤 A：持股明細 -->
-        <div id="portfolio-holdings-panel">
-          <div class="filter-stack">
-            <div id="portfolio-market-pills" class="segmented-row"></div>
-            <div id="portfolio-broker-pills" class="pill-scroll-row"></div>
-            <div class="holdings-tools-row">
-              <label class="holdings-sort-wrap" for="portfolio-sort-select">
-                <span class="holdings-sort-label">排序</span>
-                <select id="portfolio-sort-select" class="input-control input-control-sm">
-                  <option value="marketValue">市值由大到小</option>
-                  <option value="pnl">未實現損益</option>
-                  <option value="dayPct">今日漲跌幅%</option>
-                </select>
-              </label>
-              <button id="btn-toggle-holdings-view" type="button" class="btn btn-secondary btn-sm holdings-view-toggle-btn" data-toggle-holdings-view="1">☰ 精簡列表</button>
+        <div class="card section-block">
+          <div class="subtab-bar-row">
+            <div id="portfolio-subtabs" class="segmented-row">
+              <button id="subtab-holdings" type="button" class="seg-btn active" data-port-subtab="holdings">持股明細</button>
+              <button id="subtab-transactions" type="button" class="seg-btn" data-port-subtab="transactions">交易紀錄</button>
+              <button id="subtab-cashflows" type="button" class="seg-btn" data-port-subtab="cashflows">收支流水</button>
             </div>
-            <div id="unrealized-fee-toolbar" class="unrealized-fee-toolbar">
-              <div class="pnl-view-switches">
-                <div class="segmented-row pnl-seg-group" role="group" aria-label="除權息顯示模式">
-                  <button type="button" class="seg-btn" data-pnl-include-dividend="1">含息</button>
-                  <button type="button" class="seg-btn active" data-pnl-include-dividend="0">不含息</button>
-                </div>
-                <div class="segmented-row pnl-seg-group" role="group" aria-label="稅費顯示模式">
-                  <button type="button" class="seg-btn active" data-pnl-include-fee-tax="1">含稅費</button>
-                  <button type="button" class="seg-btn" data-pnl-include-fee-tax="0">不含稅費</button>
-                </div>
-              </div>
-              <div id="unrealized-discount-group" class="unrealized-discount-group">
-                <span class="unrealized-fee-label">未實現賣出費</span>
-                <div class="segmented-row unrealized-fee-seg" role="group" aria-label="未實現手續費折數檢視模式">
-                  <button type="button" class="seg-btn active" data-unrealized-fee-mode="broker">各券商折數</button>
-                  <button type="button" class="seg-btn" data-unrealized-fee-mode="full10">10折 (券商APP)</button>
-                  <button type="button" class="seg-btn" data-unrealized-fee-mode="custom">自訂折數</button>
-                </div>
-                <label id="unrealized-custom-discount-wrap" class="unrealized-custom-wrap hidden" for="input-unrealized-custom-discount">
-                  <input id="input-unrealized-custom-discount" type="number" step="0.1" min="0" max="10" class="input-control input-control-sm num" value="2.8" />
-                  <span>折</span>
+            <button id="btn-add-holding" type="button" class="btn btn-primary btn-sm">+ 新增持股</button>
+            <button id="btn-add-cashflow-inline" type="button" class="btn btn-primary btn-sm hidden">+ 快速記帳</button>
+          </div>
+
+          <!-- 子頁籤 A：持股明細 -->
+          <div id="portfolio-holdings-panel">
+            <div class="filter-stack">
+              <div id="portfolio-market-pills" class="segmented-row"></div>
+              <div id="portfolio-broker-pills" class="pill-scroll-row"></div>
+              <div class="holdings-tools-row">
+                <label class="holdings-sort-wrap" for="portfolio-sort-select">
+                  <span class="holdings-sort-label">排序</span>
+                  <select id="portfolio-sort-select" class="input-control input-control-sm">
+                    <option value="marketValue">市值由大到小</option>
+                    <option value="pnl">未實現損益</option>
+                    <option value="dayPct">今日漲跌幅%</option>
+                  </select>
                 </label>
+                <button id="btn-toggle-holdings-view" type="button" class="btn btn-secondary btn-sm holdings-view-toggle-btn" data-toggle-holdings-view="1">☰ 精簡列表</button>
+              </div>
+              <div id="unrealized-fee-toolbar" class="unrealized-fee-toolbar">
+                <div class="pnl-view-switches">
+                  <div class="segmented-row pnl-seg-group" role="group" aria-label="除權息顯示模式">
+                    <button type="button" class="seg-btn" data-pnl-include-dividend="1">含息</button>
+                    <button type="button" class="seg-btn active" data-pnl-include-dividend="0">不含息</button>
+                  </div>
+                  <div class="segmented-row pnl-seg-group" role="group" aria-label="稅費顯示模式">
+                    <button type="button" class="seg-btn active" data-pnl-include-fee-tax="1">含稅費</button>
+                    <button type="button" class="seg-btn" data-pnl-include-fee-tax="0">不含稅費</button>
+                  </div>
+                </div>
+                <div id="unrealized-discount-group" class="unrealized-discount-group">
+                  <span class="unrealized-fee-label">未實現賣出費</span>
+                  <div class="segmented-row unrealized-fee-seg" role="group" aria-label="未實現手續費折數檢視模式">
+                    <button type="button" class="seg-btn active" data-unrealized-fee-mode="broker">各券商折數</button>
+                    <button type="button" class="seg-btn" data-unrealized-fee-mode="full10">10折 (券商APP)</button>
+                    <button type="button" class="seg-btn" data-unrealized-fee-mode="custom">自訂折數</button>
+                  </div>
+                  <label id="unrealized-custom-discount-wrap" class="unrealized-custom-wrap hidden" for="input-unrealized-custom-discount">
+                    <input id="input-unrealized-custom-discount" type="number" step="0.1" min="0" max="10" class="input-control input-control-sm num" value="2.8" />
+                    <span>折</span>
+                  </label>
+                </div>
               </div>
             </div>
+            <div id="holdings-list" class="holdings-list"></div>
           </div>
-          <div id="holdings-list" class="holdings-list"></div>
-        </div>
 
-        <!-- 子頁籤 B：6_交易紀錄 -->
-        <div id="portfolio-transactions-panel" class="hidden">
-          <div id="tx-broker-pills" class="pill-scroll-row"></div>
-          <div id="transactions-list" class="holdings-list"></div>
-        </div>
+          <!-- 子頁籤 B：6_交易紀錄 -->
+          <div id="portfolio-transactions-panel" class="hidden">
+            <div id="tx-broker-pills" class="pill-scroll-row"></div>
+            <div id="transactions-list" class="holdings-list"></div>
+          </div>
 
-        <!-- 子頁籤 C：8_資金收支流水 -->
-        <div id="portfolio-cashflows-panel" class="hidden">
-          <div id="cashflow-account-pills" class="pill-scroll-row"></div>
-          <div id="cashflows-list" class="holdings-list"></div>
+          <!-- 子頁籤 C：8_資金收支流水 -->
+          <div id="portfolio-cashflows-panel" class="hidden">
+            <div id="cashflow-account-pills" class="pill-scroll-row"></div>
+            <div id="cashflows-list" class="holdings-list"></div>
+          </div>
         </div>
+      </div>
+
+      <!-- 面板 2：📊 持股配置分析（Portfolio X-Ray） -->
+      <div id="portfolio-xray-pane" class="hidden" aria-label="持股配置分析 Portfolio X-Ray">
+        <div id="xray-meta-bar" class="xray-meta-bar section-block"></div>
+        <div id="xray-card-health" class="card section-block"></div>
+        <div id="xray-card-distribution" class="card section-block"></div>
+        <div id="xray-card-stress" class="card section-block"></div>
+        <div id="xray-card-rebalance" class="card section-block"></div>
+        <div id="xray-card-ai" class="card section-block"></div>
       </div>
     </section>
 
@@ -1738,9 +1762,42 @@
     </div>
   </div>
 
+  <!-- ==================== Modal 17：自訂標的產業分類與大盤ETF標記 ==================== -->
+  <div id="modal-xray-category" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-xray-category-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="modal-xray-category-title" class="modal-title">編輯標的分類與屬性</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-xray-category" aria-label="關閉">✕</button>
+      </div>
+      <form id="form-xray-category" class="modal-body">
+        <input id="xray-cat-symbol" type="hidden" />
+        <div id="xray-cat-target-banner" class="status-banner is-info" style="margin-bottom:12px;"></div>
+        <div class="form-group">
+          <label for="xray-cat-input">自訂產業／類別名稱</label>
+          <input id="xray-cat-input" type="text" class="input-control" placeholder="例如：半導體、大盤／市值 ETF、AI 軟體..." />
+          <div id="xray-cat-preset-chips" class="xray-preset-chips"></div>
+        </div>
+        <div class="pledge-inline-box" style="margin-bottom:10px;">
+          <label class="inline-checkbox-row" for="xray-cat-broad-etf">
+            <input id="xray-cat-broad-etf" type="checkbox" />
+            <span>標記為<strong>「大盤／分散型 ETF」</strong>（不計入單一個股集中度風險警示）</span>
+          </label>
+        </div>
+        <div class="modal-footer modal-footer-split">
+          <button id="btn-xray-cat-reset" type="button" class="btn btn-secondary">恢復自動分類</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-xray-category">取消</button>
+            <button type="submit" class="btn btn-primary">儲存分類</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast 通知容器 -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

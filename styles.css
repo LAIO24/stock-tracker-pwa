@@ -4004,3 +4004,946 @@ textarea.input-control {
 .sell-tax-grid.is-single-col {
   grid-template-columns: 1fr;
 }
+
+/* ==================== 📊 持股配置分析（Portfolio X-Ray） ==================== */
+
+.quote-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-xray-shortcut {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border: 1px solid var(--bg-hero-border);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.btn-xray-shortcut:hover {
+  background: var(--accent);
+  color: #0b1320;
+}
+
+.portfolio-top-switcher {
+  margin-bottom: 12px;
+}
+
+.portfolio-top-tabs {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  gap: 4px;
+}
+
+.portfolio-top-tabs .seg-btn {
+  padding: 9px 12px;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.xray-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg-hero);
+  border: 1px solid var(--bg-hero-border);
+}
+
+.xray-meta-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.xray-meta-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.xray-meta-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.xray-meta-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.xray-fx-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+/* ---------- 卡片 A：健康度總覽與風險警示燈 ---------- */
+.xray-health-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.xray-health-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 720px) {
+  .xray-health-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.xray-health-item {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+  text-align: left;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+}
+
+.xray-health-item:hover {
+  border-color: var(--border-strong);
+}
+
+.xray-health-item.is-green {
+  border-left: 3px solid #22c55e;
+}
+
+.xray-health-item.is-yellow {
+  border-left: 3px solid #f59e0b;
+}
+
+.xray-health-item.is-red {
+  border-left: 3px solid #ef4444;
+}
+
+.xray-health-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.xray-health-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.xray-light-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.xray-light-dot.is-green {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.55);
+}
+
+.xray-light-dot.is-yellow {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.55);
+}
+
+.xray-light-dot.is-red {
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.6);
+}
+
+.xray-health-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.xray-health-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.xray-health-val {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.xray-light-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.xray-light-badge.is-green {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+
+.xray-light-badge.is-yellow {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+.xray-light-badge.is-red {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+:root[data-theme="daylight"] .xray-light-badge.is-green,
+:root[data-theme="cafe"] .xray-light-badge.is-green,
+:root[data-theme="matcha"] .xray-light-badge.is-green {
+  color: #15803d;
+}
+
+:root[data-theme="daylight"] .xray-light-badge.is-yellow,
+:root[data-theme="cafe"] .xray-light-badge.is-yellow,
+:root[data-theme="matcha"] .xray-light-badge.is-yellow {
+  color: #b45309;
+}
+
+:root[data-theme="daylight"] .xray-light-badge.is-red,
+:root[data-theme="cafe"] .xray-light-badge.is-red,
+:root[data-theme="matcha"] .xray-light-badge.is-red {
+  color: #b91c1c;
+}
+
+.xray-health-sub {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.xray-health-caret {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.xray-health-explain {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+/* ---------- 卡片 B：多維度分布切換器與圖表 ---------- */
+.xray-dim-pills {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 12px;
+  scrollbar-width: none;
+}
+
+.xray-dim-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.xray-charts-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+@media (min-width: 720px) {
+  .xray-charts-grid.is-dual {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.xray-chart-box {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.xray-chart-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.xray-chart-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.xray-chart-note {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.xray-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 220px;
+}
+
+.xray-canvas-wrap.is-bar {
+  height: 280px;
+}
+
+.xray-rank-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin: 12px 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.xray-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xray-rank-item {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  padding: 9px 11px;
+  transition: border-color 0.15s ease;
+}
+
+.xray-rank-item.is-expandable {
+  cursor: pointer;
+}
+
+.xray-rank-item.is-expandable:hover {
+  border-color: var(--border-strong);
+}
+
+.xray-rank-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.xray-rank-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 160px;
+  flex-wrap: wrap;
+}
+
+.xray-color-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.xray-rank-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.xray-rank-subname {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.xray-rank-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  font-size: 12px;
+}
+
+.xray-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-secondary);
+}
+
+.xray-metric-chip strong {
+  color: var(--text-primary);
+}
+
+.xray-rank-bar-track {
+  margin-top: 6px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.xray-rank-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.xray-etf-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.xray-etf-toggle-btn.is-etf {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.xray-cat-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.xray-cat-chip-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.xray-cat-chip-btn.is-custom {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.xray-sub-brokers {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.xray-sub-broker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.xray-holding-cat-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.xray-holding-cat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  font-size: 12px;
+}
+
+.xray-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.xray-preset-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.xray-preset-chip:hover,
+.xray-preset-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* ---------- 卡片 C：股災壓力測試模擬器 ---------- */
+.xray-stress-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.xray-stress-slider-box {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.xray-stress-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.xray-stress-drop-readout {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--down);
+}
+
+.xray-stress-range {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.xray-stress-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.xray-stress-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+@media (min-width: 720px) {
+  .xray-stress-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.xray-stress-kpi {
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  padding: 10px;
+}
+
+.xray-stress-kpi-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.xray-stress-kpi-val {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.xray-stress-kpi-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.xray-stress-pledge-box {
+  border-radius: 12px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+}
+
+.xray-stress-pledge-box.is-green {
+  border-color: rgba(34, 197, 94, 0.38);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.xray-stress-pledge-box.is-yellow {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.11);
+}
+
+.xray-stress-pledge-box.is-red {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.xray-stress-pledge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.xray-stress-pledge-detail {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+/* ---------- 卡片 D：目標配置 vs. 實際配置再平衡試算表 ---------- */
+.xray-rebal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.xray-sum-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.xray-sum-status.is-ok {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+}
+
+.xray-sum-status.is-err {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+:root[data-theme="daylight"] .xray-sum-status.is-ok,
+:root[data-theme="cafe"] .xray-sum-status.is-ok,
+:root[data-theme="matcha"] .xray-sum-status.is-ok {
+  color: #15803d;
+}
+
+:root[data-theme="daylight"] .xray-sum-status.is-err,
+:root[data-theme="cafe"] .xray-sum-status.is-err,
+:root[data-theme="matcha"] .xray-sum-status.is-err {
+  color: #b45309;
+}
+
+.xray-rebal-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  margin-bottom: 12px;
+}
+
+.xray-rebal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  min-width: 440px;
+}
+
+.xray-rebal-table th,
+.xray-rebal-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  vertical-align: middle;
+}
+
+.xray-rebal-table th:first-child,
+.xray-rebal-table td:first-child {
+  text-align: left;
+}
+
+.xray-rebal-table tr:last-child td {
+  border-bottom: none;
+}
+
+.xray-rebal-table th {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-sector-head);
+}
+
+.xray-target-cell-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.xray-target-input {
+  width: 58px;
+  padding: 4px 6px;
+  text-align: right;
+  font-size: 12.5px;
+  font-weight: 700;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.xray-action-over {
+  color: #ef4444;
+  font-weight: 700;
+}
+
+.xray-action-under {
+  color: #22c55e;
+  font-weight: 700;
+}
+
+:root[data-theme="daylight"] .xray-action-over,
+:root[data-theme="cafe"] .xray-action-over,
+:root[data-theme="matcha"] .xray-action-over {
+  color: #dc2626;
+}
+
+:root[data-theme="daylight"] .xray-action-under,
+:root[data-theme="cafe"] .xray-action-under,
+:root[data-theme="matcha"] .xray-action-under {
+  color: #15803d;
+}
+
+.xray-newcash-box {
+  border-radius: 12px;
+  border: 1px solid var(--bg-hero-border);
+  background: var(--bg-smart-panel);
+  padding: 12px;
+}
+
+.xray-newcash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.xray-newcash-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.xray-newcash-input-row .input-control {
+  max-width: 190px;
+}
+
+.xray-newcash-result-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xray-newcash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-smart-card);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+/* ---------- 卡片 E：AI 深度配置健檢 ---------- */
+.xray-ai-privacy-box {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  margin-bottom: 10px;
+}
+
+.xray-ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.xray-ai-report-card {
+  border-radius: 13px;
+  border: 1px solid var(--bg-hero-border);
+  background: var(--bg-input);
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.xray-ai-score-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--bg-hero);
+  border: 1px solid var(--bg-hero-border);
+}
+
+.xray-ai-score-circle {
+  width: 54px;
+  height: 54px;
+  border-radius: 999px;
+  border: 3px solid var(--accent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--bg-card);
+}
+
+.xray-ai-score-num {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--accent);
+  line-height: 1;
+}
+
+.xray-ai-score-unit {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.xray-ai-section-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+
+.xray-ai-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xray-ai-bullet {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.xray-ai-bullet strong {
+  color: var(--text-primary);
+}
+
+.xray-ai-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.xray-prompt-preview {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow-y: auto;
+}
+

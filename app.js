@@ -29,6 +29,11 @@ const STORAGE_KEYS = {
   UNREALIZED_CUSTOM_DISCOUNT: 'stp_unrealized_custom_discount',
   PNL_INCLUDE_DIVIDEND: 'stp_pnl_include_dividend',
   PNL_INCLUDE_FEE_TAX: 'stp_pnl_include_fee_tax',
+  XRAY_BROAD_ETF_OVERRIDES: 'stp_xray_broad_etf_v1',
+  XRAY_CATEGORY_OVERRIDES: 'stp_xray_category_overrides_v1',
+  XRAY_REBALANCE_CONFIG: 'stp_xray_rebalance_cfg_v1',
+  XRAY_AI_REPORT: 'stp_xray_ai_report_v1',
+  XRAY_AI_PRIVACY_ONLY_PCT: 'stp_xray_ai_privacy_only_pct_v1',
 };
 
 const THEME_META = {
@@ -49,6 +54,7 @@ const state = {
   dashboardBroker: 'ALL',
   dashboardMarket: 'ALL', // 'ALL' | 'TW' | 'US'
 
+  portfolioTopTab: 'accounts', // 'accounts' | 'xray'
   portfolioSubTab: 'holdings', // 'holdings' | 'transactions' | 'cashflows'
   portfolioBroker: 'ALL',
   portfolioMarket: 'ALL',
@@ -57,6 +63,21 @@ const state = {
   holdingGroupExpanded: {},
   txBroker: 'ALL',
   cashflowAccountFilter: 'ALL',
+
+  // 📊 持股配置分析（Portfolio X-Ray）狀態
+  xray: {
+    activeDim: 'market_ccy', // 'market_ccy' | 'concentration' | 'sector' | 'strategy' | 'broker_type'
+    expandedHealth: {},
+    expandedTickers: {},
+    stressDropPct: 20, // 0 ~ 50（代表下跌 0% ~ -50%）
+    rebalanceMode: 'asset', // 'asset' | 'strategy'
+    rebalanceNewCash: 50000,
+    aiPrivacyOnlyPct: localStorage.getItem('stp_xray_ai_privacy_only_pct_v1') !== '0',
+    aiLoading: false,
+    aiError: '',
+    aiShowPromptPreview: false,
+    charts: {},
+  },
 
   // 隱私遮罩、主題與維持率警示
   privacyMode: localStorage.getItem(STORAGE_KEYS.PRIVACY_MODE) === '1',
@@ -4300,6 +4321,7 @@ function renderDashboardView() {
         <h2 class="card-title">全資產結構分佈 (Percento)</h2>
         <p class="card-subtitle">投資部位 vs. 現金存款 vs. 負債槓桿</p>
       </div>
+      <button type="button" class="btn btn-xray-shortcut btn-xs" data-jump-xray="1">配置分析 →</button>
     </div>
 
     <div class="asset-donut-wrap">
@@ -5014,7 +5036,30 @@ function buildReconcileDetailDrawerHtml(b) {
 }
 
 function renderPortfolioView() {
+  const topTab = state.portfolioTopTab === 'xray' ? 'xray' : 'accounts';
+  const btnTopAcc = document.getElementById('port-toptab-accounts');
+  const btnTopXray = document.getElementById('port-toptab-xray');
+  const paneAcc = document.getElementById('portfolio-accounts-pane');
+  const paneXray = document.getElementById('portfolio-xray-pane');
+  if (btnTopAcc) {
+    btnTopAcc.classList.toggle('active', topTab === 'accounts');
+    btnTopAcc.setAttribute('aria-selected', topTab === 'accounts' ? 'true' : 'false');
+  }
+  if (btnTopXray) {
+    btnTopXray.classList.toggle('active', topTab === 'xray');
+    btnTopXray.setAttribute('aria-selected', topTab === 'xray' ? 'true' : 'false');
+  }
+  if (paneAcc) paneAcc.classList.toggle('hidden', topTab !== 'accounts');
+  if (paneXray) paneXray.classList.toggle('hidden', topTab !== 'xray');
+
   const allMetrics = computePortfolioMetrics('ALL', 'ALL');
+  if (topTab === 'xray') {
+    if (typeof renderPortfolioXrayView === 'function') {
+      renderPortfolioXrayView(allMetrics);
+    }
+    return;
+  }
+
   const snaps = allMetrics.brokerSnaps;
 
   document.getElementById('funds-summary-strip').innerHTML = `
@@ -5949,6 +5994,9 @@ function applyTheme(themeKey) {
   document.querySelectorAll('#theme-picker-grid [data-theme-pick]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.themePick === key);
   });
+  if (state.activeTab === 'portfolio' && state.portfolioTopTab === 'xray' && typeof renderPortfolioXrayView === 'function') {
+    renderPortfolioXrayView();
+  }
 }
 
 /**
@@ -8220,6 +8268,18 @@ function switchTab(tabName) {
   if (tabName === 'sectors') {
     if (!state.sectorsLoadedOnce) loadSectorsSWR(true);
     else renderSectorsView();
+  } else if (tabName === 'portfolio') {
+    renderPortfolioView();
+  }
+}
+
+function jumpToPortfolioXray() {
+  state.portfolioTopTab = 'xray';
+  switchTab('portfolio');
+  try {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (_) {
+    window.scrollTo(0, 0);
   }
 }
 
@@ -8285,6 +8345,7 @@ function bindEvents() {
 
   document.getElementById('btn-goto-add-account').addEventListener('click', () => {
     closeModal('modal-require-account');
+    state.portfolioTopTab = 'accounts';
     switchTab('portfolio');
     openFundModal('');
   });
@@ -8300,6 +8361,10 @@ function bindEvents() {
 
   // 總覽互動（含智慧單提醒勾選排序、含息/含稅費雙開關 & 未實現手續費折數快切）
   document.getElementById('view-dashboard').addEventListener('click', (e) => {
+    if (e.target.closest('[data-jump-xray]')) {
+      jumpToPortfolioXray();
+      return;
+    }
     const incDivBtn = e.target.closest('[data-pnl-include-dividend]');
     if (incDivBtn) {
       setPnlIncludeDividend(incDivBtn.dataset.pnlIncludeDividend === '1');
@@ -8444,6 +8509,12 @@ function bindEvents() {
 
   // 資產、部位、交易紀錄與收支流水互動
   document.getElementById('view-portfolio').addEventListener('click', (e) => {
+    const topTabBtn = e.target.closest('[data-port-toptab]');
+    if (topTabBtn) {
+      state.portfolioTopTab = topTabBtn.dataset.portToptab === 'xray' ? 'xray' : 'accounts';
+      renderPortfolioView();
+      return;
+    }
     const subBtn = e.target.closest('[data-port-subtab]');
     if (subBtn) {
       state.portfolioSubTab = subBtn.dataset.portSubtab;
@@ -11225,6 +11296,2187 @@ function showToast(message, type = 'ok') {
   setTimeout(() => toast.remove(), duration);
 }
 
+// ============================ 📊 持股配置分析（Portfolio X-Ray） ============================
+
+const XRAY_DEFAULT_BROAD_ETFS = new Set([
+  '0050', '006208', '0056', '00878', '00713', '00850', '00692', '00919', '00929', '00940',
+  '00915', '00918', '00646', '00662', '00679B', '00687B', '00720B', '00937B', '00751B',
+  '00772B', '00933B', '00719B', '00864B',
+  'VOO', 'VTI', 'VT', 'QQQ', 'QQQM', 'VWRA.L', 'VWRA', 'CSPX.L', 'CSPX', 'SPY', 'IVV',
+  'SCHD', 'VYM', 'VXUS', 'VEA', 'VWO', 'BND', 'AGG', 'TLT', 'SGOV', 'IEF', 'SHY', 'BIL',
+  'BNDW', 'LQD', 'TIP',
+]);
+
+const XRAY_BOND_ETFS = new Set([
+  '00679B', '00687B', '00720B', '00937B', '00751B', '00772B', '00933B', '00719B', '00864B',
+  '00697B', '00761B', '00795B', '00740B',
+  'TLT', 'IEF', 'SHY', 'SGOV', 'BIL', 'BND', 'AGG', 'LQD', 'HYG', 'TIP', 'VGSH', 'VGIT',
+  'VGLT', 'BNDW', 'EDV', 'TMF', 'GLD', 'IAU', 'SLV', '00635U',
+]);
+
+const XRAY_HIGH_DIV_ETFS = new Set([
+  '0056', '00878', '00713', '00919', '00929', '00940', '00915', '00918', '00900', '00701',
+  '00939', 'SCHD', 'VYM', 'HDV', 'JEPI', 'JEPQ', 'DGRO', 'VIG',
+]);
+
+const XRAY_US_CATEGORY_DICT = {
+  // 大盤／指數 ETF
+  VOO: '大盤／市值 ETF', VTI: '大盤／市值 ETF', VT: '大盤／市值 ETF', SPY: '大盤／市值 ETF',
+  IVV: '大盤／市值 ETF', QQQ: '大盤／市值 ETF', QQQM: '大盤／市值 ETF',
+  'VWRA.L': '大盤／市值 ETF', VWRA: '大盤／市值 ETF', 'CSPX.L': '大盤／市值 ETF', CSPX: '大盤／市值 ETF',
+  VXUS: '大盤／市值 ETF', VEA: '大盤／市值 ETF', VWO: '大盤／市值 ETF',
+  // 半導體
+  NVDA: '半導體', TSM: '半導體', AMD: '半導體', AVGO: '半導體', ASML: '半導體',
+  MU: '半導體', INTC: '半導體', QCOM: '半導體', ARM: '半導體', TXN: '半導體',
+  AMAT: '半導體', LRCX: '半導體', KLAC: '半導體', MRVL: '半導體', SMH: '半導體', SOXX: '半導體',
+  // 科技成長／AI／雲端
+  AAPL: '科技成長', MSFT: '科技成長', GOOG: '科技成長', GOOGL: '科技成長', META: '科技成長',
+  AMZN: '科技成長', NFLX: '科技成長', ORCL: '科技成長', CRM: '科技成長', PLTR: '科技成長',
+  SNOW: '科技成長', PANW: '科技成長', CRWD: '科技成長', NET: '科技成長', NOW: '科技成長',
+  ADBE: '科技成長', APP: '科技成長', SHOP: '科技成長', UBER: '科技成長', IBM: '科技成長',
+  CSCO: '科技成長', XLK: '科技成長',
+  // 電動車／工業
+  TSLA: '電動車／工業', RIVN: '電動車／工業', CAT: '電動車／工業', GE: '電動車／工業',
+  LMT: '電動車／工業', RTX: '電動車／工業', BA: '電動車／工業', DE: '電動車／工業',
+  // 金融／數位資產
+  'BRK.B': '金融／數位資產', 'BRK-B': '金融／數位資產', JPM: '金融／數位資產', V: '金融／數位資產',
+  MA: '金融／數位資產', BAC: '金融／數位資產', GS: '金融／數位資產', MS: '金融／數位資產',
+  BLK: '金融／數位資產', SCHW: '金融／數位資產', COIN: '金融／數位資產', MSTR: '金融／數位資產',
+  IBIT: '金融／數位資產', FBTC: '金融／數位資產', PYPL: '金融／數位資產', SOFI: '金融／數位資產',
+  HOOD: '金融／數位資產', XLF: '金融／數位資產',
+  // 醫療生技
+  LLY: '醫療生技', UNH: '醫療生技', JNJ: '醫療生技', NVO: '醫療生技', ABBV: '醫療生技',
+  MRK: '醫療生技', PFE: '醫療生技', ISRG: '醫療生技', TMO: '醫療生技', XLV: '醫療生技',
+  // 消費民生
+  COST: '消費民生', WMT: '消費民生', KO: '消費民生', PEP: '消費民生', PG: '消費民生',
+  MCD: '消費民生', SBUX: '消費民生', NKE: '消費民生', DIS: '消費民生', HD: '消費民生',
+  // 能源／公用／原物料
+  XOM: '能源／原物料', CVX: '能源／原物料', NEE: '能源／原物料', CEG: '能源／原物料',
+  VST: '能源／原物料', O: '能源／原物料', VNQ: '能源／原物料', XLE: '能源／原物料',
+};
+
+const XRAY_CATEGORY_PRESETS = [
+  '大盤／市值 ETF',
+  '高股息 ETF',
+  '債券／避險 ETF',
+  '半導體',
+  '科技成長',
+  '金融／數位資產',
+  '電動車／工業',
+  '醫療生技',
+  '消費民生',
+  '能源／原物料',
+  '傳產／其他',
+  '期權／衍生品',
+];
+
+const XRAY_PALETTE = [
+  '#38bdf8', '#a78bfa', '#2dd4bf', '#f59e0b', '#f472b6', '#34d399',
+  '#60a5fa', '#fb923c', '#c084fc', '#f87171', '#818cf8', '#94a3b8',
+];
+
+function xrayNormSymbol(raw) {
+  return String(raw || '').trim().toUpperCase();
+}
+
+function loadXrayBroadEtfOverrides() {
+  return safeJsonParse(localStorage.getItem(STORAGE_KEYS.XRAY_BROAD_ETF_OVERRIDES), {}) || {};
+}
+
+function saveXrayBroadEtfOverrides(map) {
+  localStorage.setItem(STORAGE_KEYS.XRAY_BROAD_ETF_OVERRIDES, JSON.stringify(map || {}));
+}
+
+function loadXrayCategoryOverrides() {
+  return safeJsonParse(localStorage.getItem(STORAGE_KEYS.XRAY_CATEGORY_OVERRIDES), {}) || {};
+}
+
+function saveXrayCategoryOverrides(map) {
+  localStorage.setItem(STORAGE_KEYS.XRAY_CATEGORY_OVERRIDES, JSON.stringify(map || {}));
+}
+
+function loadXrayRebalanceConfig() {
+  const def = {
+    mode: 'asset',
+    assetTargets: { '台股': 40, '美股': 40, '債券避險': 10, '現金': 10 },
+    strategyTargets: {},
+    newCashInput: 50000,
+  };
+  const saved = safeJsonParse(localStorage.getItem(STORAGE_KEYS.XRAY_REBALANCE_CONFIG), null);
+  if (!saved || typeof saved !== 'object') return def;
+  return {
+    mode: saved.mode === 'strategy' ? 'strategy' : 'asset',
+    assetTargets: { ...def.assetTargets, ...(saved.assetTargets || {}) },
+    strategyTargets: { ...(saved.strategyTargets || {}) },
+    newCashInput: Number.isFinite(Number(saved.newCashInput)) ? Math.max(0, Number(saved.newCashInput)) : def.newCashInput,
+  };
+}
+
+function saveXrayRebalanceConfig(cfg) {
+  localStorage.setItem(STORAGE_KEYS.XRAY_REBALANCE_CONFIG, JSON.stringify(cfg));
+}
+
+function loadXrayAiReport() {
+  return safeJsonParse(localStorage.getItem(STORAGE_KEYS.XRAY_AI_REPORT), null);
+}
+
+function saveXrayAiReport(obj) {
+  localStorage.setItem(STORAGE_KEYS.XRAY_AI_REPORT, JSON.stringify(obj));
+}
+
+function buildTwSectorLookupMap() {
+  const map = {};
+  const data = state.sectors;
+  if (!data || !Array.isArray(data.majorCategories)) return map;
+  data.majorCategories.forEach((maj) => {
+    const majorName = String(maj.majorCategory || '').trim();
+    (maj.subGroups || []).forEach((sg) => {
+      const subName = String(sg.subCategory || '').trim();
+      (sg.stocks || []).forEach((rawSt) => {
+        const st = normalizeSectorStock(rawSt);
+        const sym = xrayNormSymbol(st.symbol);
+        if (sym && !map[sym]) {
+          map[sym] = { majorCategory: majorName, subCategory: subName };
+        }
+      });
+    });
+  });
+  return map;
+}
+
+function isXrayBroadEtf(symbol, name, broadOverrides) {
+  const sym = xrayNormSymbol(symbol);
+  if (broadOverrides && Object.prototype.hasOwnProperty.call(broadOverrides, sym)) {
+    return Boolean(broadOverrides[sym]);
+  }
+  if (XRAY_DEFAULT_BROAD_ETFS.has(sym) || XRAY_BOND_ETFS.has(sym) || XRAY_HIGH_DIV_ETFS.has(sym)) {
+    return true;
+  }
+  const n = String(name || '');
+  if (/台灣50|S&P\s*500|高股息|美債|公司債|公債|全世界|大盤/i.test(n)) return true;
+  return false;
+}
+
+function isXrayBondHolding(symbol, name, resolvedCat) {
+  const sym = xrayNormSymbol(symbol);
+  if (resolvedCat && /債券|避險|黃金/.test(resolvedCat)) return true;
+  if (XRAY_BOND_ETFS.has(sym)) return true;
+  if (/美債|公司債|金融債|債券|公債|黃金|Bond|Treasury/i.test(String(name || ''))) return true;
+  return false;
+}
+
+function resolveXrayHoldingCategory(h, twSectorMap, categoryOverrides) {
+  const sym = xrayNormSymbol(h.代號);
+  const name = String(h.名稱 || '').trim();
+  const isUS = Boolean(h._isUS);
+  let autoCategory = '';
+
+  if (h._isDeriv) {
+    autoCategory = '期權／衍生品';
+  } else if (XRAY_BOND_ETFS.has(sym) || /美債|公司債|金融債|債券|公債|Bond|Treasury/i.test(name)) {
+    autoCategory = '債券／避險 ETF';
+  } else if (XRAY_HIGH_DIV_ETFS.has(sym) || /高股息|高息|Dividend/i.test(name)) {
+    autoCategory = '高股息 ETF';
+  } else if (XRAY_DEFAULT_BROAD_ETFS.has(sym) || /台灣50|S&P\s*500|納斯達克|全世界/i.test(name)) {
+    autoCategory = '大盤／市值 ETF';
+  } else if (!isUS && twSectorMap[sym]) {
+    const info = twSectorMap[sym];
+    if (info.majorCategory === 'ETF') {
+      autoCategory = '主題型 ETF';
+    } else {
+      autoCategory = info.subCategory || info.majorCategory || '台股其他';
+    }
+  } else if (XRAY_US_CATEGORY_DICT[sym]) {
+    autoCategory = XRAY_US_CATEGORY_DICT[sym];
+  } else if (isUS) {
+    autoCategory = '美股其他';
+  } else {
+    autoCategory = '台股其他';
+  }
+
+  const custom = categoryOverrides && categoryOverrides[sym] ? String(categoryOverrides[sym]).trim() : '';
+  return {
+    category: custom || autoCategory,
+    autoCategory,
+    isCustom: Boolean(custom),
+  };
+}
+
+function getXrayThemeTokens() {
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    textPrimary: cs.getPropertyValue('--text-primary').trim() || '#f1f5f9',
+    textSecondary: cs.getPropertyValue('--text-secondary').trim() || '#94a3b8',
+    textMuted: cs.getPropertyValue('--text-muted').trim() || '#64748b',
+    bgCard: cs.getPropertyValue('--bg-card').trim() || '#131f33',
+    bgInput: cs.getPropertyValue('--bg-input').trim() || '#0e1829',
+    border: cs.getPropertyValue('--border').trim() || 'rgba(148,163,184,0.16)',
+    accent: cs.getPropertyValue('--accent').trim() || '#38bdf8',
+  };
+}
+
+function destroyXrayCharts() {
+  const charts = (state.xray && state.xray.charts) || {};
+  Object.keys(charts).forEach((k) => {
+    try {
+      if (charts[k] && typeof charts[k].destroy === 'function') charts[k].destroy();
+    } catch (_) {}
+    delete charts[k];
+  });
+}
+
+function computePortfolioXrayData(allMetrics = null) {
+  const m = allMetrics || computePortfolioMetrics('ALL', 'ALL');
+  const usdTwd = m.usdTwd || getUsdTwdRate();
+  const holdings = m.enrichedHoldings || [];
+  const snaps = m.brokerSnaps || [];
+  const broadOverrides = loadXrayBroadEtfOverrides();
+  const categoryOverrides = loadXrayCategoryOverrides();
+  const twSectorMap = buildTwSectorLookupMap();
+
+  const totalExposureTwd = Math.max(0, m.totalExposureTwd || 0);
+  const investEquityTwd = Math.max(0, m.investEquityTwd || 0);
+  const rawInvestCashTwd = m.investAvailableCashTwd || 0;
+  const posInvestCashTwd = Math.max(0, rawInvestCashTwd);
+  const bankCashTwd = Math.max(0, m.bankCashTwd || 0);
+  const investNavTwd = m.investNavTwd || 0;
+  const totalNetWorthTwd = m.totalNetWorthTwd || 0;
+  const navDenom = investNavTwd > 0 ? investNavTwd : (totalExposureTwd > 0 ? totalExposureTwd : 1);
+  const holdingDenom = totalExposureTwd > 0 ? totalExposureTwd : 1;
+
+  // 質押擔保品總市值與借款總額（與各券商計算口徑一致）
+  let totalPledgedCollateralTwd = 0;
+  let totalMarginMarketValTwd = 0;
+  snaps.forEach((b) => {
+    const allocVal = (b.enrichedPledges || []).reduce((s, p) => s + (p._collateralValTwd || 0), 0);
+    totalPledgedCollateralTwd += b.pledgedHoldingsMarketValTwd > 0 ? b.pledgedHoldingsMarketValTwd : allocVal;
+    totalMarginMarketValTwd += b.marginMarketValTwd || 0;
+  });
+  const totalPledgeLoanTwd = Math.max(0, m.totalPledgeLoanAll || 0);
+  const totalMarginDebtTwd = Math.max(0, m.totalMarginDebtAll || 0);
+  const overallPledgeRatio = totalPledgeLoanTwd > 0 ? (totalPledgedCollateralTwd / totalPledgeLoanTwd) * 100 : null;
+  const overallMarginRatio = totalMarginDebtTwd > 0 ? (totalMarginMarketValTwd / totalMarginDebtTwd) * 100 : null;
+
+  // 1. 跨券商同代號合併（標的集中度 + 分類）
+  const tickerMap = new Map();
+  let twStockValTwd = 0;
+  let usStockValTwd = 0;
+  let derivValTwd = 0;
+  let twdAssetValTwd = 0;
+  let usdAssetValTwd = 0;
+  let untaggedValTwd = 0;
+  let untaggedCount = 0;
+
+  const strategyMap = new Map();
+  const sectorAggMap = new Map();
+  const tradeTypeMap = new Map();
+
+  holdings.forEach((h) => {
+    const sym = xrayNormSymbol(h.代號);
+    const mvTwd = Math.max(0, h._marketValueTwd || 0);
+    const isUS = Boolean(h._isUS);
+    const isDeriv = Boolean(h._isDeriv);
+    const tradeType = String(h.交易類型 || '現股').trim();
+    const rawStrat = String(h.採用策略 || '').trim();
+    const isUntagged = !rawStrat || rawStrat === '無策略' || rawStrat === '未分類';
+    const stratName = isUntagged ? '未分類' : rawStrat;
+
+    if (isUntagged) {
+      untaggedValTwd += mvTwd;
+      untaggedCount += 1;
+    }
+
+    if (isDeriv) derivValTwd += mvTwd;
+    else if (isUS) usStockValTwd += mvTwd;
+    else twStockValTwd += mvTwd;
+
+    // 幣別曝險（美股或複委託美股皆屬 USD 資產曝險）
+    if (isUS) usdAssetValTwd += mvTwd;
+    else twdAssetValTwd += mvTwd;
+
+    const catInfo = resolveXrayHoldingCategory(h, twSectorMap, categoryOverrides);
+    const isBroad = !isDeriv && isXrayBroadEtf(sym, h.名稱, broadOverrides);
+
+    // 合併標的
+    if (!tickerMap.has(sym)) {
+      tickerMap.set(sym, {
+        symbol: sym,
+        name: String(h.名稱 || sym).trim(),
+        isUS,
+        isDeriv,
+        isBroadEtf: isBroad,
+        category: catInfo.category,
+        autoCategory: catInfo.autoCategory,
+        isCustomCategory: catInfo.isCustom,
+        marketValueTwd: 0,
+        costBaseTwd: 0,
+        pnlTwd: 0,
+        totalShares: 0,
+        lots: [],
+      });
+    }
+    const tk = tickerMap.get(sym);
+    tk.marketValueTwd += mvTwd;
+    tk.costBaseTwd += Math.max(0, h._costBaseTwd || 0);
+    tk.pnlTwd += (h._pnlTwd || 0);
+    tk.totalShares += (h._shares || 0);
+    tk.lots.push({
+      id: h.ID,
+      broker: String(h.券商 || '未指定').trim(),
+      tradeType,
+      shares: h._shares || 0,
+      marketValueTwd: mvTwd,
+      isPledged: Boolean(h._isPledged),
+      pledgedShares: h._pledgedShares || 0,
+      strategy: stratName,
+    });
+
+    // 產業類別彙整
+    if (!sectorAggMap.has(catInfo.category)) {
+      sectorAggMap.set(catInfo.category, { name: catInfo.category, valueTwd: 0, count: 0, symbols: new Set() });
+    }
+    const secRow = sectorAggMap.get(catInfo.category);
+    secRow.valueTwd += mvTwd;
+    secRow.count += 1;
+    secRow.symbols.add(sym);
+
+    // 策略彙整
+    if (!strategyMap.has(stratName)) {
+      strategyMap.set(stratName, { name: stratName, valueTwd: 0, costBaseTwd: 0, pnlTwd: 0, count: 0 });
+    }
+    const stRow = strategyMap.get(stratName);
+    stRow.valueTwd += mvTwd;
+    stRow.costBaseTwd += Math.max(0, h._costBaseTwd || 0);
+    stRow.pnlTwd += (h._pnlTwd || 0);
+    stRow.count += 1;
+
+    // 交易結構（現股未質押 / 質押中現股 / 融資 / 融券 / 權證 / 期權衍生品）
+    if (tradeType === '現股' && h._isPledged && (h._pledgedShares || 0) > 0 && (h._shares || 0) > 0) {
+      const pledgedRatio = Math.min(1, h._pledgedShares / h._shares);
+      const pledgedVal = mvTwd * pledgedRatio;
+      const unpledgedVal = mvTwd - pledgedVal;
+      if (pledgedVal > 0) {
+        tradeTypeMap.set('質押中現股', (tradeTypeMap.get('質押中現股') || 0) + pledgedVal);
+      }
+      if (unpledgedVal > 0) {
+        tradeTypeMap.set('現股（未質押）', (tradeTypeMap.get('現股（未質押）') || 0) + unpledgedVal);
+      }
+    } else if (isDeriv) {
+      tradeTypeMap.set('期權／衍生品', (tradeTypeMap.get('期權／衍生品') || 0) + mvTwd);
+    } else if (tradeType === '融資') {
+      tradeTypeMap.set('融資', (tradeTypeMap.get('融資') || 0) + mvTwd);
+    } else if (tradeType === '融券') {
+      tradeTypeMap.set('融券', (tradeTypeMap.get('融券') || 0) + mvTwd);
+    } else if (tradeType === '權證') {
+      tradeTypeMap.set('權證', (tradeTypeMap.get('權證') || 0) + mvTwd);
+    } else {
+      tradeTypeMap.set('現股（未質押）', (tradeTypeMap.get('現股（未質押）') || 0) + mvTwd);
+    }
+  });
+
+  // 加上投資現金於幣別結構
+  const usdInvestCashTwd = Math.max(0, (m.usdInvestCashUsd || 0) * usdTwd);
+  const twdInvestCashTwd = Math.max(0, posInvestCashTwd - usdInvestCashTwd);
+  twdAssetValTwd += twdInvestCashTwd;
+  usdAssetValTwd += usdInvestCashTwd;
+
+  // 整理排序陣列
+  const consolidatedTickers = Array.from(tickerMap.values())
+    .map((tk) => ({
+      ...tk,
+      pctOfHoldings: totalExposureTwd > 0 ? (tk.marketValueTwd / totalExposureTwd) * 100 : 0,
+      pctOfNav: investNavTwd > 0 ? (tk.marketValueTwd / investNavTwd) * 100 : 0,
+      pnlPct: tk.costBaseTwd > 0 ? (tk.pnlTwd / tk.costBaseTwd) * 100 : 0,
+      lots: tk.lots.sort((a, b) => b.marketValueTwd - a.marketValueTwd),
+    }))
+    .sort((a, b) => b.marketValueTwd - a.marketValueTwd);
+
+  const marketTotalBase = twStockValTwd + usStockValTwd + derivValTwd + posInvestCashTwd;
+  const marketItems = [
+    { name: '台股部位', valueTwd: twStockValTwd, color: '#38bdf8' },
+    { name: '美股部位', valueTwd: usStockValTwd, color: '#a78bfa' },
+    { name: '衍生品／期權', valueTwd: derivValTwd, color: '#f59e0b' },
+    { name: '投資可用現金', valueTwd: posInvestCashTwd, color: '#2dd4bf' },
+  ]
+    .filter((x) => x.valueTwd > 0)
+    .sort((a, b) => b.valueTwd - a.valueTwd)
+    .map((x) => ({
+      ...x,
+      pctOfGroup: marketTotalBase > 0 ? (x.valueTwd / marketTotalBase) * 100 : 0,
+      pctOfHoldings: totalExposureTwd > 0 ? (x.valueTwd / totalExposureTwd) * 100 : 0,
+      pctOfNav: investNavTwd > 0 ? (x.valueTwd / investNavTwd) * 100 : 0,
+    }));
+
+  const ccyTotalBase = twdAssetValTwd + usdAssetValTwd;
+  const ccyItems = [
+    { name: 'TWD 台幣資產', valueTwd: twdAssetValTwd, color: '#38bdf8' },
+    { name: 'USD 美元資產', valueTwd: usdAssetValTwd, color: '#34d399' },
+  ]
+    .filter((x) => x.valueTwd > 0)
+    .sort((a, b) => b.valueTwd - a.valueTwd)
+    .map((x) => ({
+      ...x,
+      pctOfGroup: ccyTotalBase > 0 ? (x.valueTwd / ccyTotalBase) * 100 : 0,
+      pctOfHoldings: totalExposureTwd > 0 ? (x.valueTwd / totalExposureTwd) * 100 : 0,
+      pctOfNav: investNavTwd > 0 ? (x.valueTwd / investNavTwd) * 100 : 0,
+    }));
+
+  const sectorItems = Array.from(sectorAggMap.values())
+    .sort((a, b) => b.valueTwd - a.valueTwd)
+    .map((x, idx) => ({
+      name: x.name,
+      valueTwd: x.valueTwd,
+      count: x.count,
+      symbolCount: x.symbols.size,
+      color: XRAY_PALETTE[idx % XRAY_PALETTE.length],
+      pctOfHoldings: totalExposureTwd > 0 ? (x.valueTwd / totalExposureTwd) * 100 : 0,
+      pctOfNav: investNavTwd > 0 ? (x.valueTwd / investNavTwd) * 100 : 0,
+    }));
+
+  const strategyItems = Array.from(strategyMap.values())
+    .sort((a, b) => b.valueTwd - a.valueTwd)
+    .map((x, idx) => ({
+      name: x.name,
+      valueTwd: x.valueTwd,
+      count: x.count,
+      pnlTwd: x.pnlTwd,
+      avgReturnPct: x.costBaseTwd > 0 ? (x.pnlTwd / x.costBaseTwd) * 100 : 0,
+      color: XRAY_PALETTE[idx % XRAY_PALETTE.length],
+      pctOfHoldings: totalExposureTwd > 0 ? (x.valueTwd / totalExposureTwd) * 100 : 0,
+      pctOfNav: investNavTwd > 0 ? (x.valueTwd / investNavTwd) * 100 : 0,
+    }));
+
+  // 各券商總資產（該帳戶持倉市值 + 帳戶正向可用現金）
+  const brokerHoldingValMap = {};
+  holdings.forEach((h) => {
+    const bk = String(h.券商 || '未指定').trim();
+    brokerHoldingValMap[bk] = (brokerHoldingValMap[bk] || 0) + Math.max(0, h._marketValueTwd || 0);
+  });
+  const brokerItemsRaw = snaps
+    .filter((b) => !b.isLiabilityAccount)
+    .map((b) => {
+      const hVal = brokerHoldingValMap[b.broker] || 0;
+      const cVal = Math.max(0, b.availableCashTwd || 0);
+      return {
+        name: b.broker,
+        subLabel: `${b.accountType}${b.isUsdAccount ? ' · USD' : ''}`,
+        valueTwd: hVal + cVal,
+        holdingsValTwd: hVal,
+        cashValTwd: cVal,
+      };
+    })
+    .filter((x) => x.valueTwd > 0)
+    .sort((a, b) => b.valueTwd - a.valueTwd);
+
+  const brokerTotalBase = brokerItemsRaw.reduce((s, x) => s + x.valueTwd, 0);
+  const brokerItems = brokerItemsRaw.map((x, idx) => ({
+    ...x,
+    color: XRAY_PALETTE[idx % XRAY_PALETTE.length],
+    pctOfGroup: brokerTotalBase > 0 ? (x.valueTwd / brokerTotalBase) * 100 : 0,
+    pctOfHoldings: totalExposureTwd > 0 ? (x.valueTwd / totalExposureTwd) * 100 : 0,
+    pctOfNav: investNavTwd > 0 ? (x.valueTwd / investNavTwd) * 100 : 0,
+  }));
+
+  const tradeTypeItems = Array.from(tradeTypeMap.entries())
+    .map(([name, valueTwd]) => ({ name, valueTwd }))
+    .filter((x) => x.valueTwd > 0)
+    .sort((a, b) => b.valueTwd - a.valueTwd)
+    .map((x, idx) => ({
+      ...x,
+      color: XRAY_PALETTE[idx % XRAY_PALETTE.length],
+      pctOfHoldings: totalExposureTwd > 0 ? (x.valueTwd / totalExposureTwd) * 100 : 0,
+      pctOfNav: investNavTwd > 0 ? (x.valueTwd / investNavTwd) * 100 : 0,
+    }));
+
+  // 2. 卡片 A：五大健康度自動診斷
+  const nonEtfSingleStocks = consolidatedTickers.filter((t) => !t.isBroadEtf && !t.isDeriv);
+  const topSingle = nonEtfSingleStocks[0] || null;
+  const maxSinglePct = topSingle ? topSingle.pctOfHoldings : 0;
+  const singleLight = maxSinglePct > 25 ? 'red' : maxSinglePct >= 15 ? 'yellow' : 'green';
+  const singleBadge = singleLight === 'red' ? '集中過高' : singleLight === 'yellow' ? '略偏集中' : '分散健康';
+
+  const cashDenom = investEquityTwd + posInvestCashTwd;
+  const investCashPct = cashDenom > 0 ? (posInvestCashTwd / cashDenom) * 100 : 0;
+  const totalCashDenom = investEquityTwd + posInvestCashTwd + bankCashTwd;
+  const totalCashWithBankPct = totalCashDenom > 0 ? ((posInvestCashTwd + bankCashTwd) / totalCashDenom) * 100 : 0;
+  const cashLight = rawInvestCashTwd < 0 || investCashPct < 5 ? 'red' : investCashPct < 10 ? 'yellow' : 'green';
+  const cashBadge = cashLight === 'red' ? '防禦偏低' : cashLight === 'yellow' ? '水位略低' : '防禦充足';
+
+  const lev = m.leverageRatio || 0;
+  let levLight = lev > 1.6 ? 'red' : lev > 1.2 ? 'yellow' : 'green';
+  if (overallPledgeRatio !== null) {
+    if (overallPledgeRatio < 130) levLight = 'red';
+    else if (overallPledgeRatio < 140 && levLight === 'green') levLight = 'yellow';
+  }
+  const levBadge = levLight === 'red' ? '高槓桿警示' : levLight === 'yellow' ? '中度槓桿' : '穩健槓桿';
+
+  const twExposureTotal = holdings.filter((h) => !h._isUS).reduce((s, h) => s + Math.max(0, h._marketValueTwd || 0), 0);
+  const usExposureTotal = holdings.filter((h) => h._isUS).reduce((s, h) => s + Math.max(0, h._marketValueTwd || 0), 0);
+  const twHoldPct = totalExposureTwd > 0 ? (twExposureTotal / totalExposureTwd) * 100 : 0;
+  const usHoldPct = totalExposureTwd > 0 ? (usExposureTotal / totalExposureTwd) * 100 : 0;
+  const dominantMarketName = twHoldPct >= usHoldPct ? '台股' : '美股';
+  const dominantMarketPct = Math.max(twHoldPct, usHoldPct);
+  const marketLight = dominantMarketPct > 85 ? 'red' : dominantMarketPct > 70 ? 'yellow' : 'green';
+  const marketBadge = marketLight === 'red' ? '高度單一' : marketLight === 'yellow' ? '偏向單一' : '跨區均衡';
+
+  const untaggedPct = totalExposureTwd > 0 ? (untaggedValTwd / totalExposureTwd) * 100 : 0;
+  const taggedPct = totalExposureTwd > 0 ? Math.max(0, 100 - untaggedPct) : 100;
+  const stratLight = untaggedPct > 30 ? 'red' : untaggedPct > 10 ? 'yellow' : 'green';
+  const stratBadge = stratLight === 'red' ? '缺漏偏多' : stratLight === 'yellow' ? '待補齊' : '歸類完整';
+
+  const healthChecks = [
+    {
+      key: 'single_stock',
+      name: '單一個股集中度',
+      light: singleLight,
+      badge: singleBadge,
+      valueText: topSingle ? `${topSingle.symbol} ${maxSinglePct.toFixed(1)}%` : '0.0%（純ETF）',
+      subText: topSingle ? `${topSingle.name}（已排除大盤／分散型 ETF）` : '目前無單一個股持倉',
+      explain: topSingle
+        ? `已自動排除大盤／分散型 ETF（可於下方「標的集中度」點擊標籤手動切換）。目前權重最高的個股為 ${topSingle.symbol} ${topSingle.name}，佔總持倉 ${maxSinglePct.toFixed(1)}%（佔投資淨值 ${topSingle.pctOfNav.toFixed(1)}%）。判斷標準：<15% 綠燈、15%~25% 黃燈、>25% 紅燈。`
+        : '目前所有持倉皆歸類為大盤／分散型 ETF 或衍生品，沒有單一公司黑天鵝集中風險。',
+    },
+    {
+      key: 'cash_defense',
+      name: '現金防禦水位',
+      light: cashLight,
+      badge: cashBadge,
+      valueText: `${investCashPct.toFixed(1)}%`,
+      subText: `加計銀行活存總現金比例 ${totalCashWithBankPct.toFixed(1)}%`,
+      explain: `公式為「投資可用現金 ÷ (持倉總市值 + 投資可用現金)」。目前證券／期貨可用現金為 ${mMoney(formatCompactTwd(rawInvestCashTwd))}（水位 ${investCashPct.toFixed(1)}%）；若一併計入銀行活存 ${mMoney(formatCompactTwd(bankCashTwd))}，整體防禦現金比例為 ${totalCashWithBankPct.toFixed(1)}%。維持 10% 以上有助於大跌時逢低加碼與支應追繳。`,
+    },
+    {
+      key: 'leverage_health',
+      name: '槓桿與借款健康度',
+      light: levLight,
+      badge: levBadge,
+      valueText: `${lev.toFixed(2)}x`,
+      subText: overallPledgeRatio !== null
+        ? `整戶預估質押維持率 ${overallPledgeRatio.toFixed(1)}%`
+        : (overallMarginRatio !== null ? `整戶融資維持率 ${overallMarginRatio.toFixed(1)}%` : '目前無質押借款'),
+      explain: `目前總曝險市值 ÷ 投資部位淨值 = ${lev.toFixed(2)}x（<=1.2x 綠燈、1.2x~1.6x 黃燈、>1.6x 紅燈）。${
+        overallPledgeRatio !== null
+          ? `目前質押借款 ${mMoney(formatCompactTwd(totalPledgeLoanTwd))}、質押擔保品市值 ${mMoney(formatCompactTwd(totalPledgedCollateralTwd))}，預估整戶擔保維持率 ${overallPledgeRatio.toFixed(1)}%（130% 為追繳門檻，建議常態維持 166% 以上）。`
+          : '目前沒有質押借款，不會面臨質押追繳壓力。'
+      }`,
+    },
+    {
+      key: 'market_single',
+      name: '市場單一化程度',
+      light: marketLight,
+      badge: marketBadge,
+      valueText: totalExposureTwd > 0 ? `${dominantMarketName} ${dominantMarketPct.toFixed(1)}%` : '--',
+      subText: `台股 ${twHoldPct.toFixed(1)}% ｜ 美股 ${usHoldPct.toFixed(1)}%`,
+      explain: `顯示最大單一市場佔總持股曝險比例。目前台股佔 ${twHoldPct.toFixed(1)}%、美股佔 ${usHoldPct.toFixed(1)}%。超過 85% 代表高度暴露於單一地區景氣與地緣／匯率風險，可透過美股或全球型 ETF 適度平衡。`,
+    },
+    {
+      key: 'strategy_coverage',
+      name: '策略覆蓋率',
+      light: stratLight,
+      badge: stratBadge,
+      valueText: `${taggedPct.toFixed(1)}%`,
+      subText: untaggedCount > 0 ? `尚有 ${untaggedCount} 筆（${untaggedPct.toFixed(1)}%）未設定策略` : '全部持股皆已歸類策略',
+      explain: untaggedCount > 0
+        ? `目前有 ${untaggedCount} 筆持倉（佔總持倉 ${untaggedPct.toFixed(1)}%）尚未設定「採用策略」標籤（或標為無策略）。建議回到「庫存與帳戶」為每筆持股補齊策略歸類，方便統計各策略勝率與紀律覆盤。`
+        : '所有持倉皆已明確標註策略標籤，策略覆盤與再平衡歸類完整度 100%！',
+    },
+  ];
+
+  // 3. 卡片 C：壓力測試試算函數
+  const computeStress = (dropPctInput) => {
+    const dropPct = Math.min(50, Math.max(0, Number(dropPctInput) || 0));
+    const d = dropPct / 100;
+    let simLossTwd = 0;
+    let simExposureTwd = 0;
+    let hasShortPositions = false;
+
+    holdings.forEach((h) => {
+      const mv = Math.max(0, h._marketValueTwd || 0);
+      const tt = String(h.交易類型 || '現股').trim();
+      const dir = String(h.方向 || '做多/買方').trim();
+      const isShort = tt === '融券' || (h._isDeriv && (dir.includes('空') || dir.includes('賣')));
+      if (isShort) {
+        hasShortPositions = true;
+        simLossTwd += mv * d;
+        simExposureTwd += Math.max(0, mv * (1 - d));
+      } else {
+        simLossTwd -= mv * d;
+        simExposureTwd += Math.max(0, mv * (1 - d));
+      }
+    });
+
+    const simInvestNavTwd = investNavTwd + simLossTwd;
+    const actualNavDropPct = investNavTwd > 0 ? (simLossTwd / investNavTwd) * 100 : 0;
+    const simLeverage = simInvestNavTwd > 0 ? (simExposureTwd / simInvestNavTwd) : Infinity;
+
+    let simPledgeRatio = null;
+    let simPledgeLight = 'green';
+    let pledgeRepayCashTo166 = 0;
+    let pledgeAddCollateralTo166 = 0;
+    const simPledgedCollateralTwd = totalPledgedCollateralTwd * (1 - d);
+
+    if (totalPledgeLoanTwd > 0) {
+      simPledgeRatio = (simPledgedCollateralTwd / totalPledgeLoanTwd) * 100;
+      simPledgeLight = simPledgeRatio < 130 ? 'red' : simPledgeRatio < 140 ? 'yellow' : 'green';
+      if (simPledgeRatio < 166) {
+        pledgeRepayCashTo166 = Math.max(0, Math.ceil(totalPledgeLoanTwd - simPledgedCollateralTwd / 1.66));
+        pledgeAddCollateralTo166 = Math.max(0, Math.ceil(1.66 * totalPledgeLoanTwd - simPledgedCollateralTwd));
+      }
+    }
+
+    const simMarginRatio = totalMarginDebtTwd > 0 ? ((totalMarginMarketValTwd * (1 - d)) / totalMarginDebtTwd) * 100 : null;
+
+    return {
+      dropPct,
+      simLossTwd,
+      simInvestNavTwd,
+      actualNavDropPct,
+      simExposureTwd,
+      simLeverage,
+      hasShortPositions,
+      totalPledgeLoanTwd,
+      simPledgedCollateralTwd,
+      simPledgeRatio,
+      simPledgeLight,
+      pledgeRepayCashTo166,
+      pledgeAddCollateralTo166,
+      totalMarginDebtTwd,
+      simMarginRatio,
+    };
+  };
+
+  // 4. 卡片 D：再平衡實際資產分類
+  const rebalBaseTwd = totalExposureTwd + posInvestCashTwd;
+  const assetActualMap = { '台股': 0, '美股': 0, '債券避險': 0, '現金': posInvestCashTwd };
+  holdings.forEach((h) => {
+    const mv = Math.max(0, h._marketValueTwd || 0);
+    const catInfo = resolveXrayHoldingCategory(h, twSectorMap, categoryOverrides);
+    if (isXrayBondHolding(h.代號, h.名稱, catInfo.category)) {
+      assetActualMap['債券避險'] += mv;
+    } else if (h._isUS) {
+      assetActualMap['美股'] += mv;
+    } else {
+      assetActualMap['台股'] += mv;
+    }
+  });
+
+  const strategyActualMap = {};
+  (state.dashboard.strategies || []).forEach((s) => {
+    const n = String(s.策略名稱 || '').trim();
+    if (n && n !== '無策略' && n !== '未分類' && !strategyActualMap[n]) strategyActualMap[n] = 0;
+  });
+  strategyItems.forEach((st) => {
+    strategyActualMap[st.name] = (strategyActualMap[st.name] || 0) + st.valueTwd;
+  });
+  strategyActualMap['現金'] = posInvestCashTwd;
+
+  return {
+    metrics: m,
+    usdTwd,
+    holdingsCount: holdings.length,
+    uniqueTickersCount: consolidatedTickers.length,
+    totalExposureTwd,
+    investEquityTwd,
+    rawInvestCashTwd,
+    posInvestCashTwd,
+    bankCashTwd,
+    investNavTwd,
+    totalNetWorthTwd,
+    navDenom,
+    holdingDenom,
+    totalPledgeLoanTwd,
+    totalPledgedCollateralTwd,
+    overallPledgeRatio,
+    overallMarginRatio,
+    healthChecks,
+    marketItems,
+    ccyItems,
+    consolidatedTickers,
+    sectorItems,
+    strategyItems,
+    brokerItems,
+    tradeTypeItems,
+    computeStress,
+    rebalBaseTwd,
+    assetActualMap,
+    strategyActualMap,
+  };
+}
+
+function renderXrayChartCanvas(canvasId, chartKey, type, labels, values, colors, totalForPct, isHorizontalBar = false) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  if (typeof window.Chart === 'undefined') {
+    const wrap = canvas.parentElement;
+    if (wrap) {
+      wrap.innerHTML = '<div class="empty-state" style="padding:24px 10px;">離線模式無法載入 Chart.js CDN，下方仍提供完整數據與長條排行。</div>';
+    }
+    return;
+  }
+
+  const tokens = getXrayThemeTokens();
+  const isPrivacy = Boolean(state.privacyMode);
+
+  if (state.xray.charts[chartKey]) {
+    try { state.xray.charts[chartKey].destroy(); } catch (_) {}
+  }
+
+  if (type === 'doughnut') {
+    state.xray.charts[chartKey] = new window.Chart(canvas.getContext('2d'), {
+      type: 'doughnut',
+      data: {
+        labels,
+        datasets: [{
+          data: values,
+          backgroundColor: colors,
+          borderColor: tokens.bgCard,
+          borderWidth: 2,
+          hoverOffset: 5,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '62%',
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: {
+              color: tokens.textSecondary,
+              boxWidth: 10,
+              boxHeight: 10,
+              padding: 10,
+              font: { size: 11, weight: '600' },
+            },
+          },
+          tooltip: {
+            callbacks: {
+              label(ctx) {
+                const raw = Number(ctx.raw) || 0;
+                const pct = totalForPct > 0 ? (raw / totalForPct) * 100 : 0;
+                const amtStr = isPrivacy ? '****' : formatCurrencyTwd(raw);
+                return ` ${ctx.label}：${amtStr} (${pct.toFixed(1)}%)`;
+              },
+            },
+          },
+        },
+      },
+    });
+  } else {
+    state.xray.charts[chartKey] = new window.Chart(canvas.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          data: values,
+          backgroundColor: colors,
+          borderRadius: 6,
+          barThickness: 16,
+        }],
+      },
+      options: {
+        indexAxis: isHorizontalBar ? 'y' : 'x',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label(ctx) {
+                const pct = Number(ctx.raw) || 0;
+                const rawVal = totalForPct > 0 ? (pct / 100) * totalForPct : 0;
+                const amtStr = isPrivacy ? '****' : formatCurrencyTwd(rawVal);
+                return ` 佔總持倉 ${pct.toFixed(1)}%（${amtStr}）`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            beginAtZero: true,
+            ticks: {
+              color: tokens.textMuted,
+              font: { size: 11 },
+              callback: (v) => `${v}%`,
+            },
+            grid: { color: tokens.border },
+          },
+          y: {
+            ticks: {
+              color: tokens.textPrimary,
+              font: { size: 11, weight: '600' },
+            },
+            grid: { display: false },
+          },
+        },
+      },
+    });
+  }
+}
+
+function renderXrayRankRowHtml({
+  name,
+  subName = '',
+  swatchColor = '#38bdf8',
+  valueTwd = 0,
+  pctHoldings = 0,
+  pctNav = 0,
+  pctBar = null,
+  extraBadgesHtml = '',
+  extraRightHtml = '',
+  expandKey = '',
+  isExpanded = false,
+  expandedContentHtml = '',
+  holdPctLabel = '持倉',
+}) {
+  const barWidth = Math.min(100, Math.max(2, pctBar !== null ? pctBar : pctHoldings));
+  const expandAttrs = expandKey ? `data-xray-toggle-ticker="${escapeHtml(expandKey)}"` : '';
+  return `
+    <div class="xray-rank-item ${expandKey ? 'is-expandable' : ''}" ${expandAttrs}>
+      <div class="xray-rank-top">
+        <div class="xray-rank-name-wrap">
+          <span class="xray-color-swatch" style="background:${swatchColor};"></span>
+          <span class="xray-rank-name">${escapeHtml(name)}</span>
+          ${subName ? `<span class="xray-rank-subname">${escapeHtml(subName)}</span>` : ''}
+          ${extraBadgesHtml}
+        </div>
+        <div class="xray-rank-metrics num">
+          <span class="xray-metric-chip"><strong>${mMoney(formatCompactTwd(valueTwd))}</strong></span>
+          <span class="xray-metric-chip">${escapeHtml(holdPctLabel)} <strong>${pctHoldings.toFixed(1)}%</strong></span>
+          <span class="xray-metric-chip">淨值 <strong>${pctNav.toFixed(1)}%</strong></span>
+          ${extraRightHtml}
+          ${expandKey ? `<span class="xray-health-caret">${isExpanded ? '▴' : '▾'}</span>` : ''}
+        </div>
+      </div>
+      <div class="xray-rank-bar-track">
+        <div class="xray-rank-bar-fill" style="width:${barWidth.toFixed(1)}%;background:${swatchColor};"></div>
+      </div>
+      ${isExpanded && expandedContentHtml ? expandedContentHtml : ''}
+    </div>
+  `;
+}
+
+function renderXrayHealthCard(xray) {
+  const el = document.getElementById('xray-card-health');
+  if (!el) return;
+
+  const greenCnt = xray.healthChecks.filter((c) => c.light === 'green').length;
+  const yellowCnt = xray.healthChecks.filter((c) => c.light === 'yellow').length;
+  const redCnt = xray.healthChecks.filter((c) => c.light === 'red').length;
+
+  el.innerHTML = `
+    <div class="card-header-row">
+      <div>
+        <h2 class="card-title">🩺 卡片 A：健康度總覽與風險警示燈</h2>
+        <p class="card-subtitle">即時自動診斷 5 項風險指標，點擊任一項目展開白話解析</p>
+      </div>
+      <div class="xray-health-summary-row">
+        <span class="xray-light-badge is-green">🟢 ${greenCnt}</span>
+        <span class="xray-light-badge is-yellow">🟡 ${yellowCnt}</span>
+        <span class="xray-light-badge is-red">🔴 ${redCnt}</span>
+      </div>
+    </div>
+    <div class="xray-health-grid">
+      ${xray.healthChecks.map((c) => {
+        const isOpen = Boolean(state.xray.expandedHealth[c.key]);
+        return `
+          <button type="button" class="xray-health-item is-${c.light}" data-xray-health-toggle="${escapeHtml(c.key)}" title="${escapeHtml(c.explain)}">
+            <div class="xray-health-head">
+              <div class="xray-health-left">
+                <span class="xray-light-dot is-${c.light}"></span>
+                <span class="xray-health-name">${escapeHtml(c.name)}</span>
+              </div>
+              <div class="xray-health-right">
+                <span class="xray-health-val num">${escapeHtml(c.valueText)}</span>
+                <span class="xray-light-badge is-${c.light}">${escapeHtml(c.badge)}</span>
+              </div>
+            </div>
+            <div class="xray-health-sub">
+              <span>${escapeHtml(c.subText)}</span>
+              <span class="xray-health-caret">${isOpen ? '收合 ▴' : '說明 ▾'}</span>
+            </div>
+            ${isOpen ? `<div class="xray-health-explain">${escapeHtml(c.explain)}</div>` : ''}
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderXrayDistributionCard(xray) {
+  const el = document.getElementById('xray-card-distribution');
+  if (!el) return;
+
+  destroyXrayCharts();
+
+  const dims = [
+    { key: 'market_ccy', label: '市場與幣別' },
+    { key: 'concentration', label: '標的集中度' },
+    { key: 'sector', label: '產業與類別' },
+    { key: 'strategy', label: '策略分佈' },
+    { key: 'broker_type', label: '券商與資產別' },
+  ];
+  const activeDim = state.xray.activeDim || 'market_ccy';
+  const fxNote = `USD/TWD ${xray.usdTwd.toFixed(2)}`;
+
+  let bodyHtml = '';
+  const postDrawJobs = [];
+
+  if (xray.holdingsCount === 0 && xray.posInvestCashTwd <= 0) {
+    bodyHtml = '<div class="empty-state">尚未建立持股或投資現金資料，請先至「庫存與帳戶」新增部位。</div>';
+  } else if (activeDim === 'market_ccy') {
+    bodyHtml = `
+      <div class="xray-charts-grid is-dual">
+        <div class="xray-chart-box">
+          <div class="xray-chart-title-row">
+            <span class="xray-chart-title">市場與部位結構</span>
+            <span class="xray-chart-note num">${escapeHtml(fxNote)}</span>
+          </div>
+          <div class="xray-canvas-wrap"><canvas id="xray-chart-market"></canvas></div>
+        </div>
+        <div class="xray-chart-box">
+          <div class="xray-chart-title-row">
+            <span class="xray-chart-title">幣別曝險比例（TWD vs. USD）</span>
+            <span class="xray-chart-note">含複委託美股曝險</span>
+          </div>
+          <div class="xray-canvas-wrap"><canvas id="xray-chart-ccy"></canvas></div>
+        </div>
+      </div>
+      <div class="xray-rank-section-title">
+        <span>市場結構明細（按佔比排序）</span>
+        <span class="num">名稱｜市值｜佔總部位%｜佔淨值%</span>
+      </div>
+      <div class="xray-rank-list">
+        ${xray.marketItems.map((it) => renderXrayRankRowHtml({
+          name: it.name,
+          swatchColor: it.color,
+          valueTwd: it.valueTwd,
+          pctHoldings: it.pctOfGroup,
+          pctNav: it.pctOfNav,
+          holdPctLabel: '部位',
+        })).join('')}
+      </div>
+      <div class="xray-rank-section-title">
+        <span>幣別曝險明細（統一以最新匯率折算台幣）</span>
+        <span class="num">${escapeHtml(fxNote)}</span>
+      </div>
+      <div class="xray-rank-list">
+        ${xray.ccyItems.map((it) => renderXrayRankRowHtml({
+          name: it.name,
+          swatchColor: it.color,
+          valueTwd: it.valueTwd,
+          pctHoldings: it.pctOfGroup,
+          pctNav: it.pctOfNav,
+          holdPctLabel: '幣別',
+        })).join('')}
+      </div>
+    `;
+    const mTotal = xray.marketItems.reduce((s, x) => s + x.valueTwd, 0);
+    const cTotal = xray.ccyItems.reduce((s, x) => s + x.valueTwd, 0);
+    postDrawJobs.push(() => {
+      renderXrayChartCanvas(
+        'xray-chart-market', 'market', 'doughnut',
+        xray.marketItems.map((x) => x.name),
+        xray.marketItems.map((x) => Math.round(x.valueTwd)),
+        xray.marketItems.map((x) => x.color),
+        mTotal
+      );
+      renderXrayChartCanvas(
+        'xray-chart-ccy', 'ccy', 'doughnut',
+        xray.ccyItems.map((x) => x.name),
+        xray.ccyItems.map((x) => Math.round(x.valueTwd)),
+        xray.ccyItems.map((x) => x.color),
+        cTotal
+      );
+    });
+  } else if (activeDim === 'concentration') {
+    const top10 = xray.consolidatedTickers.slice(0, 10);
+    bodyHtml = `
+      <div class="xray-charts-grid">
+        <div class="xray-chart-box">
+          <div class="xray-chart-title-row">
+            <span class="xray-chart-title">跨券商合併 Top ${top10.length} 標的集中度（佔總持倉 %）</span>
+            <span class="xray-chart-note">點擊下方標籤可切換「大盤ETF／個股」</span>
+          </div>
+          <div class="xray-canvas-wrap is-bar"><canvas id="xray-chart-top10"></canvas></div>
+        </div>
+      </div>
+      <div class="xray-rank-section-title">
+        <span>全部合併標的（共 ${xray.consolidatedTickers.length} 檔，點擊展開各券商分佈）</span>
+        <span class="num">${escapeHtml(fxNote)}</span>
+      </div>
+      <div class="xray-rank-list">
+        ${xray.consolidatedTickers.map((tk, idx) => {
+          const isExp = Boolean(state.xray.expandedTickers[tk.symbol]);
+          const swatch = tk.isBroadEtf ? '#38bdf8' : XRAY_PALETTE[idx % XRAY_PALETTE.length];
+          const typeBadge = tk.isDeriv
+            ? '<span class="badge badge-deriv">衍生品</span>'
+            : `<button type="button" class="xray-etf-toggle-btn ${tk.isBroadEtf ? 'is-etf' : ''}" data-xray-toggle-broad-etf="${escapeHtml(tk.symbol)}" title="點擊切換是否視為大盤／分散型 ETF">${tk.isBroadEtf ? '大盤ETF' : '個股'} ↻</button>`;
+          const multiBrokerBadge = tk.lots.length > 1
+            ? `<span class="badge badge-neutral">跨 ${new Set(tk.lots.map((l) => l.broker)).size} 帳戶</span>`
+            : '';
+
+          const expandedHtml = `
+            <div class="xray-sub-brokers">
+              ${tk.lots.map((lot) => {
+                const shareRatio = tk.totalShares > 0 ? (lot.shares / tk.totalShares) * 100 : 100;
+                const valRatio = tk.marketValueTwd > 0 ? (lot.marketValueTwd / tk.marketValueTwd) * 100 : 100;
+                const qtyText = state.privacyMode
+                  ? `張數比例 ${shareRatio.toFixed(1)}%`
+                  : `${formatSharesDisplay(lot.shares, tk.isUS)}（${shareRatio.toFixed(1)}%）`;
+                return `
+                  <div class="xray-sub-broker-row num">
+                    <span>
+                      <strong>${escapeHtml(lot.broker)}</strong>
+                      <span class="badge badge-spot" style="margin-left:4px;">${escapeHtml(lot.tradeType)}</span>
+                      ${lot.isPledged ? '<span class="badge badge-pledge" style="margin-left:3px;">質押</span>' : ''}
+                    </span>
+                    <span>${escapeHtml(qtyText)} ｜ <strong>${mMoney(formatCompactTwd(lot.marketValueTwd))}</strong> (${valRatio.toFixed(1)}%)</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+
+          return renderXrayRankRowHtml({
+            name: tk.symbol,
+            subName: tk.name,
+            swatchColor: swatch,
+            valueTwd: tk.marketValueTwd,
+            pctHoldings: tk.pctOfHoldings,
+            pctNav: tk.pctOfNav,
+            extraBadgesHtml: `${typeBadge}${multiBrokerBadge}`,
+            expandKey: tk.symbol,
+            isExpanded: isExp,
+            expandedContentHtml: expandedHtml,
+          });
+        }).join('')}
+      </div>
+    `;
+    postDrawJobs.push(() => {
+      renderXrayChartCanvas(
+        'xray-chart-top10', 'top10', 'bar',
+        top10.map((t) => `${t.symbol} ${t.name.slice(0, 6)}`),
+        top10.map((t) => Number(t.pctOfHoldings.toFixed(2))),
+        top10.map((t, i) => (t.isBroadEtf ? '#38bdf8' : XRAY_PALETTE[i % XRAY_PALETTE.length])),
+        xray.totalExposureTwd,
+        true
+      );
+    });
+  } else if (activeDim === 'sector') {
+    bodyHtml = `
+      <div class="xray-charts-grid">
+        <div class="xray-chart-box">
+          <div class="xray-chart-title-row">
+            <span class="xray-chart-title">產業與類別分佈（整合 5_類股與成分股 ＋ 美股字典）</span>
+            <span class="xray-chart-note num">${escapeHtml(fxNote)}</span>
+          </div>
+          <div class="xray-canvas-wrap"><canvas id="xray-chart-sector"></canvas></div>
+        </div>
+      </div>
+      <div class="xray-rank-section-title">
+        <span>類別佔比排行（按佔比排序）</span>
+        <span class="num">名稱｜市值｜佔總持倉%｜佔淨值%</span>
+      </div>
+      <div class="xray-rank-list">
+        ${xray.sectorItems.map((it) => renderXrayRankRowHtml({
+          name: it.name,
+          subName: `${it.symbolCount} 檔`,
+          swatchColor: it.color,
+          valueTwd: it.valueTwd,
+          pctHoldings: it.pctOfHoldings,
+          pctNav: it.pctOfNav,
+        })).join('')}
+      </div>
+      <div class="xray-rank-section-title" style="margin-top:14px;">
+        <span>各標的分類標籤（點擊分類標籤可手動覆寫自訂分類）</span>
+        <span>儲存於本機</span>
+      </div>
+      <div class="xray-holding-cat-editor-list">
+        ${xray.consolidatedTickers.map((tk) => `
+          <div class="xray-holding-cat-row">
+            <div style="min-width:0;">
+              <strong>${escapeHtml(tk.symbol)}</strong>
+              <span class="text-muted" style="margin-left:5px;">${escapeHtml(tk.name)}</span>
+              <span class="text-muted num" style="margin-left:6px;">${tk.pctOfHoldings.toFixed(1)}%</span>
+            </div>
+            <button type="button" class="xray-cat-chip-btn ${tk.isCustomCategory ? 'is-custom' : ''}" data-xray-edit-cat="${escapeHtml(tk.symbol)}" title="點擊手動修改分類">
+              ${escapeHtml(tk.category)} ✎
+            </button>
+          </div>
+        `).join('')}
+      </div>
+    `;
+    postDrawJobs.push(() => {
+      renderXrayChartCanvas(
+        'xray-chart-sector', 'sector', 'doughnut',
+        xray.sectorItems.map((x) => x.name),
+        xray.sectorItems.map((x) => Math.round(x.valueTwd)),
+        xray.sectorItems.map((x) => x.color),
+        xray.totalExposureTwd
+      );
+    });
+  } else if (activeDim === 'strategy') {
+    bodyHtml = `
+      <div class="xray-charts-grid">
+        <div class="xray-chart-box">
+          <div class="xray-chart-title-row">
+            <span class="xray-chart-title">策略資金分佈與未實現報酬</span>
+            <span class="xray-chart-note num">${escapeHtml(fxNote)}</span>
+          </div>
+          <div class="xray-canvas-wrap"><canvas id="xray-chart-strategy"></canvas></div>
+        </div>
+      </div>
+      <div class="xray-rank-section-title">
+        <span>各策略統計（含加權平均未實現報酬率）</span>
+        <span class="num">市值｜持倉%｜淨值%｜均報酬%</span>
+      </div>
+      <div class="xray-rank-list">
+        ${xray.strategyItems.map((it) => {
+          const retCls = it.avgReturnPct > 0 ? 'text-up' : it.avgReturnPct < 0 ? 'text-down' : 'text-muted';
+          return renderXrayRankRowHtml({
+            name: it.name,
+            subName: `${it.count} 筆部位`,
+            swatchColor: it.color,
+            valueTwd: it.valueTwd,
+            pctHoldings: it.pctOfHoldings,
+            pctNav: it.pctOfNav,
+            extraRightHtml: `<span class="xray-metric-chip">報酬 <strong class="${retCls}">${formatSignedPct(it.avgReturnPct)}</strong></span>`,
+          });
+        }).join('')}
+      </div>
+    `;
+    postDrawJobs.push(() => {
+      renderXrayChartCanvas(
+        'xray-chart-strategy', 'strategy', 'doughnut',
+        xray.strategyItems.map((x) => x.name),
+        xray.strategyItems.map((x) => Math.round(x.valueTwd)),
+        xray.strategyItems.map((x) => x.color),
+        xray.totalExposureTwd
+      );
+    });
+  } else {
+    // broker_type
+    const bTotal = xray.brokerItems.reduce((s, x) => s + x.valueTwd, 0);
+    bodyHtml = `
+      <div class="xray-charts-grid is-dual">
+        <div class="xray-chart-box">
+          <div class="xray-chart-title-row">
+            <span class="xray-chart-title">各券商／帳戶總資產佔比</span>
+            <span class="xray-chart-note num">${escapeHtml(fxNote)}</span>
+          </div>
+          <div class="xray-canvas-wrap"><canvas id="xray-chart-broker"></canvas></div>
+        </div>
+        <div class="xray-chart-box">
+          <div class="xray-chart-title-row">
+            <span class="xray-chart-title">交易結構（現股／質押／融資／期權）</span>
+            <span class="xray-chart-note">依持股曝險市值</span>
+          </div>
+          <div class="xray-canvas-wrap"><canvas id="xray-chart-tradetype"></canvas></div>
+        </div>
+      </div>
+      <div class="xray-rank-section-title">
+        <span>各券商／帳戶總資產排行</span>
+        <span class="num">總資產｜帳戶佔比%｜佔投資淨值%</span>
+      </div>
+      <div class="xray-rank-list">
+        ${xray.brokerItems.map((it) => renderXrayRankRowHtml({
+          name: it.name,
+          subName: it.subLabel,
+          swatchColor: it.color,
+          valueTwd: it.valueTwd,
+          pctHoldings: it.pctOfGroup,
+          pctNav: it.pctOfNav,
+          holdPctLabel: '資產',
+        })).join('')}
+      </div>
+      <div class="xray-rank-section-title">
+        <span>部位結構明細（現股／質押中／融資／期權）</span>
+        <span class="num">市值｜佔總持倉%｜佔投資淨值%</span>
+      </div>
+      <div class="xray-rank-list">
+        ${xray.tradeTypeItems.map((it) => renderXrayRankRowHtml({
+          name: it.name,
+          swatchColor: it.color,
+          valueTwd: it.valueTwd,
+          pctHoldings: it.pctOfHoldings,
+          pctNav: it.pctOfNav,
+        })).join('')}
+      </div>
+    `;
+    postDrawJobs.push(() => {
+      renderXrayChartCanvas(
+        'xray-chart-broker', 'broker', 'doughnut',
+        xray.brokerItems.map((x) => x.name),
+        xray.brokerItems.map((x) => Math.round(x.valueTwd)),
+        xray.brokerItems.map((x) => x.color),
+        bTotal
+      );
+      renderXrayChartCanvas(
+        'xray-chart-tradetype', 'tradetype', 'doughnut',
+        xray.tradeTypeItems.map((x) => x.name),
+        xray.tradeTypeItems.map((x) => Math.round(x.valueTwd)),
+        xray.tradeTypeItems.map((x) => x.color),
+        xray.totalExposureTwd
+      );
+    });
+  }
+
+  el.innerHTML = `
+    <div class="card-header-row">
+      <div>
+        <h2 class="card-title">🍩 卡片 B：多維度配置分佈切換器</h2>
+        <p class="card-subtitle">由高到低排序呈現市值、佔總持倉% 與佔投資淨值%（匯率 ${escapeHtml(fxNote)}）</p>
+      </div>
+    </div>
+    <div class="xray-dim-pills" role="tablist" aria-label="配置分析維度">
+      ${dims.map((d) => `
+        <button type="button" class="pill-btn ${activeDim === d.key ? 'active' : ''}" data-xray-dim="${d.key}" role="tab" aria-selected="${activeDim === d.key ? 'true' : 'false'}">${d.label}</button>
+      `).join('')}
+    </div>
+    ${bodyHtml}
+  `;
+
+  postDrawJobs.forEach((fn) => fn());
+}
+
+function buildXrayStressOutputHtml(xray, dropPct) {
+  const sim = xray.computeStress(dropPct);
+  const levBefore = xray.metrics.leverageRatio || 0;
+  const ampRatio = dropPct > 0 ? Math.abs(sim.actualNavDropPct) / dropPct : levBefore;
+  const levStr = Number.isFinite(sim.simLeverage) ? `${sim.simLeverage.toFixed(2)}x` : '爆倉 (∞)';
+  const levCls = !Number.isFinite(sim.simLeverage) || sim.simLeverage > 1.6 ? 'text-danger' : sim.simLeverage > 1.2 ? 'text-warn' : 'text-primary';
+  const navDropCls = sim.actualNavDropPct <= -30 ? 'text-danger' : sim.actualNavDropPct < 0 ? 'text-down' : '';
+
+  let pledgeBoxHtml = '';
+  if (sim.totalPledgeLoanTwd > 0 && sim.simPledgeRatio !== null) {
+    const pBadge = sim.simPledgeLight === 'red'
+      ? '🚨 追繳警報（< 130%）'
+      : sim.simPledgeLight === 'yellow'
+        ? '⚠️ 維持率警戒（< 140%）'
+        : '✅ 維持率安全（>= 140%）';
+    const topupHtml = sim.simPledgeRatio < 166
+      ? `<div>若要將維持率拉回 <strong>166%</strong>：需補繳現金還款 <strong class="num text-warn">${mMoney(formatCurrencyTwd(sim.pledgeRepayCashTo166))}</strong>，或補提等值擔保品 <strong class="num text-primary">${mMoney(formatCurrencyTwd(sim.pledgeAddCollateralTo166))}</strong>。</div>`
+      : '<div>下跌後仍高於 <strong>166%</strong> 安全水位，無需補繳現金或擔保品。</div>';
+
+    pledgeBoxHtml = `
+      <div class="xray-stress-pledge-box is-${sim.simPledgeLight}">
+        <div class="xray-stress-pledge-head">
+          <strong>🏦 質押擔保維持率壓力模擬</strong>
+          <span class="xray-light-badge is-${sim.simPledgeLight} num">${sim.simPledgeRatio.toFixed(1)}% · ${pBadge}</span>
+        </div>
+        <div class="xray-stress-pledge-detail">
+          <div>質押擔保品下跌後市值 <strong class="num">${mMoney(formatCompactTwd(sim.simPledgedCollateralTwd))}</strong> ÷ 質押借款 <strong class="num">${mMoney(formatCompactTwd(sim.totalPledgeLoanTwd))}</strong> = <strong class="num">${sim.simPledgeRatio.toFixed(1)}%</strong></div>
+          ${topupHtml}
+        </div>
+      </div>
+    `;
+  } else {
+    pledgeBoxHtml = `
+      <div class="xray-stress-pledge-box is-green">
+        <div class="xray-stress-pledge-head">
+          <strong>🏦 質押擔保維持率壓力模擬</strong>
+          <span class="xray-light-badge is-green">無質押借款</span>
+        </div>
+        <div class="xray-stress-pledge-detail">目前帳戶無質押借款餘額，股災情境下無質押追繳風險。${sim.simMarginRatio !== null ? `（融資整戶模擬維持率：<strong class="num">${sim.simMarginRatio.toFixed(1)}%</strong>）` : ''}</div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="xray-stress-kpi-grid">
+      <div class="xray-stress-kpi">
+        <div class="xray-stress-kpi-label">預估帳面虧損金額</div>
+        <div class="xray-stress-kpi-val num text-down">${mMoney(formatSignedCurrencyTwd(sim.simLossTwd))}</div>
+        <div class="xray-stress-kpi-sub">${sim.hasShortPositions ? '已計入空單避險對沖' : `全部持倉同跌 -${sim.dropPct}%`}</div>
+      </div>
+      <div class="xray-stress-kpi">
+        <div class="xray-stress-kpi-label">剩餘投資部位淨值</div>
+        <div class="xray-stress-kpi-val num ${sim.simInvestNavTwd <= 0 ? 'text-danger' : ''}">${mMoney(formatCompactTwd(sim.simInvestNavTwd))}</div>
+        <div class="xray-stress-kpi-sub num">原淨值 ${mMoney(formatCompactTwd(xray.investNavTwd))}</div>
+      </div>
+      <div class="xray-stress-kpi">
+        <div class="xray-stress-kpi-label">實際淨值跌幅（含槓桿放大）</div>
+        <div class="xray-stress-kpi-val num ${navDropCls}">${formatSignedPct(sim.actualNavDropPct)}</div>
+        <div class="xray-stress-kpi-sub num">${levBefore > 1.02 ? `槓桿放大約 ${ampRatio.toFixed(2)} 倍` : '無槓桿放大效應'}</div>
+      </div>
+      <div class="xray-stress-kpi">
+        <div class="xray-stress-kpi-label">下跌後預估新槓桿</div>
+        <div class="xray-stress-kpi-val num ${levCls}">${levStr}</div>
+        <div class="xray-stress-kpi-sub num">目前槓桿 ${levBefore.toFixed(2)}x</div>
+      </div>
+    </div>
+    ${pledgeBoxHtml}
+  `;
+}
+
+function renderXrayStressCard(xray) {
+  const el = document.getElementById('xray-card-stress');
+  if (!el) return;
+  const drop = state.xray.stressDropPct;
+  const presets = [10, 20, 30, 40];
+
+  el.innerHTML = `
+    <div class="card-header-row">
+      <div>
+        <h2 class="card-title">🌪️ 卡片 C：股災壓力測試模擬器</h2>
+        <p class="card-subtitle">拖動滑桿或點選跌幅情境，即時估算槓桿淨值回撤與質押追繳缺口</p>
+      </div>
+      <span class="xray-fx-pill num">USD/TWD ${xray.usdTwd.toFixed(2)}</span>
+    </div>
+    <div class="xray-stress-presets">
+      ${presets.map((p) => `
+        <button type="button" class="pill-btn ${drop === p ? 'active' : ''}" data-xray-stress-preset="${p}">-${p}%</button>
+      `).join('')}
+      <button type="button" class="pill-btn ${drop === 0 ? 'active' : ''}" data-xray-stress-preset="0">0% 現況</button>
+    </div>
+    <div class="xray-stress-slider-box">
+      <div class="xray-stress-slider-head">
+        <span>假設全部持倉同步下跌幅度</span>
+        <strong id="xray-stress-drop-readout" class="xray-stress-drop-readout num">-${drop}%</strong>
+      </div>
+      <input id="xray-stress-slider" type="range" min="0" max="50" step="1" value="${drop}" class="xray-stress-range" aria-label="模擬下跌幅度百分比" />
+      <div class="xray-stress-ticks num">
+        <span>0%</span><span>-10%</span><span>-20%</span><span>-30%</span><span>-40%</span><span>-50%</span>
+      </div>
+    </div>
+    <div id="xray-stress-output">
+      ${buildXrayStressOutputHtml(xray, drop)}
+    </div>
+  `;
+}
+
+function updateXrayStressReadoutOnly(dropPct) {
+  state.xray.stressDropPct = Math.min(50, Math.max(0, Number(dropPct) || 0));
+  const readout = document.getElementById('xray-stress-drop-readout');
+  if (readout) readout.textContent = `-${state.xray.stressDropPct}%`;
+  document.querySelectorAll('[data-xray-stress-preset]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.xrayStressPreset) === state.xray.stressDropPct);
+  });
+  const out = document.getElementById('xray-stress-output');
+  if (out) {
+    const xray = computePortfolioXrayData();
+    out.innerHTML = buildXrayStressOutputHtml(xray, state.xray.stressDropPct);
+  }
+}
+
+function getRebalanceRowsAndTargets(xray, cfg) {
+  const mode = cfg.mode === 'strategy' ? 'strategy' : 'asset';
+  const base = xray.rebalBaseTwd;
+  let keys = [];
+  let actualMap = {};
+  let targetMap = {};
+
+  if (mode === 'asset') {
+    keys = ['台股', '美股', '債券避險', '現金'];
+    actualMap = xray.assetActualMap;
+    targetMap = cfg.assetTargets || {};
+  } else {
+    keys = Object.keys(xray.strategyActualMap);
+    if (!keys.includes('現金')) keys.push('現金');
+    actualMap = xray.strategyActualMap;
+    targetMap = cfg.strategyTargets || {};
+    // 若尚未設定過策略目標，預設以目前實際比例四捨五入（且合計 100%）初始化
+    const hasAnySaved = keys.some((k) => Number.isFinite(Number(targetMap[k])));
+    if (!hasAnySaved && keys.length > 0) {
+      let rem = 100;
+      keys.forEach((k, idx) => {
+        if (idx === keys.length - 1) {
+          targetMap[k] = Math.max(0, rem);
+        } else {
+          const pct = base > 0 ? Math.round(((actualMap[k] || 0) / base) * 100) : Math.floor(100 / keys.length);
+          targetMap[k] = Math.min(rem, Math.max(0, pct));
+          rem -= targetMap[k];
+        }
+      });
+      cfg.strategyTargets = targetMap;
+      saveXrayRebalanceConfig(cfg);
+    }
+  }
+
+  let targetSum = 0;
+  const rows = keys.map((k) => {
+    const actualVal = Math.max(0, actualMap[k] || 0);
+    const actualPct = base > 0 ? (actualVal / base) * 100 : 0;
+    const rawTarget = Number(targetMap[k]);
+    const targetPct = Number.isFinite(rawTarget) ? Math.max(0, rawTarget) : 0;
+    targetSum += targetPct;
+    const devPct = actualPct - targetPct;
+    const targetVal = base * (targetPct / 100);
+    const adjustTwd = targetVal - actualVal; // >0 需加碼, <0 需減碼
+    return { key: k, actualVal, actualPct, targetPct, devPct, targetVal, adjustTwd };
+  });
+
+  // 不賣出既有持股的新資金投入分配演算法
+  const newCash = Math.max(0, Number(cfg.newCashInput) || 0);
+  const newTotal = base + newCash;
+  const needs = rows.map((r) => Math.max(0, newTotal * (r.targetPct / 100) - r.actualVal));
+  const sumNeed = needs.reduce((s, v) => s + v, 0);
+
+  const allocations = rows.map((r, idx) => {
+    let alloc = 0;
+    if (newCash > 0) {
+      if (sumNeed > 0) {
+        alloc = newCash * (needs[idx] / sumNeed);
+      } else if (targetSum > 0) {
+        alloc = newCash * (r.targetPct / targetSum);
+      }
+    }
+    const postVal = r.actualVal + alloc;
+    const postPct = newTotal > 0 ? (postVal / newTotal) * 100 : 0;
+    return {
+      key: r.key,
+      allocTwd: Math.round(alloc),
+      shareOfNewCashPct: newCash > 0 ? (alloc / newCash) * 100 : 0,
+      postPct,
+      targetPct: r.targetPct,
+    };
+  });
+
+  return { mode, base, targetSum: roundTo(targetSum, 1), rows, newCash, allocations };
+}
+
+function buildXrayRebalDynamicParts(xray, cfg) {
+  const rb = getRebalanceRowsAndTargets(xray, cfg);
+  const sumDiff = roundTo(rb.targetSum - 100, 1);
+  const isSumOk = Math.abs(sumDiff) < 0.05;
+
+  const sumStatusHtml = isSumOk
+    ? `<span class="xray-sum-status is-ok num">✅ 目標總和 ${rb.targetSum.toFixed(0)}%</span>`
+    : `<span class="xray-sum-status is-err num">⚠️ 目標總和 ${rb.targetSum.toFixed(1)}%（${sumDiff > 0 ? '+' : ''}${sumDiff.toFixed(1)}%）</span>
+       <button type="button" class="btn btn-secondary btn-xs" data-xray-rebal-normalize="1">自動補齊 100%</button>`;
+
+  const newCashRowsHtml = rb.newCash <= 0
+    ? '<div class="empty-state" style="padding:12px;">請輸入準備新投入的金額（NT$），系統將試算「免賣股」最佳分配。</div>'
+    : rb.allocations
+        .slice()
+        .sort((a, b) => b.allocTwd - a.allocTwd)
+        .map((a) => `
+          <div class="xray-newcash-row">
+            <div>
+              <strong>${escapeHtml(a.key)}</strong>
+              <span class="text-muted num" style="margin-left:6px;">投入後 ${a.postPct.toFixed(1)}%（目標 ${a.targetPct.toFixed(0)}%）</span>
+            </div>
+            <div class="num" style="text-align:right;">
+              ${a.allocTwd > 0
+                ? `<strong class="xray-action-under">+${mMoney(formatCurrencyTwd(a.allocTwd))}</strong> <span class="text-muted">(${a.shareOfNewCashPct.toFixed(1)}%)</span>`
+                : '<span class="text-muted">暫緩投入 (0%)</span>'}
+            </div>
+          </div>
+        `).join('');
+
+  return { rb, sumStatusHtml, newCashRowsHtml, isSumOk };
+}
+
+function renderXrayRebalanceCard(xray) {
+  const el = document.getElementById('xray-card-rebalance');
+  if (!el) return;
+
+  const cfg = loadXrayRebalanceConfig();
+  state.xray.rebalanceMode = cfg.mode;
+  state.xray.rebalanceNewCash = cfg.newCashInput;
+  const { rb, sumStatusHtml, newCashRowsHtml } = buildXrayRebalDynamicParts(xray, cfg);
+
+  el.innerHTML = `
+    <div class="card-header-row">
+      <div>
+        <h2 class="card-title">⚖️ 卡片 D：目標配置 vs. 實際配置「再平衡試算表」</h2>
+        <p class="card-subtitle">自訂理想權重（本機儲存），即時算出偏離與「不賣股」新資金投入分配</p>
+      </div>
+      <span class="xray-fx-pill num">基準總額 ${mMoney(formatCompactTwd(rb.base))}</span>
+    </div>
+
+    <div class="xray-rebal-toolbar">
+      <div class="segmented-row" role="tablist" aria-label="再平衡分類模式">
+        <button type="button" class="seg-btn ${rb.mode === 'asset' ? 'active' : ''}" data-xray-rebal-mode="asset">市場／資產類</button>
+        <button type="button" class="seg-btn ${rb.mode === 'strategy' ? 'active' : ''}" data-xray-rebal-mode="strategy">自訂策略類別</button>
+      </div>
+      <div id="xray-rebal-sum-wrap" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        ${sumStatusHtml}
+      </div>
+    </div>
+
+    <div class="xray-rebal-table-wrap">
+      <table class="xray-rebal-table">
+        <thead>
+          <tr>
+            <th>類別</th>
+            <th>目標 %</th>
+            <th>目前實際 %</th>
+            <th>偏離 (+/-%)</th>
+            <th>建議調整金額 (NT$)</th>
+          </tr>
+        </thead>
+        <tbody id="xray-rebal-tbody">
+          ${rb.rows.map((r) => {
+            const isOver = r.adjustTwd < -100;
+            const isUnder = r.adjustTwd > 100;
+            const actionCls = isOver ? 'xray-action-over' : isUnder ? 'xray-action-under' : 'text-muted';
+            const actionText = isOver
+              ? `減碼/暫緩投入 ${mMoney(formatSignedCurrencyTwd(r.adjustTwd))}`
+              : isUnder
+                ? `加碼/優先補齊 ${mMoney(formatSignedCurrencyTwd(r.adjustTwd))}`
+                : '已達平衡';
+            return `
+              <tr data-xray-rebal-row="${escapeHtml(r.key)}">
+                <td><strong>${escapeHtml(r.key)}</strong><div class="text-muted num" style="font-size:10.5px;">${mMoney(formatCompactTwd(r.actualVal))}</div></td>
+                <td><span class="xray-target-cell-wrap"><input type="number" min="0" max="100" step="1" class="xray-target-input num" data-xray-target-key="${escapeHtml(r.key)}" value="${r.targetPct}" aria-label="${escapeHtml(r.key)}目標比例" /><span>%</span></span></td>
+                <td class="num">${r.actualPct.toFixed(1)}%</td>
+                <td class="num ${r.devPct > 0.5 ? 'xray-action-over' : r.devPct < -0.5 ? 'xray-action-under' : 'text-muted'}" data-xray-cell="dev">${formatSignedPct(r.devPct)}</td>
+                <td class="num ${actionCls}" data-xray-cell="adj">${actionText}</td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="xray-newcash-box">
+      <div class="xray-newcash-head">
+        <div>
+          <strong style="font-size:13px;">💵 新資金投入分配試算（不賣出既有持股）</strong>
+          <div class="text-muted" style="font-size:11px;">優先將新資金導向低配類別，免交易稅費拉近目標比例</div>
+        </div>
+      </div>
+      <div class="xray-newcash-input-row">
+        <label for="xray-newcash-input" style="font-size:12px;font-weight:700;color:var(--text-secondary);">預計新投入 (NT$)</label>
+        <input id="xray-newcash-input" type="number" min="0" step="1000" class="input-control input-control-sm num" value="${rb.newCash}" placeholder="例如：50000" />
+        <button type="button" class="pill-btn pill-btn-xs" data-xray-newcash-preset="10000">+1萬</button>
+        <button type="button" class="pill-btn pill-btn-xs" data-xray-newcash-preset="30000">+3萬</button>
+        <button type="button" class="pill-btn pill-btn-xs" data-xray-newcash-preset="50000">+5萬</button>
+        <button type="button" class="pill-btn pill-btn-xs" data-xray-newcash-preset="100000">+10萬</button>
+      </div>
+      <div id="xray-newcash-results" class="xray-newcash-result-list">
+        ${newCashRowsHtml}
+      </div>
+    </div>
+  `;
+}
+
+function updateXrayRebalanceInPlace() {
+  const xray = computePortfolioXrayData();
+  const cfg = loadXrayRebalanceConfig();
+  const { rb, sumStatusHtml, newCashRowsHtml } = buildXrayRebalDynamicParts(xray, cfg);
+
+  const sumWrap = document.getElementById('xray-rebal-sum-wrap');
+  if (sumWrap) sumWrap.innerHTML = sumStatusHtml;
+
+  rb.rows.forEach((r) => {
+    const tr = document.querySelector(`[data-xray-rebal-row="${CSS.escape(r.key)}"]`);
+    if (!tr) return;
+    const devCell = tr.querySelector('[data-xray-cell="dev"]');
+    const adjCell = tr.querySelector('[data-xray-cell="adj"]');
+    if (devCell) {
+      devCell.className = `num ${r.devPct > 0.5 ? 'xray-action-over' : r.devPct < -0.5 ? 'xray-action-under' : 'text-muted'}`;
+      devCell.textContent = formatSignedPct(r.devPct);
+    }
+    if (adjCell) {
+      const isOver = r.adjustTwd < -100;
+      const isUnder = r.adjustTwd > 100;
+      adjCell.className = `num ${isOver ? 'xray-action-over' : isUnder ? 'xray-action-under' : 'text-muted'}`;
+      adjCell.textContent = isOver
+        ? `減碼/暫緩投入 ${mMoney(formatSignedCurrencyTwd(r.adjustTwd))}`
+        : isUnder
+          ? `加碼/優先補齊 ${mMoney(formatSignedCurrencyTwd(r.adjustTwd))}`
+          : '已達平衡';
+    }
+  });
+
+  const newCashBox = document.getElementById('xray-newcash-results');
+  if (newCashBox) newCashBox.innerHTML = newCashRowsHtml;
+}
+
+function buildXrayAiPromptPayload(xray, privacyOnlyPct = true) {
+  const cfg = loadXrayRebalanceConfig();
+  const rb = getRebalanceRowsAndTargets(xray, cfg);
+  const stress20 = xray.computeStress(20);
+  const stress30 = xray.computeStress(30);
+
+  const fmtAmt = (twd) => (privacyOnlyPct ? '' : `｜${formatCurrencyTwd(twd)}`);
+
+  const lines = [
+    '你是一位精通台美股資產配置、ETF 與風險控管的資深投資顧問（CFP）。',
+    '請根據以下我的投資組合 X-Ray 結構數據，提供專業、直接且可執行的深度配置健檢報告（繁體中文）：',
+    '',
+    '【1. 組合總覽與槓桿】',
+    `- 匯率基準：USD/TWD ${xray.usdTwd.toFixed(2)}`,
+    `- 持股檔數（跨券商合併）：${xray.uniqueTickersCount} 檔（共 ${xray.holdingsCount} 筆部位）`,
+    `- 槓桿倍數：${(xray.metrics.leverageRatio || 0).toFixed(2)}x`,
+    ...(privacyOnlyPct
+      ? []
+      : [
+          `- 投資部位淨值：${formatCurrencyTwd(xray.investNavTwd)}`,
+          `- 總持倉曝險市值：${formatCurrencyTwd(xray.totalExposureTwd)}`,
+          `- 投資可用現金：${formatCurrencyTwd(xray.rawInvestCashTwd)}（銀行活存：${formatCurrencyTwd(xray.bankCashTwd)}）`,
+        ]),
+    ...(xray.overallPledgeRatio !== null
+      ? [`- 質押借款整戶預估擔保維持率：${xray.overallPledgeRatio.toFixed(1)}%${privacyOnlyPct ? '' : `（借款 ${formatCurrencyTwd(xray.totalPledgeLoanTwd)}）`}`]
+      : ['- 質押借款：無']),
+    '',
+    '【2. 五大健康度診斷】',
+    ...xray.healthChecks.map((h) => `- ${h.name}：${h.valueText}（${h.badge}｜${h.subText}）`),
+    '',
+    '【3. 市場與幣別結構】',
+    ...xray.marketItems.map((x) => `- ${x.name}：佔總部位 ${x.pctOfGroup.toFixed(1)}%（佔投資淨值 ${x.pctOfNav.toFixed(1)}%${fmtAmt(x.valueTwd)}）`),
+    ...xray.ccyItems.map((x) => `- ${x.name}：${x.pctOfGroup.toFixed(1)}%${fmtAmt(x.valueTwd)}`),
+    '',
+    '【4. 跨券商合併前 12 大標的】',
+    ...xray.consolidatedTickers.slice(0, 12).map((t, i) =>
+      `${i + 1}. ${t.symbol} ${t.name} [${t.isBroadEtf ? '大盤ETF' : t.isDeriv ? '衍生品' : '個股'}｜${t.category}]：佔總持倉 ${t.pctOfHoldings.toFixed(1)}%｜佔淨值 ${t.pctOfNav.toFixed(1)}%｜報酬 ${formatSignedPct(t.pnlPct)}${fmtAmt(t.marketValueTwd)}`
+    ),
+    '',
+    '【5. 產業與類別分佈】',
+    ...xray.sectorItems.map((x) => `- ${x.name}（${x.symbolCount} 檔）：佔總持倉 ${x.pctOfHoldings.toFixed(1)}%${fmtAmt(x.valueTwd)}`),
+    '',
+    '【6. 策略分佈】',
+    ...xray.strategyItems.map((x) => `- ${x.name}（${x.count} 筆）：佔總持倉 ${x.pctOfHoldings.toFixed(1)}%｜平均未實現報酬 ${formatSignedPct(x.avgReturnPct)}${fmtAmt(x.valueTwd)}`),
+    '',
+    '【7. 股災壓力測試摘要】',
+    `- 持倉同跌 -20%：實際淨值跌幅 ${formatSignedPct(stress20.actualNavDropPct)}，新槓桿 ${Number.isFinite(stress20.simLeverage) ? `${stress20.simLeverage.toFixed(2)}x` : '爆倉'}${stress20.simPledgeRatio !== null ? `，質押維持率 ${stress20.simPledgeRatio.toFixed(1)}%` : ''}`,
+    `- 持倉同跌 -30%：實際淨值跌幅 ${formatSignedPct(stress30.actualNavDropPct)}，新槓桿 ${Number.isFinite(stress30.simLeverage) ? `${stress30.simLeverage.toFixed(2)}x` : '爆倉'}${stress30.simPledgeRatio !== null ? `，質押維持率 ${stress30.simPledgeRatio.toFixed(1)}%` : ''}`,
+    '',
+    `【8. 目標配置偏離（模式：${rb.mode === 'asset' ? '市場／資產類' : '自訂策略'}）】`,
+    ...rb.rows.map((r) => `- ${r.key}：目標 ${r.targetPct}% vs. 實際 ${r.actualPct.toFixed(1)}%（偏離 ${formatSignedPct(r.devPct)}）`),
+    '',
+    '請針對以上資料，提供包含以下 4 個面向的深度分析：',
+    '1. 整體配置評分（0~100分）與投資風格定位',
+    '2. 3 個最明顯的結構優勢',
+    '3. 3 個潛在風險盲點（特別檢視台美科技／半導體重疊、匯率曝險、單一市場與槓桿／質押維持率風險）',
+    '4. 具體可執行的再平衡與資金調整建議（短中期優先順序）',
+  ];
+
+  return lines.join('\n');
+}
+
+function redactMoneyIfPrivacy(text) {
+  const s = String(text || '');
+  if (!state.privacyMode) return s;
+  return s.replace(/(?:NT\$|US\$|\$)\s*[+-]?[\d,]+(?:\.\d+)?(?:萬|億)?/gi, '****');
+}
+
+async function runXrayGeminiCheckup() {
+  const apiKey = getGeminiApiKey();
+  const model = getGeminiModel();
+  if (!apiKey) {
+    state.xray.aiError = '尚未設定 Gemini API Key，請先點擊右上角「設定」填入 Key，或改用右側「📋 複製結構化數據（免 API 模式）」。';
+    renderXrayAiCard(computePortfolioXrayData());
+    return;
+  }
+
+  const xray = computePortfolioXrayData();
+  const privacyOnlyPct = Boolean(state.xray.aiPrivacyOnlyPct);
+  const dataPrompt = buildXrayAiPromptPayload(xray, privacyOnlyPct);
+
+  const jsonInstruction = [
+    dataPrompt,
+    '',
+    '請嚴格回傳 JSON 物件（不要加入任何 Markdown 程式碼框），欄位格式如下：',
+    '{',
+    '  "score": 80,',
+    '  "profileTitle": "一句話投資風格定位（例如：積極成長型・科技偏重）",',
+    '  "summary": "2~3 句整體配置總評",',
+    '  "strengths": [',
+    '    { "title": "優勢標題", "detail": "具體數據與說明" }',
+    '  ],',
+    '  "blindSpots": [',
+    '    { "title": "風險盲點標題", "severity": "high | medium | low", "detail": "具體風險分析（含台美科技重疊、匯率、槓桿等）" }',
+    '  ],',
+    '  "actionPlan": [',
+    '    { "step": "執行建議標題", "detail": "具體步驟與優先順序" }',
+    '  ]',
+    '}',
+    '其中 strengths 需 3 項、blindSpots 需 3 項、actionPlan 需 3~4 項。',
+  ].join('\n');
+
+  state.xray.aiLoading = true;
+  state.xray.aiError = '';
+  renderXrayAiCard(xray);
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 45000) : null;
+
+  try {
+    const cleanKey = cleanAndValidateGeminiApiKey(apiKey);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+    let resp;
+    try {
+      resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller ? controller.signal : undefined,
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: jsonInstruction }] }],
+          generationConfig: {
+            temperature: 0.25,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+    } catch (fetchErr) {
+      throw diagnoseGeminiFetchError(fetchErr, model);
+    }
+
+    const rawBody = await resp.text();
+    const json = safeJsonParse(rawBody, null);
+    if (!resp.ok) {
+      const apiMsg = (json && json.error && json.error.message) || rawBody.slice(0, 160) || `HTTP ${resp.status}`;
+      throw new Error(`HTTP ${resp.status}：${apiMsg}`);
+    }
+
+    const candidateText = json
+      && json.candidates
+      && json.candidates[0]
+      && json.candidates[0].content
+      && Array.isArray(json.candidates[0].content.parts)
+      ? json.candidates[0].content.parts.map((p) => p.text || '').join('\n')
+      : '';
+
+    if (!candidateText.trim()) {
+      throw new Error('Gemini 未回傳有效報告內容，請稍後重試或切換模型');
+    }
+
+    const cleanedText = candidateText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const parsed = safeJsonParse(cleanedText, null);
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('AI 回傳格式無法解析為結構化 JSON，請再試一次');
+    }
+
+    const reportObj = {
+      generatedAt: formatDateTimeNow(),
+      model,
+      privacyOnlyPct,
+      report: {
+        score: Math.min(100, Math.max(0, Math.round(Number(parsed.score) || 75))),
+        profileTitle: String(parsed.profileTitle || '多元配置型').trim(),
+        summary: String(parsed.summary || '').trim(),
+        strengths: Array.isArray(parsed.strengths) ? parsed.strengths.slice(0, 4) : [],
+        blindSpots: Array.isArray(parsed.blindSpots) ? parsed.blindSpots.slice(0, 4) : [],
+        actionPlan: Array.isArray(parsed.actionPlan) ? parsed.actionPlan.slice(0, 5) : [],
+      },
+    };
+    saveXrayAiReport(reportObj);
+    showToast('✨ AI 深度配置健檢報告已產生並暫存於本機', 'ok');
+  } catch (err) {
+    state.xray.aiError = err && err.message ? err.message : 'AI 分析失敗，請稍後重試';
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    state.xray.aiLoading = false;
+    renderXrayAiCard(computePortfolioXrayData());
+  }
+}
+
+async function copyXrayPromptToClipboard() {
+  const xray = computePortfolioXrayData();
+  const text = buildXrayAiPromptPayload(xray, Boolean(state.xray.aiPrivacyOnlyPct));
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    showToast(
+      state.xray.aiPrivacyOnlyPct
+        ? '📋 已複製配置健檢數據（僅含百分比與結構，未包含真實金額）'
+        : '📋 已複製完整配置健檢數據與提示詞，可直接貼到 AI 聊天室',
+      'ok'
+    );
+  } catch (err) {
+    showToast('複製失敗，可點選下方「預覽結構化數據」手動複製', 'warn');
+    state.xray.aiShowPromptPreview = true;
+    renderXrayAiCard(xray);
+  }
+}
+
+function renderXrayAiCard(xray) {
+  const el = document.getElementById('xray-card-ai');
+  if (!el) return;
+
+  const hasKey = Boolean(getGeminiApiKey());
+  const model = getGeminiModel();
+  const cached = loadXrayAiReport();
+  const privacyOnly = Boolean(state.xray.aiPrivacyOnlyPct);
+
+  let reportHtml = '';
+  if (cached && cached.report) {
+    const r = cached.report;
+    const sevMap = {
+      high: { cls: 'is-red', label: '高風險' },
+      medium: { cls: 'is-yellow', label: '中度留意' },
+      low: { cls: 'is-green', label: '低度提醒' },
+    };
+    reportHtml = `
+      <div class="xray-ai-report-card">
+        <div class="xray-ai-score-banner">
+          <div class="xray-ai-score-circle num">
+            <span class="xray-ai-score-num">${r.score}</span>
+            <span class="xray-ai-score-unit">/ 100</span>
+          </div>
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:14px;font-weight:800;color:var(--text-primary);">${escapeHtml(redactMoneyIfPrivacy(r.profileTitle))}</div>
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;line-height:1.5;">${escapeHtml(redactMoneyIfPrivacy(r.summary))}</div>
+          </div>
+        </div>
+
+        <div>
+          <div class="xray-ai-section-title">🟢 結構優勢</div>
+          <div class="xray-ai-list">
+            ${(r.strengths || []).map((s) => `
+              <div class="xray-ai-bullet">
+                <strong>${escapeHtml(redactMoneyIfPrivacy(s.title || ''))}</strong>：${escapeHtml(redactMoneyIfPrivacy(s.detail || ''))}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div>
+          <div class="xray-ai-section-title">⚠️ 潛在風險盲點</div>
+          <div class="xray-ai-list">
+            ${(r.blindSpots || []).map((b) => {
+              const sev = sevMap[String(b.severity || 'medium').toLowerCase()] || sevMap.medium;
+              return `
+                <div class="xray-ai-bullet">
+                  <span class="xray-light-badge ${sev.cls}" style="margin-right:6px;">${sev.label}</span>
+                  <strong>${escapeHtml(redactMoneyIfPrivacy(b.title || ''))}</strong>：${escapeHtml(redactMoneyIfPrivacy(b.detail || ''))}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div>
+          <div class="xray-ai-section-title">🎯 具體再平衡與執行建議</div>
+          <div class="xray-ai-list">
+            ${(r.actionPlan || []).map((a, idx) => `
+              <div class="xray-ai-bullet">
+                <strong>${idx + 1}. ${escapeHtml(redactMoneyIfPrivacy(a.step || ''))}</strong>：${escapeHtml(redactMoneyIfPrivacy(a.detail || ''))}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="xray-ai-footer">
+          <span>產生時間：${escapeHtml(cached.generatedAt || '')}｜模型：${escapeHtml(cached.model || model)}｜${cached.privacyOnlyPct ? '🔒 隱私百分比模式' : '完整金額模式'}</span>
+          <button type="button" class="btn btn-secondary btn-xs" data-xray-clear-ai="1">清除暫存報告</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const previewHtml = state.xray.aiShowPromptPreview
+    ? `<pre class="xray-prompt-preview">${escapeHtml(buildXrayAiPromptPayload(xray, privacyOnly))}</pre>`
+    : '';
+
+  el.innerHTML = `
+    <div class="card-header-row">
+      <div>
+        <h2 class="card-title">✨ 卡片 E：AI 深度配置健檢</h2>
+        <p class="card-subtitle">雙模式：串接設定頁 Gemini API（目前模型 ${escapeHtml(model)}）或一鍵複製結構化數據</p>
+      </div>
+      ${!hasKey ? '<button type="button" class="btn btn-secondary btn-xs" data-xray-open-settings="1">設定 API Key</button>' : ''}
+    </div>
+
+    <div class="xray-ai-privacy-box">
+      <label class="inline-checkbox-row" for="xray-ai-privacy-check">
+        <input id="xray-ai-privacy-check" type="checkbox" ${privacyOnly ? 'checked' : ''} />
+        <span><strong>僅傳送百分比與結構（隱藏真實資產金額）</strong> — 保護真實身家不外流</span>
+      </label>
+    </div>
+
+    ${state.xray.aiError ? `<div class="status-banner is-err" style="margin-bottom:10px;">❌ ${escapeHtml(state.xray.aiError)}</div>` : ''}
+
+    <div class="xray-ai-actions">
+      <button id="btn-xray-run-ai" type="button" class="btn btn-primary btn-sm" ${state.xray.aiLoading ? 'disabled' : ''}>
+        ${state.xray.aiLoading ? '⏳ AI 深度分析中...' : '✨ AI 產生配置健檢報告'}
+      </button>
+      <button id="btn-xray-copy-prompt" type="button" class="btn btn-secondary btn-sm">
+        📋 複製結構化數據（免 API 模式）
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm" data-xray-toggle-preview="1">
+        ${state.xray.aiShowPromptPreview ? '收合預覽' : '檢視送出內容'}
+      </button>
+    </div>
+
+    ${reportHtml || '<div class="empty-state" style="padding:16px;">點擊上方按鈕立即產生 AI 結構化配置健檢報告，或複製數據貼至任意 AI 討論。</div>'}
+    ${previewHtml}
+  `;
+}
+
+function renderPortfolioXrayView(allMetrics = null) {
+  const xray = computePortfolioXrayData(allMetrics);
+
+  const metaBar = document.getElementById('xray-meta-bar');
+  if (metaBar) {
+    metaBar.innerHTML = `
+      <div class="xray-meta-title-wrap">
+        <span class="xray-meta-title">📊 持股配置分析（Portfolio X-Ray）</span>
+        <span class="xray-meta-sub">跨券商合併 ${xray.uniqueTickersCount} 檔標的（${xray.holdingsCount} 筆部位）｜統一換算台幣權重</span>
+      </div>
+      <div class="xray-meta-badges">
+        <span class="xray-fx-pill num">💱 USD/TWD ${xray.usdTwd.toFixed(2)}</span>
+        <span class="xray-fx-pill num">曝險 ${mMoney(formatCompactTwd(xray.totalExposureTwd))}</span>
+        <span class="xray-fx-pill num">槓桿 ${(xray.metrics.leverageRatio || 0).toFixed(2)}x</span>
+        ${state.privacyMode ? '<span class="xray-fx-pill">👁️ 隱私遮罩已開啟（保留%）</span>' : ''}
+      </div>
+    `;
+  }
+
+  renderXrayHealthCard(xray);
+  renderXrayDistributionCard(xray);
+  renderXrayStressCard(xray);
+  renderXrayRebalanceCard(xray);
+  renderXrayAiCard(xray);
+}
+
+function openXrayCategoryModal(symbol) {
+  const sym = xrayNormSymbol(symbol);
+  const xray = computePortfolioXrayData();
+  const tk = xray.consolidatedTickers.find((t) => t.symbol === sym);
+  if (!tk) return;
+
+  document.getElementById('xray-cat-symbol').value = sym;
+  document.getElementById('xray-cat-target-banner').textContent =
+    `${tk.symbol} ${tk.name}｜目前分類：${tk.category}（自動辨識：${tk.autoCategory}）`;
+  const input = document.getElementById('xray-cat-input');
+  input.value = tk.category;
+  document.getElementById('xray-cat-broad-etf').checked = Boolean(tk.isBroadEtf);
+
+  const chipsEl = document.getElementById('xray-cat-preset-chips');
+  if (chipsEl) {
+    chipsEl.innerHTML = XRAY_CATEGORY_PRESETS.map((c) => `
+      <button type="button" class="xray-preset-chip ${tk.category === c ? 'active' : ''}" data-xray-preset-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>
+    `).join('');
+  }
+  openModal('modal-xray-category');
+}
+
+function bindPortfolioXrayEvents() {
+  const pane = document.getElementById('portfolio-xray-pane');
+  if (pane) {
+    pane.addEventListener('click', (e) => {
+      const healthBtn = e.target.closest('[data-xray-health-toggle]');
+      if (healthBtn) {
+        const k = healthBtn.dataset.xrayHealthToggle;
+        state.xray.expandedHealth[k] = !state.xray.expandedHealth[k];
+        renderXrayHealthCard(computePortfolioXrayData());
+        return;
+      }
+
+      const dimBtn = e.target.closest('[data-xray-dim]');
+      if (dimBtn) {
+        state.xray.activeDim = dimBtn.dataset.xrayDim;
+        renderXrayDistributionCard(computePortfolioXrayData());
+        return;
+      }
+
+      const etfToggleBtn = e.target.closest('[data-xray-toggle-broad-etf]');
+      if (etfToggleBtn) {
+        e.stopPropagation();
+        const sym = xrayNormSymbol(etfToggleBtn.dataset.xrayToggleBroadEtf);
+        const overrides = loadXrayBroadEtfOverrides();
+        const xray = computePortfolioXrayData();
+        const tk = xray.consolidatedTickers.find((t) => t.symbol === sym);
+        const nextVal = tk ? !tk.isBroadEtf : true;
+        overrides[sym] = nextVal;
+        saveXrayBroadEtfOverrides(overrides);
+        showToast(`已將 ${sym} 標記為「${nextVal ? '大盤／分散型 ETF' : '單一個股'}」`, 'ok');
+        renderPortfolioXrayView();
+        return;
+      }
+
+      const editCatBtn = e.target.closest('[data-xray-edit-cat]');
+      if (editCatBtn) {
+        e.stopPropagation();
+        openXrayCategoryModal(editCatBtn.dataset.xrayEditCat);
+        return;
+      }
+
+      const tickerRow = e.target.closest('[data-xray-toggle-ticker]');
+      if (tickerRow) {
+        const sym = tickerRow.dataset.xrayToggleTicker;
+        state.xray.expandedTickers[sym] = !state.xray.expandedTickers[sym];
+        renderXrayDistributionCard(computePortfolioXrayData());
+        return;
+      }
+
+      const stressPreset = e.target.closest('[data-xray-stress-preset]');
+      if (stressPreset) {
+        const drop = Number(stressPreset.dataset.xrayStressPreset) || 0;
+        const slider = document.getElementById('xray-stress-slider');
+        if (slider) slider.value = String(drop);
+        updateXrayStressReadoutOnly(drop);
+        return;
+      }
+
+      const rebalModeBtn = e.target.closest('[data-xray-rebal-mode]');
+      if (rebalModeBtn) {
+        const cfg = loadXrayRebalanceConfig();
+        cfg.mode = rebalModeBtn.dataset.xrayRebalMode === 'strategy' ? 'strategy' : 'asset';
+        saveXrayRebalanceConfig(cfg);
+        renderXrayRebalanceCard(computePortfolioXrayData());
+        return;
+      }
+
+      if (e.target.closest('[data-xray-rebal-normalize]')) {
+        const cfg = loadXrayRebalanceConfig();
+        const targetMap = cfg.mode === 'strategy' ? cfg.strategyTargets : cfg.assetTargets;
+        const keys = Object.keys(targetMap);
+        const total = keys.reduce((s, k) => s + Math.max(0, Number(targetMap[k]) || 0), 0);
+        if (keys.length > 0) {
+          let rem = 100;
+          keys.forEach((k, idx) => {
+            if (idx === keys.length - 1) {
+              targetMap[k] = Math.max(0, rem);
+            } else {
+              const v = total > 0 ? Math.round((Math.max(0, Number(targetMap[k]) || 0) / total) * 100) : Math.floor(100 / keys.length);
+              targetMap[k] = Math.min(rem, Math.max(0, v));
+              rem -= targetMap[k];
+            }
+          });
+          saveXrayRebalanceConfig(cfg);
+          renderXrayRebalanceCard(computePortfolioXrayData());
+          showToast('已自動正規化所有目標比例總和為 100%', 'ok');
+        }
+        return;
+      }
+
+      const newCashPreset = e.target.closest('[data-xray-newcash-preset]');
+      if (newCashPreset) {
+        const val = Number(newCashPreset.dataset.xrayNewcashPreset) || 0;
+        const cfg = loadXrayRebalanceConfig();
+        cfg.newCashInput = val;
+        saveXrayRebalanceConfig(cfg);
+        const inp = document.getElementById('xray-newcash-input');
+        if (inp) inp.value = String(val);
+        updateXrayRebalanceInPlace();
+        return;
+      }
+
+      if (e.target.closest('#btn-xray-run-ai')) {
+        runXrayGeminiCheckup();
+        return;
+      }
+
+      if (e.target.closest('#btn-xray-copy-prompt')) {
+        copyXrayPromptToClipboard();
+        return;
+      }
+
+      if (e.target.closest('[data-xray-toggle-preview]')) {
+        state.xray.aiShowPromptPreview = !state.xray.aiShowPromptPreview;
+        renderXrayAiCard(computePortfolioXrayData());
+        return;
+      }
+
+      if (e.target.closest('[data-xray-clear-ai]')) {
+        localStorage.removeItem(STORAGE_KEYS.XRAY_AI_REPORT);
+        state.xray.aiError = '';
+        renderXrayAiCard(computePortfolioXrayData());
+        showToast('已清除暫存的 AI 配置健檢報告', 'ok');
+        return;
+      }
+
+      if (e.target.closest('[data-xray-open-settings]')) {
+        openSettingsModal();
+      }
+    });
+
+    pane.addEventListener('input', (e) => {
+      if (e.target.id === 'xray-stress-slider') {
+        updateXrayStressReadoutOnly(Number(e.target.value) || 0);
+        return;
+      }
+      if (e.target.matches('[data-xray-target-key]')) {
+        const key = e.target.dataset.xrayTargetKey;
+        const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+        const cfg = loadXrayRebalanceConfig();
+        if (cfg.mode === 'strategy') cfg.strategyTargets[key] = val;
+        else cfg.assetTargets[key] = val;
+        saveXrayRebalanceConfig(cfg);
+        updateXrayRebalanceInPlace();
+        return;
+      }
+      if (e.target.id === 'xray-newcash-input') {
+        const val = Math.max(0, Number(e.target.value) || 0);
+        const cfg = loadXrayRebalanceConfig();
+        cfg.newCashInput = val;
+        saveXrayRebalanceConfig(cfg);
+        updateXrayRebalanceInPlace();
+      }
+    });
+
+    pane.addEventListener('change', (e) => {
+      if (e.target.id === 'xray-ai-privacy-check') {
+        state.xray.aiPrivacyOnlyPct = Boolean(e.target.checked);
+        localStorage.setItem(STORAGE_KEYS.XRAY_AI_PRIVACY_ONLY_PCT, state.xray.aiPrivacyOnlyPct ? '1' : '0');
+        if (state.xray.aiShowPromptPreview) {
+          renderXrayAiCard(computePortfolioXrayData());
+        }
+      }
+    });
+  }
+
+  // Modal 17：自訂分類與大盤 ETF 標記
+  const catModal = document.getElementById('modal-xray-category');
+  if (catModal) {
+    catModal.addEventListener('click', (e) => {
+      const presetBtn = e.target.closest('[data-xray-preset-cat]');
+      if (presetBtn) {
+        const val = presetBtn.dataset.xrayPresetCat;
+        const inp = document.getElementById('xray-cat-input');
+        if (inp) inp.value = val;
+        catModal.querySelectorAll('.xray-preset-chip').forEach((b) => {
+          b.classList.toggle('active', b.dataset.xrayPresetCat === val);
+        });
+        return;
+      }
+      if (e.target.closest('#btn-xray-cat-reset')) {
+        const sym = xrayNormSymbol(document.getElementById('xray-cat-symbol').value);
+        if (!sym) return;
+        const catOverrides = loadXrayCategoryOverrides();
+        delete catOverrides[sym];
+        saveXrayCategoryOverrides(catOverrides);
+        const etfOverrides = loadXrayBroadEtfOverrides();
+        delete etfOverrides[sym];
+        saveXrayBroadEtfOverrides(etfOverrides);
+        closeModal('modal-xray-category');
+        renderPortfolioXrayView();
+        showToast(`已恢復 ${sym} 的自動分類與屬性設定`, 'ok');
+      }
+    });
+  }
+
+  const catForm = document.getElementById('form-xray-category');
+  if (catForm) {
+    catForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const sym = xrayNormSymbol(document.getElementById('xray-cat-symbol').value);
+      const customCat = String(document.getElementById('xray-cat-input').value || '').trim();
+      const isBroad = Boolean(document.getElementById('xray-cat-broad-etf').checked);
+      if (!sym) return;
+
+      const catOverrides = loadXrayCategoryOverrides();
+      if (customCat) catOverrides[sym] = customCat;
+      else delete catOverrides[sym];
+      saveXrayCategoryOverrides(catOverrides);
+
+      const etfOverrides = loadXrayBroadEtfOverrides();
+      etfOverrides[sym] = isBroad;
+      saveXrayBroadEtfOverrides(etfOverrides);
+
+      closeModal('modal-xray-category');
+      renderPortfolioXrayView();
+      showToast(`已儲存 ${sym} 分類為「${customCat || '自動分類'}」`, 'ok');
+    });
+  }
+}
+
 // ============================ 啟動流程 & SW 註冊 ============================
 
 function registerServiceWorker() {
@@ -11241,6 +13493,7 @@ document.addEventListener('DOMContentLoaded', () => {
   applyTheme(state.uiTheme);
   bindEvents();
   bindScreenshotImportEvents();
+  bindPortfolioXrayEvents();
   updatePrivacyToggleUI();
   updateHeaderMeta();
   loadDashboardSWR(true);
