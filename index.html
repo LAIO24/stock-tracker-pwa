@@ -239,7 +239,7 @@
     <section id="view-strategy" class="tab-view" aria-label="策略檢查表與智慧單試算">
       <div class="strategy-top-switcher section-block">
         <div id="strategy-subtabs" class="segmented-row strategy-top-tabs" role="tablist" aria-label="策略檢視切換">
-          <button id="strat-subtab-holdings" type="button" class="seg-btn active" data-strategy-subtab="holdings" role="tab" aria-selected="true">策略與持股</button>
+          <button id="strat-subtab-list" type="button" class="seg-btn active" data-strategy-subtab="list" role="tab" aria-selected="true">策略與持股</button>
           <button id="strat-subtab-ma" type="button" class="seg-btn" data-strategy-subtab="ma" role="tab" aria-selected="false">
             📈 均線雷達與規則
             <span id="strategy-ma-tab-badge" class="tab-pill-badge hidden">0</span>
@@ -247,7 +247,7 @@
         </div>
       </div>
 
-      <div id="strategy-subpane-holdings">
+      <div id="strategy-subpane-list">
       <div id="strategy-filter-section" class="card section-block">
         <div class="card-header-row">
           <div>
@@ -255,7 +255,7 @@
             <p class="card-subtitle">點選策略篩選專屬持股與損益統計；支援自訂策略順序</p>
           </div>
           <div class="strategy-header-actions">
-            <button type="button" class="btn btn-secondary btn-sm" data-open-sort-modal="strategies">↕ 調整策略排序</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-strategy-sort" data-open-sort-modal="strategies">↕ 調整策略排序</button>
             <button type="button" class="btn btn-primary btn-sm" data-open-add-strategy="1">+ 新增策略</button>
           </div>
         </div>
@@ -414,7 +414,7 @@
               <p class="card-subtitle">所有參數皆可自訂，同步寫入 `4_策略與智慧單規則`</p>
             </div>
             <div class="strategy-header-actions">
-              <button type="button" class="btn btn-secondary btn-sm" data-open-sort-modal="strategies">↕ 調整排序</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="open-strategy-sort" data-open-sort-modal="strategies">↕ 調整排序</button>
               <button id="btn-add-strategy" type="button" class="btn btn-primary btn-sm">+ 新增策略</button>
             </div>
           </div>

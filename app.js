@@ -72,7 +72,7 @@ const state = {
   txBroker: 'ALL',
   cashflowAccountFilter: 'ALL',
   strategyPageFilter: localStorage.getItem('stp_strategy_page_filter_v1') || 'ALL',
-  strategySubTab: localStorage.getItem('stp_strategy_subtab_v1') === 'ma' ? 'ma' : 'holdings',
+  strategySubTab: localStorage.getItem('stp_strategy_subtab_v1') === 'ma' ? 'ma' : 'list',
   maFilter: 'ALL',
   maAlertBannerCollapsed: false,
   maHighlightSymbol: '',
@@ -4525,7 +4525,7 @@ function evaluateMaAlerts(holdings, maCache, maRules) {
     const lb = MA_LEVEL_META[b.level] ? MA_LEVEL_META[b.level].order : 9;
     if (la !== lb) return la - lb;
     if (a.isRead !== b.isRead) return a.isRead ? 1 : -1;
-    return a.symbol.localeCompare(b.symbol);
+    return String(a.symbol ?? '').localeCompare(String(b.symbol ?? ''));
   });
 
   return alerts;
@@ -4647,12 +4647,22 @@ function openMaAlertsModal() {
 }
 
 function setStrategySubTab(subTab) {
-  const next = subTab === 'ma' ? 'ma' : 'holdings';
-  state.strategySubTab = next;
   try {
-    localStorage.setItem(STORAGE_KEYS.STRATEGY_SUBTAB, next);
-  } catch (_) { /* ignore */ }
-  renderStrategyView();
+    const raw = String(subTab ?? '').trim().toLowerCase();
+    const next = raw === 'ma' ? 'ma' : 'list';
+    state.strategySubTab = next;
+    try {
+      localStorage.setItem(STORAGE_KEYS.STRATEGY_SUBTAB, next);
+    } catch (_) { /* ignore */ }
+    renderStrategyView();
+  } catch (err) {
+    console.error('[setStrategySubTab]', err);
+    if (typeof showToast === 'function') {
+      showToast(`切換策略子頁籤失敗：${err && err.message ? err.message : err}`, 'err');
+    } else if (typeof alert === 'function') {
+      alert(`切換策略子頁籤失敗：${err && err.message ? err.message : err}`);
+    }
+  }
 }
 
 function jumpToMaRadarSymbol(symbol) {
@@ -7750,50 +7760,61 @@ function renderStrategyFilterAndFocusPanel() {
 }
 
 function openSortOrderModal(target) {
-  const cleanTarget = target === 'strategies' ? 'strategies' : 'accounts';
-  const settingsModal = document.getElementById('modal-settings');
-  if (settingsModal && !settingsModal.classList.contains('hidden')) {
-    closeModal('modal-settings');
-  }
+  try {
+    const cleanTarget = String(target ?? '').trim().toLowerCase() === 'strategies' ? 'strategies' : 'accounts';
+    const settingsModal = document.getElementById('modal-settings');
+    if (settingsModal && !settingsModal.classList.contains('hidden')) {
+      closeModal('modal-settings');
+    }
 
-  let items = [];
-  if (cleanTarget === 'accounts') {
-    const funds = sortAccounts(state.dashboard.funds || []);
-    items = funds
-      .map((f) => {
-        const name = String(f.券商 ?? '').trim();
-        if (!name) return null;
-        const accType = String(f.帳戶類型 || '證券戶').trim();
-        const ccy = normalizeCurrency(f.幣別);
-        return { key: name, label: name, meta: `${accType} · ${ccy}` };
-      })
-      .filter(Boolean);
-  } else {
-    const strategies = sortStrategies(state.dashboard.strategies || []);
-    const typeLabelMap = { none: '無策略', dividend: '長線存股', grid: '存股網格', swing: '波段策略' };
-    items = strategies
-      .map((s) => {
-        const name = String(s.策略名稱 ?? '').trim();
-        const id = s.ID !== undefined && s.ID !== null ? String(s.ID).trim() : '';
-        const key = id || name;
-        if (!key) return null;
-        const sType = String(s.策略類型 ?? 'none').trim().toLowerCase();
-        return { key, label: name || '（未命名策略）', meta: typeLabelMap[sType] || sType };
-      })
-      .filter(Boolean);
-  }
+    let items = [];
+    if (cleanTarget === 'accounts') {
+      const funds = sortAccounts((state.dashboard && state.dashboard.funds) || []);
+      items = funds
+        .map((f) => {
+          if (!f || typeof f !== 'object') return null;
+          const name = String(f.券商 ?? '').trim();
+          if (!name) return null;
+          const accType = String(f.帳戶類型 ?? '證券戶').trim();
+          const ccy = normalizeCurrency(f.幣別);
+          return { key: name, label: name, meta: `${accType} · ${ccy}` };
+        })
+        .filter(Boolean);
+    } else {
+      const strategies = sortStrategies((state.dashboard && state.dashboard.strategies) || []);
+      const typeLabelMap = { none: '無策略', dividend: '長線存股', grid: '存股網格', swing: '波段策略' };
+      items = strategies
+        .map((s) => {
+          if (!s || typeof s !== 'object') return null;
+          const name = String(s.策略名稱 ?? '').trim();
+          const id = s.ID !== undefined && s.ID !== null ? String(s.ID).trim() : '';
+          const key = id || name;
+          if (!key) return null;
+          const sType = String(s.策略類型 ?? 'none').trim().toLowerCase();
+          return { key, label: name || '（未命名策略）', meta: typeLabelMap[sType] || sType };
+        })
+        .filter(Boolean);
+    }
 
-  state.sortModal = { target: cleanTarget, items, dragIndex: -1, touchDrag: null };
-  const titleEl = document.getElementById('modal-sort-order-title');
-  const subtitleEl = document.getElementById('sort-order-subtitle');
-  if (titleEl) titleEl.textContent = cleanTarget === 'accounts' ? '調整帳戶排序' : '調整策略排序';
-  if (subtitleEl) {
-    subtitleEl.textContent = cleanTarget === 'accounts'
-      ? '拖曳左側 ☰ 或點擊右側 ↑ ↓ 調整帳戶順序，儲存後同步套用至全站清單與下拉選單。'
-      : '拖曳左側 ☰ 或點擊右側 ↑ ↓ 調整策略順序，儲存後同步套用至策略檢視與所有策略下拉選單。';
+    state.sortModal = { target: cleanTarget, items, dragIndex: -1, touchDrag: null };
+    const titleEl = document.getElementById('modal-sort-order-title');
+    const subtitleEl = document.getElementById('sort-order-subtitle');
+    if (titleEl) titleEl.textContent = cleanTarget === 'accounts' ? '調整帳戶排序' : '調整策略排序';
+    if (subtitleEl) {
+      subtitleEl.textContent = cleanTarget === 'accounts'
+        ? '拖曳左側 ☰ 或點擊右側 ↑ ↓ 調整帳戶順序，儲存後同步套用至全站清單與下拉選單。'
+        : '拖曳左側 ☰ 或點擊右側 ↑ ↓ 調整策略順序，儲存後同步套用至策略檢視與所有策略下拉選單。';
+    }
+    renderSortOrderModalList();
+    openModal('modal-sort-order');
+  } catch (err) {
+    console.error('[openSortOrderModal]', err);
+    if (typeof showToast === 'function') {
+      showToast(`開啟排序視窗失敗：${err && err.message ? err.message : err}`, 'err');
+    } else if (typeof alert === 'function') {
+      alert(`開啟排序視窗失敗：${err && err.message ? err.message : err}`);
+    }
   }
-  renderSortOrderModalList();
-  openModal('modal-sort-order');
 }
 
 function renderSortOrderModalList() {
@@ -7905,21 +7926,28 @@ async function saveSortOrderModal() {
 }
 
 function renderStrategyView() {
-  const subTab = state.strategySubTab === 'ma' ? 'ma' : 'holdings';
-  const btnHold = document.getElementById('strat-subtab-holdings');
+  const subTab = state.strategySubTab === 'ma' ? 'ma' : 'list';
+  state.strategySubTab = subTab;
+  const btnList = document.getElementById('strat-subtab-list');
   const btnMa = document.getElementById('strat-subtab-ma');
-  const paneHold = document.getElementById('strategy-subpane-holdings');
+  const paneList = document.getElementById('strategy-subpane-list');
   const paneMa = document.getElementById('strategy-subpane-ma');
-  if (btnHold) {
-    btnHold.classList.toggle('active', subTab === 'holdings');
-    if (typeof btnHold.setAttribute === 'function') btnHold.setAttribute('aria-selected', subTab === 'holdings' ? 'true' : 'false');
+  if (btnList) {
+    btnList.classList.toggle('active', subTab === 'list');
+    if (typeof btnList.setAttribute === 'function') btnList.setAttribute('aria-selected', subTab === 'list' ? 'true' : 'false');
   }
   if (btnMa) {
     btnMa.classList.toggle('active', subTab === 'ma');
     if (typeof btnMa.setAttribute === 'function') btnMa.setAttribute('aria-selected', subTab === 'ma' ? 'true' : 'false');
   }
-  if (paneHold) paneHold.classList.toggle('hidden', subTab !== 'holdings');
-  if (paneMa) paneMa.classList.toggle('hidden', subTab !== 'ma');
+  if (paneList) {
+    paneList.classList.toggle('hidden', subTab !== 'list');
+    if (paneList.style) paneList.style.display = subTab === 'list' ? '' : 'none';
+  }
+  if (paneMa) {
+    paneMa.classList.toggle('hidden', subTab !== 'ma');
+    if (paneMa.style) paneMa.style.display = subTab === 'ma' ? '' : 'none';
+  }
 
   const strategies = sortStrategies(state.dashboard.strategies || []);
   const holdings = state.dashboard.holdings || [];
@@ -10968,12 +10996,6 @@ function bindEvents() {
 
     const editFund = e.target.closest('[data-edit-fund]');
     if (editFund) { openFundModal(editFund.dataset.editFund); return; }
-    const editHold = e.target.closest('[data-edit-holding]');
-    if (editHold) { openHoldingModal(editHold.dataset.editHolding); return; }
-    const recDiv = e.target.closest('[data-record-dividend]');
-    if (recDiv) { openDividendModal(recDiv.dataset.recordDividend); return; }
-    const sellHold = e.target.closest('[data-sell-holding]');
-    if (sellHold) { openSellModal(sellHold.dataset.sellHolding); return; }
     const incDivBtn = e.target.closest('[data-pnl-include-dividend]');
     if (incDivBtn) {
       setPnlIncludeDividend(incDivBtn.dataset.pnlIncludeDividend === '1');
@@ -10994,123 +11016,6 @@ function bindEvents() {
     if (delTx) { openDeleteTxModal(delTx.dataset.deleteTx); return; }
     const editCf = e.target.closest('[data-edit-cashflow]');
     if (editCf) { openCashflowModal(editCf.dataset.editCashflow); return; }
-    const jumpBtn = e.target.closest('[data-jump-strategy]');
-    if (jumpBtn) { jumpToStrategyWithHolding(jumpBtn.dataset.jumpStrategy); return; }
-
-    const openSortBtn = e.target.closest('[data-open-sort-modal]');
-    if (openSortBtn) {
-      openSortOrderModal(openSortBtn.dataset.openSortModal);
-      return;
-    }
-
-    const openAddStratBtn = e.target.closest('[data-open-add-strategy]');
-    if (openAddStratBtn) {
-      openStrategyModal('');
-      return;
-    }
-
-    const stratFilterBtn = e.target.closest('[data-strategy-filter]');
-    if (stratFilterBtn) {
-      setStrategyPageFilter(stratFilterBtn.dataset.strategyFilter);
-      return;
-    }
-
-    const addHoldingForStratBtn = e.target.closest('[data-add-holding-for-strategy]');
-    if (addHoldingForStratBtn) {
-      const defStrat = addHoldingForStratBtn.dataset.addHoldingForStrategy;
-      openHoldingModal('', { defaultStrategy: defStrat });
-      return;
-    }
-
-    // 模組一：自訂報酬區間查詢
-    const toggleCrBtn = e.target.closest('[data-toggle-custom-return]');
-    if (toggleCrBtn) {
-      state.customReturn.open = !state.customReturn.open;
-      saveCustomReturnPrefs();
-      renderDashboardView();
-      return;
-    }
-    const presetCrBtn = e.target.closest('[data-custom-return-preset]');
-    if (presetCrBtn) {
-      const presetKey = presetCrBtn.dataset.customReturnPreset;
-      const sortedNav = getSortedValidNavRows(state.dashboard.navHistory || []);
-      const minD = sortedNav.length > 0 ? sortedNav[0]._date : '';
-      const maxD = sortedNav.length > 0 ? sortedNav[sortedNav.length - 1]._date : '';
-      const nextDates = getPresetDatesForRange(presetKey, minD, maxD);
-      state.customReturn.preset = presetKey;
-      state.customReturn.open = true;
-      state.customReturn.startDate = nextDates.startDate;
-      state.customReturn.endDate = nextDates.endDate;
-      saveCustomReturnPrefs();
-      renderDashboardView();
-      return;
-    }
-
-    // 模組三：均線雷達、子頁籤與 APP 內提醒中心
-    const stratSubtabBtn = e.target.closest('[data-strategy-subtab]');
-    if (stratSubtabBtn) {
-      setStrategySubTab(stratSubtabBtn.dataset.strategySubtab);
-      return;
-    }
-    const openAlertsEl = e.target.closest('[data-open-ma-alerts]');
-    if (openAlertsEl) {
-      openMaAlertsModal();
-      return;
-    }
-    const dismissBannerBtn = e.target.closest('[data-dismiss-ma-banner]');
-    if (dismissBannerBtn) {
-      state.maAlertBannerCollapsed = true;
-      updateMaAlertIndicators();
-      return;
-    }
-    const markReadBtn = e.target.closest('[data-mark-ma-read]');
-    if (markReadBtn) {
-      markMaAlertRead(markReadBtn.dataset.markMaRead);
-      return;
-    }
-    const jumpMaBtn = e.target.closest('[data-jump-ma-symbol]');
-    if (jumpMaBtn) {
-      jumpToMaRadarSymbol(jumpMaBtn.dataset.jumpMaSymbol);
-      return;
-    }
-    const maFilterBtn = e.target.closest('[data-ma-filter]');
-    if (maFilterBtn) {
-      state.maFilter = maFilterBtn.dataset.maFilter;
-      state.maHighlightSymbol = '';
-      renderMaRadarAndRulesView();
-      return;
-    }
-    const refreshMaSymBtn = e.target.closest('[data-refresh-ma-symbol]');
-    if (refreshMaSymBtn) {
-      const sym = String(refreshMaSymBtn.dataset.refreshMaSymbol || '').trim();
-      if (sym) triggerRefreshMovingAverages([sym]);
-      return;
-    }
-    const addMaRuleSymBtn = e.target.closest('[data-add-ma-rule-symbol]');
-    if (addMaRuleSymBtn) {
-      openMaRuleModal('', { symbol: addMaRuleSymBtn.dataset.addMaRuleSymbol });
-      return;
-    }
-    const presetMaBtn = e.target.closest('[data-apply-ma-preset]');
-    if (presetMaBtn) {
-      applyMaRulePreset(presetMaBtn.dataset.applyMaPreset);
-      return;
-    }
-    const toggleMaRuleBtn = e.target.closest('[data-toggle-ma-rule]');
-    if (toggleMaRuleBtn) {
-      toggleMaRuleEnabled(toggleMaRuleBtn.dataset.toggleMaRule);
-      return;
-    }
-    const editMaRuleBtn = e.target.closest('[data-edit-ma-rule]');
-    if (editMaRuleBtn) {
-      openMaRuleModal(editMaRuleBtn.dataset.editMaRule);
-      return;
-    }
-    const delMaRuleBtn = e.target.closest('[data-delete-ma-rule]');
-    if (delMaRuleBtn) {
-      deleteMaRuleById(delMaRuleBtn.dataset.deleteMaRule);
-      return;
-    }
 
     const toggleViewBtn = e.target.closest('[data-toggle-holdings-view]');
     if (toggleViewBtn) {
@@ -11124,6 +11029,147 @@ function bindEvents() {
       const gKey = toggleGroupEl.dataset.toggleHoldingGroup;
       state.holdingGroupExpanded[gKey] = !state.holdingGroupExpanded[gKey];
       renderPortfolioView();
+    }
+  });
+
+  // 全域事件委派：策略子頁籤、帳戶/策略排序、跨頁持股操作、自訂報酬區間、均線雷達與提醒中心
+  document.addEventListener('click', (e) => {
+    const target = e && e.target && typeof e.target.closest === 'function' ? e.target : null;
+    if (!target) return;
+    try {
+      const stratSubtabBtn = target.closest('[data-strategy-subtab]');
+      if (stratSubtabBtn) {
+        setStrategySubTab(stratSubtabBtn.dataset.strategySubtab);
+        return;
+      }
+
+      const stratSortActionBtn = target.closest('[data-action="open-strategy-sort"]');
+      if (stratSortActionBtn) {
+        openSortOrderModal('strategies');
+        return;
+      }
+
+      const openSortBtn = target.closest('[data-open-sort-modal]');
+      if (openSortBtn) {
+        openSortOrderModal(openSortBtn.dataset.openSortModal);
+        return;
+      }
+
+      const openAddStratBtn = target.closest('[data-open-add-strategy]');
+      if (openAddStratBtn) {
+        openStrategyModal('');
+        return;
+      }
+
+      const stratFilterBtn = target.closest('[data-strategy-filter]');
+      if (stratFilterBtn) {
+        setStrategyPageFilter(stratFilterBtn.dataset.strategyFilter);
+        return;
+      }
+
+      const addHoldingForStratBtn = target.closest('[data-add-holding-for-strategy]');
+      if (addHoldingForStratBtn) {
+        openHoldingModal('', { defaultStrategy: addHoldingForStratBtn.dataset.addHoldingForStrategy });
+        return;
+      }
+
+      const editHold = target.closest('[data-edit-holding]');
+      if (editHold) { openHoldingModal(editHold.dataset.editHolding); return; }
+      const recDiv = target.closest('[data-record-dividend]');
+      if (recDiv) { openDividendModal(recDiv.dataset.recordDividend); return; }
+      const sellHold = target.closest('[data-sell-holding]');
+      if (sellHold) { openSellModal(sellHold.dataset.sellHolding); return; }
+      const jumpBtn = target.closest('[data-jump-strategy]');
+      if (jumpBtn) { jumpToStrategyWithHolding(jumpBtn.dataset.jumpStrategy); return; }
+
+      // 模組一：自訂報酬區間查詢
+      const toggleCrBtn = target.closest('[data-toggle-custom-return]');
+      if (toggleCrBtn) {
+        state.customReturn.open = !state.customReturn.open;
+        saveCustomReturnPrefs();
+        renderDashboardView();
+        return;
+      }
+      const presetCrBtn = target.closest('[data-custom-return-preset]');
+      if (presetCrBtn) {
+        const presetKey = presetCrBtn.dataset.customReturnPreset;
+        const sortedNav = getSortedValidNavRows(state.dashboard.navHistory || []);
+        const minD = sortedNav.length > 0 ? sortedNav[0]._date : '';
+        const maxD = sortedNav.length > 0 ? sortedNav[sortedNav.length - 1]._date : '';
+        const nextDates = getPresetDatesForRange(presetKey, minD, maxD);
+        state.customReturn.preset = presetKey;
+        state.customReturn.open = true;
+        state.customReturn.startDate = nextDates.startDate;
+        state.customReturn.endDate = nextDates.endDate;
+        saveCustomReturnPrefs();
+        renderDashboardView();
+        return;
+      }
+
+      // 模組三：均線雷達、規則與 APP 內提醒中心
+      const openAlertsEl = target.closest('[data-open-ma-alerts]');
+      if (openAlertsEl) {
+        openMaAlertsModal();
+        return;
+      }
+      const dismissBannerBtn = target.closest('[data-dismiss-ma-banner]');
+      if (dismissBannerBtn) {
+        state.maAlertBannerCollapsed = true;
+        updateMaAlertIndicators();
+        return;
+      }
+      const markReadBtn = target.closest('[data-mark-ma-read]');
+      if (markReadBtn) {
+        markMaAlertRead(markReadBtn.dataset.markMaRead);
+        return;
+      }
+      const jumpMaBtn = target.closest('[data-jump-ma-symbol]');
+      if (jumpMaBtn) {
+        jumpToMaRadarSymbol(jumpMaBtn.dataset.jumpMaSymbol);
+        return;
+      }
+      const maFilterBtn = target.closest('[data-ma-filter]');
+      if (maFilterBtn) {
+        state.maFilter = maFilterBtn.dataset.maFilter;
+        state.maHighlightSymbol = '';
+        renderMaRadarAndRulesView();
+        return;
+      }
+      const refreshMaSymBtn = target.closest('[data-refresh-ma-symbol]');
+      if (refreshMaSymBtn) {
+        const sym = String(refreshMaSymBtn.dataset.refreshMaSymbol || '').trim();
+        if (sym) triggerRefreshMovingAverages([sym]);
+        return;
+      }
+      const addMaRuleSymBtn = target.closest('[data-add-ma-rule-symbol]');
+      if (addMaRuleSymBtn) {
+        openMaRuleModal('', { symbol: addMaRuleSymBtn.dataset.addMaRuleSymbol });
+        return;
+      }
+      const presetMaBtn = target.closest('[data-apply-ma-preset]');
+      if (presetMaBtn) {
+        applyMaRulePreset(presetMaBtn.dataset.applyMaPreset);
+        return;
+      }
+      const toggleMaRuleBtn = target.closest('[data-toggle-ma-rule]');
+      if (toggleMaRuleBtn) {
+        toggleMaRuleEnabled(toggleMaRuleBtn.dataset.toggleMaRule);
+        return;
+      }
+      const editMaRuleBtn = target.closest('[data-edit-ma-rule]');
+      if (editMaRuleBtn) {
+        openMaRuleModal(editMaRuleBtn.dataset.editMaRule);
+        return;
+      }
+      const delMaRuleBtn = target.closest('[data-delete-ma-rule]');
+      if (delMaRuleBtn) {
+        deleteMaRuleById(delMaRuleBtn.dataset.deleteMaRule);
+      }
+    } catch (err) {
+      console.error('[global-click]', err);
+      const msg = `操作發生錯誤：${err && err.message ? err.message : err}`;
+      if (typeof showToast === 'function') showToast(msg, 'err');
+      else if (typeof alert === 'function') alert(msg);
     }
   });
 

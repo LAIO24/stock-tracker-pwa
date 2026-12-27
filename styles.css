@@ -368,6 +368,8 @@ textarea {
   align-items: center;
   gap: 9px;
   min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .brand-logo {
@@ -379,12 +381,16 @@ textarea {
 
 .brand-text {
   min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .brand-title-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .brand-title {
@@ -392,6 +398,8 @@ textarea {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.01em;
+  min-width: 0;
+  flex: 0 1 auto;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -425,12 +433,25 @@ textarea {
   font-size: 11px;
   color: var(--text-secondary);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#last-updated-text {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+#fx-rate-badge {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .meta-dot {
   opacity: 0.5;
+  flex: 0 0 auto;
 }
 
 .header-actions {
@@ -2339,20 +2360,40 @@ textarea.input-control {
 }
 
 @media (max-width: 420px) {
-  .brand-title {
-    font-size: 13.5px;
+  .top-header-inner {
+    padding: 0 8px;
+    gap: 6px;
   }
-  .header-actions {
+  .brand-area {
+    gap: 6px;
+  }
+  .brand-logo {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+  }
+  .brand-title {
+    font-size: 12.5px;
+  }
+  .mode-badge {
+    font-size: 9.5px;
+    padding: 1px 5px;
+  }
+  .brand-meta-row {
+    font-size: 10px;
     gap: 4px;
   }
+  .header-actions {
+    gap: 3px;
+  }
   .icon-btn {
-    height: 32px;
-    min-width: 32px;
-    padding: 0 7px;
+    height: 30px;
+    min-width: 28px;
+    padding: 0 5px;
   }
   #btn-quick-cashflow {
-    padding: 5px 8px;
-    font-size: 12px;
+    padding: 4px 6px;
+    font-size: 11px;
   }
 }
 
