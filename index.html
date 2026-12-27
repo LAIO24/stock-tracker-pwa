@@ -684,14 +684,18 @@
 
         <div class="form-grid-2">
           <div class="form-group autocomplete-wrap">
-            <label for="holding-symbol">代號 *（台股自動帶入）</label>
-            <input id="holding-symbol" type="text" class="input-control" required placeholder="2330 / NVDA / TXF" />
+            <label for="holding-symbol">代號 *（台/美股自動帶名）</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="holding-symbol" type="text" class="input-control" style="flex:1;min-width:0;" required placeholder="2330 / NVDA / VWRA.L / TXF" />
+              <button id="btn-lookup-us-symbol" type="button" class="btn btn-secondary btn-sm" style="flex-shrink:0;height:40px;padding:0 10px;" title="查詢美股／ETF 名稱" aria-label="查詢美股名稱">🔍</button>
+            </div>
             <div id="holding-symbol-suggest" class="autocomplete-list hidden"></div>
           </div>
           <div class="form-group autocomplete-wrap">
             <label for="holding-name">名稱 *（輸入關鍵字反查）</label>
-            <input id="holding-name" type="text" class="input-control" required placeholder="台積電 / 小台指" />
+            <input id="holding-name" type="text" class="input-control" required placeholder="台積電 / 小台指 / Vanguard S&P 500" />
             <div id="holding-name-suggest" class="autocomplete-list hidden"></div>
+            <div id="holding-us-lookup-hint" class="fee-formula-hint hidden" style="margin-top:4px;"></div>
           </div>
         </div>
 

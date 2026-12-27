@@ -116,6 +116,7 @@ const API_ENDPOINTS = {
   TPEX_STOCK_ALL: 'https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes',
   TPEX_COMPANY_INFO: 'https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O',
   YAHOO_CHART_BASE: 'https://query1.finance.yahoo.com/v8/finance/chart/',
+  YAHOO_SEARCH_BASE: 'https://query1.finance.yahoo.com/v1/finance/search',
   REMOTE_SUBSECTORS_URL: 'https://raw.githubusercontent.com/LAIO24/stock-tracker-pwa/main/data/tw-subsectors.json',
 };
 
@@ -136,6 +137,8 @@ const DASHBOARD_CACHE_PREFIX = 'STP_DASH_V5_';
 const DASHBOARD_CACHE_TTL_SEC = 300;
 const DASHBOARD_CACHE_CHUNK_SIZE = 80000;
 const DASHBOARD_CACHE_MAX_CHUNKS = 16;
+const LOOKUP_SYMBOL_CACHE_PREFIX = 'STP_SYM_V1_';
+const LOOKUP_SYMBOL_CACHE_TTL_SEC = 21600; // 6 小時
 
 // 證交所/櫃買中心產業代碼預設對應表（大分類 + 細項分類，作為關鍵字細分之基準與備援）
 const TW_INDUSTRY_MAP = {
@@ -2794,6 +2797,113 @@ function setCachedDashboardData_(dataObj) {
   }
 }
 
+/**
+ * 查詢美股（含倫敦掛牌 ETF 如 VWRA.L / CSPX.L）名稱、參考現價與幣別
+ * - 使用 CacheService.getScriptCache() 快取 6 小時
+ * - 優先呼叫 Yahoo Finance chart API，名稱缺失時備援呼叫 search API
+ */
+function handleLookupSymbol_(rawSymbol) {
+  const cleanSymbol = String(rawSymbol || '').trim().toUpperCase();
+  if (!cleanSymbol) {
+    return { ok: false, error: '請輸入要查詢的美股代號' };
+  }
+
+  const yahooSymbol = toYahooUsSymbol_(cleanSymbol);
+  if (!yahooSymbol) {
+    return { ok: false, error: '查無此美股代號' };
+  }
+
+  const cacheKey = LOOKUP_SYMBOL_CACHE_PREFIX + yahooSymbol;
+  let cache = null;
+  try {
+    cache = CacheService.getScriptCache();
+    const cachedRaw = cache.get(cacheKey);
+    if (cachedRaw) {
+      const cached = safeJsonParse_(cachedRaw, null);
+      if (cached && cached.ok && cached.name) {
+        return Object.assign({}, cached, { symbol: cleanSymbol, cached: true });
+      }
+    }
+  } catch (err) {
+    // 忽略快取讀取例外
+  }
+
+  const fetchOpts = {
+    method: 'get',
+    muteHttpExceptions: true,
+    validateHttpsCertificates: false,
+    headers: BROWSER_FETCH_HEADERS,
+  };
+
+  let name = '';
+  let price = null;
+  let currency = '';
+
+  // 1. 主查詢：Yahoo Finance chart API
+  try {
+    const chartUrl = `${API_ENDPOINTS.YAHOO_CHART_BASE}${encodeURIComponent(yahooSymbol)}?range=1d&interval=1d`;
+    const res = UrlFetchApp.fetch(chartUrl, fetchOpts);
+    if (res && res.getResponseCode() === 200) {
+      const json = safeJsonParse_(res.getContentText(), null);
+      const result = json && json.chart && Array.isArray(json.chart.result) && json.chart.result[0];
+      const meta = result && result.meta;
+      if (meta) {
+        name = String(meta.shortName || meta.longName || '').trim();
+        const rawPx = parseNumber_(meta.regularMarketPrice);
+        if (rawPx !== null && rawPx > 0) price = roundTo_(rawPx, 4);
+        currency = String(meta.currency || '').trim().toUpperCase();
+      }
+    }
+  } catch (err) {
+    Logger.log(`[WARN] lookupSymbol chart(${yahooSymbol}) 失敗：${err.message}`);
+  }
+
+  // 2. 備援查詢：Yahoo Finance search API（chart API 未回傳名稱時）
+  if (!name) {
+    try {
+      const searchUrl = `${API_ENDPOINTS.YAHOO_SEARCH_BASE}?q=${encodeURIComponent(yahooSymbol)}&quotesCount=1&newsCount=0`;
+      const sRes = UrlFetchApp.fetch(searchUrl, fetchOpts);
+      if (sRes && sRes.getResponseCode() === 200) {
+        const sJson = safeJsonParse_(sRes.getContentText(), null);
+        const firstQuote = sJson && Array.isArray(sJson.quotes) && sJson.quotes[0];
+        if (firstQuote) {
+          const qSym = String(firstQuote.symbol || '').trim().toUpperCase();
+          if (qSym === yahooSymbol || qSym === cleanSymbol) {
+            name = String(firstQuote.shortname || firstQuote.longname || '').trim();
+            if (!currency && firstQuote.currency) {
+              currency = String(firstQuote.currency).trim().toUpperCase();
+            }
+          }
+        }
+      }
+    } catch (err) {
+      Logger.log(`[WARN] lookupSymbol search(${yahooSymbol}) 失敗：${err.message}`);
+    }
+  }
+
+  if (!name) {
+    return { ok: false, error: '查無此美股代號' };
+  }
+
+  const payload = {
+    ok: true,
+    symbol: cleanSymbol,
+    name,
+    price,
+    currency: currency || 'USD',
+  };
+
+  if (cache) {
+    try {
+      cache.put(cacheKey, JSON.stringify(payload), LOOKUP_SYMBOL_CACHE_TTL_SEC);
+    } catch (err) {
+      // 忽略快取寫入例外
+    }
+  }
+
+  return payload;
+}
+
 function clearDashboardCache_() {
   try {
     const keys = [DASHBOARD_CACHE_PREFIX + 'META'];
@@ -2811,6 +2921,14 @@ function doGet(e) {
     const params = (e && e.parameter) || {};
     const action = String(params.action || 'getDashboard').trim();
     const callback = params.callback ? String(params.callback).trim() : '';
+
+    if (action === 'lookupSymbol') {
+      const lookupRes = handleLookupSymbol_(params.symbol || params.code || '');
+      return createJsonOutput_(Object.assign({
+        action: 'lookupSymbol',
+        timestamp: getNowDateTimeString_(),
+      }, lookupRes), callback);
+    }
 
     if (action === 'getDashboard') {
       return createJsonOutput_({

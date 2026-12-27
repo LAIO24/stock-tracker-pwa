@@ -35,6 +35,7 @@ const STORAGE_KEYS = {
   XRAY_AI_REPORT: 'stp_xray_ai_report_v1',
   XRAY_AI_PRIVACY_ONLY_PCT: 'stp_xray_ai_privacy_only_pct_v1',
   FESTIVE_THEME: 'stp_festive_theme_v1',
+  US_STOCK_NAME_CACHE: 'usStockNameCache',
 };
 
 const THEME_META = {
@@ -141,6 +142,10 @@ const state = {
   pnlIncludeFeeTax: localStorage.getItem(STORAGE_KEYS.PNL_INCLUDE_FEE_TAX) !== '0', // 預設含稅費
   dividendModalManual: { cashNet: false, stockShares: false },
   holdingFeeManual: false,
+  holdingNameManual: false,
+  holdingNameAutoValue: '',
+  usLookupTimer: null,
+  usLookupSeq: 0,
   sellFeeState: {
     manualFee: false,
     manualTax: false,
@@ -880,7 +885,16 @@ async function apiGet(action, options = {}) {
     let lastRawText = '';
     try {
       const sep = url.includes('?') ? '&' : '?';
-      const res = await fetch(`${url}${sep}action=${encodeURIComponent(action)}&_t=${Date.now()}`, {
+      let extraQuery = '';
+      if (options.query && typeof options.query === 'object') {
+        Object.keys(options.query).forEach((k) => {
+          const val = options.query[k];
+          if (val !== undefined && val !== null && val !== '') {
+            extraQuery += `&${encodeURIComponent(k)}=${encodeURIComponent(String(val))}`;
+          }
+        });
+      }
+      const res = await fetch(`${url}${sep}action=${encodeURIComponent(action)}${extraQuery}&_t=${Date.now()}`, {
         method: 'GET',
         cache: 'no-store',
         signal: controller.signal,
@@ -7042,7 +7056,15 @@ function openHoldingModal(holdingId = '') {
   const shortcutBar = document.getElementById('holding-screenshot-shortcut-bar');
   const buyRadio = document.getElementById('holding-funding-buy');
   const delBtn = document.getElementById('btn-delete-holding');
+  if (state.usLookupTimer) {
+    clearTimeout(state.usLookupTimer);
+    state.usLookupTimer = null;
+  }
+  state.usLookupSeq = (state.usLookupSeq || 0) + 1;
+  state.holdingNameAutoValue = '';
+  setHoldingUsLookupHint('');
   if (!holdingId) {
+    state.holdingNameManual = false;
     document.getElementById('modal-holding-title').textContent = '新增部位';
     document.getElementById('holding-id').value = '';
     document.getElementById('holding-row-index').value = '';
@@ -7083,6 +7105,7 @@ function openHoldingModal(holdingId = '') {
     document.getElementById('holding-market').value = isUSMarket(h.市場) ? 'US' : 'TW';
     document.getElementById('holding-symbol').value = h.代號 || '';
     document.getElementById('holding-name').value = h.名稱 || '';
+    state.holdingNameManual = Boolean((h.名稱 || '').trim());
     document.getElementById('holding-shares').value = h.股數 ?? '';
     document.getElementById('holding-cost').value = h.成本均價 ?? '';
     document.getElementById('holding-price').value = h.現價 ?? '';
@@ -7122,6 +7145,327 @@ function openHoldingModal(holdingId = '') {
   recalcHoldingBuyFee(!holdingId);
   updateHoldingFundingPreview();
   openModal('modal-holding');
+}
+
+const US_STOCK_BUILTIN_DICT = {
+  // 大盤 / 指數 / 股息 / 產業 ETF
+  VOO: 'Vanguard S&P 500 ETF',
+  VTI: 'Vanguard Total Stock Market ETF',
+  VT: 'Vanguard Total World Stock ETF',
+  VXUS: 'Vanguard Total International Stock ETF',
+  VEA: 'Vanguard FTSE Developed Markets ETF',
+  VWO: 'Vanguard FTSE Emerging Markets ETF',
+  SPY: 'SPDR S&P 500 ETF Trust',
+  SPLG: 'SPDR Portfolio S&P 500 ETF',
+  IVV: 'iShares Core S&P 500 ETF',
+  QQQ: 'Invesco QQQ Trust',
+  QQQM: 'Invesco NASDAQ 100 ETF',
+  DIA: 'SPDR Dow Jones Industrial Average ETF',
+  IWM: 'iShares Russell 2000 ETF',
+  SCHD: 'Schwab US Dividend Equity ETF',
+  VYM: 'Vanguard High Dividend Yield ETF',
+  VIG: 'Vanguard Dividend Appreciation ETF',
+  JEPI: 'JPMorgan Equity Premium Income ETF',
+  JEPQ: 'JPMorgan Nasdaq Equity Premium Income ETF',
+  VUG: 'Vanguard Growth ETF',
+  SCHG: 'Schwab U.S. Large-Cap Growth ETF',
+  SOXX: 'iShares Semiconductor ETF',
+  SMH: 'VanEck Semiconductor ETF',
+  XLK: 'Technology Select Sector SPDR Fund',
+  XLF: 'Financial Select Sector SPDR Fund',
+  XLV: 'Health Care Select Sector SPDR Fund',
+  XLE: 'Energy Select Sector SPDR Fund',
+  ARKK: 'ARK Innovation ETF',
+  TQQQ: 'ProShares UltraPro QQQ',
+  SSO: 'ProShares Ultra S&P500',
+  UPRO: 'ProShares UltraPro S&P500',
+  // 債券 / 現金等價 / 商品 ETF
+  SGOV: 'iShares 0-3 Month Treasury Bond ETF',
+  SHV: 'iShares Short Treasury Bond ETF',
+  BIL: 'SPDR Bloomberg 1-3 Month T-Bill ETF',
+  SHY: 'iShares 1-3 Year Treasury Bond ETF',
+  IEI: 'iShares 3-7 Year Treasury Bond ETF',
+  IEF: 'iShares 7-10 Year Treasury Bond ETF',
+  TLT: 'iShares 20+ Year Treasury Bond ETF',
+  EDV: 'Vanguard Extended Duration Treasury ETF',
+  BND: 'Vanguard Total Bond Market ETF',
+  BNDW: 'Vanguard Total World Bond ETF',
+  BNDX: 'Vanguard Total International Bond ETF',
+  AGG: 'iShares Core U.S. Aggregate Bond ETF',
+  LQD: 'iShares iBoxx $ Investment Grade Corporate Bond ETF',
+  HYG: 'iShares iBoxx $ High Yield Corporate Bond ETF',
+  TIP: 'iShares TIPS Bond ETF',
+  GLD: 'SPDR Gold Shares',
+  IAU: 'iShares Gold Trust',
+  // 倫敦掛牌愛爾蘭註冊 ETF
+  'VWRA.L': 'Vanguard FTSE All-World UCITS ETF (USD)',
+  'VWRD.L': 'Vanguard FTSE All-World UCITS ETF Dist',
+  'CSPX.L': 'iShares Core S&P 500 UCITS ETF',
+  'VUAA.L': 'Vanguard S&P 500 UCITS ETF (Acc)',
+  'IWDA.L': 'iShares Core MSCI World UCITS ETF',
+  'EIMI.L': 'iShares Core MSCI EM IMI UCITS ETF',
+  'AGGU.L': 'iShares Core Global Aggregate Bond UCITS ETF',
+  'DTLA.L': 'iShares $ Treasury Bond 20+yr UCITS ETF',
+  'IB01.L': 'iShares $ Treasury Bond 0-1yr UCITS ETF',
+  // 常見美股個股
+  AAPL: 'Apple Inc.',
+  MSFT: 'Microsoft Corporation',
+  NVDA: 'NVIDIA Corporation',
+  GOOGL: 'Alphabet Inc. Class A',
+  GOOG: 'Alphabet Inc. Class C',
+  AMZN: 'Amazon.com, Inc.',
+  META: 'Meta Platforms, Inc.',
+  TSLA: 'Tesla, Inc.',
+  'BRK.B': 'Berkshire Hathaway Inc. Class B',
+  'BRK-B': 'Berkshire Hathaway Inc. Class B',
+  TSM: 'Taiwan Semiconductor Manufacturing (ADR)',
+  AVGO: 'Broadcom Inc.',
+  AMD: 'Advanced Micro Devices, Inc.',
+  NFLX: 'Netflix, Inc.',
+  COST: 'Costco Wholesale Corporation',
+  PLTR: 'Palantir Technologies Inc.',
+  ORCL: 'Oracle Corporation',
+  JPM: 'JPMorgan Chase & Co.',
+  BAC: 'Bank of America Corporation',
+  V: 'Visa Inc.',
+  MA: 'Mastercard Incorporated',
+  LLY: 'Eli Lilly and Company',
+  UNH: 'UnitedHealth Group Incorporated',
+  JNJ: 'Johnson & Johnson',
+  ABBV: 'AbbVie Inc.',
+  ASML: 'ASML Holding N.V.',
+  ARM: 'Arm Holdings plc',
+  INTC: 'Intel Corporation',
+  MU: 'Micron Technology, Inc.',
+  QCOM: 'QUALCOMM Incorporated',
+  CRM: 'Salesforce, Inc.',
+  ADBE: 'Adobe Inc.',
+  NOW: 'ServiceNow, Inc.',
+  INTU: 'Intuit Inc.',
+  IBM: 'International Business Machines Corp.',
+  KO: 'The Coca-Cola Company',
+  PEP: 'PepsiCo, Inc.',
+  DIS: 'The Walt Disney Company',
+  NKE: 'NIKE, Inc.',
+  MCD: "McDonald's Corporation",
+  WMT: 'Walmart Inc.',
+  PG: 'The Procter & Gamble Company',
+  XOM: 'Exxon Mobil Corporation',
+  CVX: 'Chevron Corporation',
+  COIN: 'Coinbase Global, Inc.',
+  MSTR: 'MicroStrategy Incorporated',
+  APP: 'AppLovin Corporation',
+  CRWD: 'CrowdStrike Holdings, Inc.',
+  PANW: 'Palo Alto Networks, Inc.',
+  SMCI: 'Super Micro Computer, Inc.',
+  MRVL: 'Marvell Technology, Inc.',
+  TXN: 'Texas Instruments Incorporated',
+  SOFI: 'SoFi Technologies, Inc.',
+  HOOD: 'Robinhood Markets, Inc.',
+};
+
+function getUsStockNameCache() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.US_STOCK_NAME_CACHE);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === 'object') ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveUsStockNameCacheEntry(symbol, info) {
+  const key = String(symbol || '').trim().toUpperCase();
+  if (!key || !info || !info.name) return;
+  try {
+    const cache = getUsStockNameCache();
+    cache[key] = {
+      name: String(info.name).trim(),
+      price: (toNum(info.price) !== null && toNum(info.price) > 0) ? roundTo(toNum(info.price), 4) : null,
+      currency: String(info.currency || 'USD').trim().toUpperCase(),
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(STORAGE_KEYS.US_STOCK_NAME_CACHE, JSON.stringify(cache));
+  } catch (_) {
+    // 忽略儲存空間配額例外
+  }
+}
+
+function lookupLocalUsStock(rawSymbol) {
+  const sym = String(rawSymbol || '').trim().toUpperCase();
+  if (!sym) return null;
+  const altKey = sym.includes('-') ? sym.replace(/-/g, '.') : (sym.includes('.') && !/\.(L|IL|DE|SW|AS|PA|TO|V|AX|HK|T|SI)$/i.test(sym) ? sym.replace(/\./g, '-') : sym);
+  const cache = getUsStockNameCache();
+  const cachedHit = cache[sym] || cache[altKey];
+  if (cachedHit && cachedHit.name) {
+    return {
+      ok: true,
+      symbol: sym,
+      name: cachedHit.name,
+      price: cachedHit.price ?? null,
+      currency: cachedHit.currency || 'USD',
+      source: 'cache',
+    };
+  }
+  const builtInName = US_STOCK_BUILTIN_DICT[sym] || US_STOCK_BUILTIN_DICT[altKey];
+  if (builtInName) {
+    return {
+      ok: true,
+      symbol: sym,
+      name: builtInName,
+      price: null,
+      currency: sym.endsWith('.L') ? 'USD' : 'USD',
+      source: 'builtin',
+    };
+  }
+  return null;
+}
+
+function shouldUseUsSymbolLookup(rawSymbol) {
+  const sym = String(rawSymbol || '').trim().toUpperCase();
+  if (!sym) return false;
+  const market = document.getElementById('holding-market')?.value || 'TW';
+  const broker = document.getElementById('holding-broker')?.value || '';
+  const tradeType = document.getElementById('holding-trade-type')?.value || '現股';
+  const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
+  if (market === 'US') return true;
+  if (getBrokerCurrency(broker) === 'USD') return true;
+  if (isDeriv) return false;
+  return /^[A-Z][A-Z0-9.\-]{0,11}$/.test(sym);
+}
+
+function setHoldingUsLookupHint(text = '', tone = '') {
+  const el = document.getElementById('holding-us-lookup-hint');
+  if (!el) return;
+  if (!text) {
+    el.textContent = '';
+    el.className = 'fee-formula-hint hidden';
+    return;
+  }
+  const colorStyle = tone === 'ok'
+    ? 'var(--text-up, #10b981)'
+    : tone === 'warn'
+      ? 'var(--text-warn, #f59e0b)'
+      : 'var(--text-muted)';
+  el.textContent = text;
+  el.style.color = colorStyle;
+  el.classList.remove('hidden');
+}
+
+function applyUsLookupResult(info, opts = {}) {
+  if (!info || !info.name) return;
+  const nameEl = document.getElementById('holding-name');
+  if (nameEl) {
+    const curVal = nameEl.value.trim();
+    const canOverwrite = Boolean(
+      opts.forceOverwrite ||
+      !state.holdingNameManual ||
+      !curVal ||
+      (state.holdingNameAutoValue && curVal === state.holdingNameAutoValue)
+    );
+    if (canOverwrite) {
+      nameEl.value = info.name;
+      state.holdingNameAutoValue = info.name;
+      state.holdingNameManual = false;
+    }
+  }
+  const refPx = toNum(info.price);
+  if (refPx !== null && refPx > 0) {
+    const curSym = (info.currency && info.currency !== 'USD') ? `${info.currency} ` : 'US$ ';
+    setHoldingUsLookupHint(`Yahoo 參考價：${curSym}${formatPrice(refPx, 4)}（僅供提示，不覆蓋成交價）`, 'ok');
+  } else if (info.source === 'builtin' || info.source === 'cache') {
+    setHoldingUsLookupHint(`已自動帶入名稱（${info.source === 'cache' ? '本地快取' : '內建字典'}，可點 🔍 取得即時參考價）`, '');
+  } else {
+    setHoldingUsLookupHint(`已自動帶入名稱：${info.name}`, 'ok');
+  }
+}
+
+async function triggerUsSymbolLookup(opts = {}) {
+  const symEl = document.getElementById('holding-symbol');
+  if (!symEl) return null;
+  const rawVal = symEl.value.trim().toUpperCase();
+  if (!rawVal) {
+    setHoldingUsLookupHint('');
+    return null;
+  }
+  if (!shouldUseUsSymbolLookup(rawVal)) return null;
+
+  // 若輸入純英文字母且原值含小寫，統一轉大寫
+  if (symEl.value !== rawVal && /^[A-Za-z][A-Za-z0-9.\-]*$/.test(rawVal)) {
+    symEl.value = rawVal;
+  }
+
+  // 第一層：本地字典 / localStorage 快取（0ms 秒帶）
+  if (!opts.forceRemote) {
+    const localHit = lookupLocalUsStock(rawVal);
+    if (localHit) {
+      applyUsLookupResult(localHit, { forceOverwrite: opts.forceOverwrite });
+      return localHit;
+    }
+  }
+
+  // 展示模式若無 API URL，僅使用本地字典
+  if (isDemoMode() || !getApiUrl()) {
+    const localFallback = lookupLocalUsStock(rawVal);
+    if (localFallback) {
+      applyUsLookupResult(localFallback, { forceOverwrite: opts.forceOverwrite });
+      return localFallback;
+    }
+    setHoldingUsLookupHint('查無此代號（展示模式僅支援內建字典），請手動輸入名稱', 'warn');
+    return null;
+  }
+
+  // 第二層：即時呼叫 GAS lookupSymbol
+  const seq = (state.usLookupSeq || 0) + 1;
+  state.usLookupSeq = seq;
+  setHoldingUsLookupHint('🔍 正在查詢美股名稱...', '');
+
+  try {
+    const res = await apiGet('lookupSymbol', {
+      query: { symbol: rawVal },
+      timeoutMs: 12000,
+      retries: 0,
+    });
+    if (seq !== state.usLookupSeq) return null;
+    if (res && res.ok && res.name) {
+      saveUsStockNameCacheEntry(rawVal, res);
+      applyUsLookupResult(res, { forceOverwrite: opts.forceOverwrite });
+      return res;
+    }
+    setHoldingUsLookupHint('查無此代號，請確認拼字或手動輸入名稱', 'warn');
+    return null;
+  } catch (err) {
+    if (seq !== state.usLookupSeq) return null;
+    const msg = String((err && err.message) || '');
+    if (/查無此美股代號|查無/.test(msg)) {
+      setHoldingUsLookupHint('查無此代號，請確認拼字或手動輸入名稱', 'warn');
+    } else {
+      setHoldingUsLookupHint('暫時無法查詢代號名稱，請手動輸入名稱（不影響存檔）', 'warn');
+    }
+    return null;
+  }
+}
+
+function scheduleUsSymbolLookup(delayMs = 600) {
+  if (state.usLookupTimer) {
+    clearTimeout(state.usLookupTimer);
+    state.usLookupTimer = null;
+  }
+  const sym = (document.getElementById('holding-symbol')?.value || '').trim().toUpperCase();
+  if (!sym || !shouldUseUsSymbolLookup(sym)) {
+    setHoldingUsLookupHint('');
+    return;
+  }
+  // 命中本地快取／內建字典時 0ms 立即帶出，不必等待防抖或呼叫 GAS
+  const localHit = lookupLocalUsStock(sym);
+  if (localHit) {
+    applyUsLookupResult(localHit);
+    return;
+  }
+  state.usLookupTimer = setTimeout(() => {
+    state.usLookupTimer = null;
+    triggerUsSymbolLookup();
+  }, delayMs);
 }
 
 function renderStockAutocomplete(fieldType) {
@@ -8743,6 +9087,9 @@ function bindEvents() {
     syncHoldingCurrencyLinkage('broker');
     recalcHoldingBuyFee(false);
     updateHoldingFundingPreview();
+    if (shouldUseUsSymbolLookup(document.getElementById('holding-symbol').value)) {
+      scheduleUsSymbolLookup(200);
+    }
   });
   document.getElementById('holding-is-pledged').addEventListener('change', (e) => {
     toggleHoldingTradeFields();
@@ -8759,6 +9106,11 @@ function bindEvents() {
     syncHoldingCurrencyLinkage('market');
     recalcHoldingBuyFee(false);
     updateHoldingFundingPreview();
+    if (shouldUseUsSymbolLookup(document.getElementById('holding-symbol').value)) {
+      scheduleUsSymbolLookup(200);
+    } else {
+      setHoldingUsLookupHint('');
+    }
   });
   [
     'holding-shares',
@@ -8811,11 +9163,61 @@ function bindEvents() {
       updateHoldingFundingPreview();
     });
   }
-  document.getElementById('holding-symbol').addEventListener('input', () => {
+  const holdingSymbolEl = document.getElementById('holding-symbol');
+  holdingSymbolEl.addEventListener('input', () => {
+    const raw = holdingSymbolEl.value;
+    if (/^[a-zA-Z][a-zA-Z0-9.\-]*$/.test(raw.trim())) {
+      const upper = raw.toUpperCase();
+      if (holdingSymbolEl.value !== upper) {
+        const start = holdingSymbolEl.selectionStart;
+        const end = holdingSymbolEl.selectionEnd;
+        holdingSymbolEl.value = upper;
+        if (typeof start === 'number' && typeof end === 'number' && holdingSymbolEl.setSelectionRange) {
+          try { holdingSymbolEl.setSelectionRange(start, end); } catch (_) {}
+        }
+      }
+    }
     renderStockAutocomplete('symbol');
     recalcHoldingBuyFee(false);
+    scheduleUsSymbolLookup(600);
   });
-  document.getElementById('holding-name').addEventListener('input', () => renderStockAutocomplete('name'));
+  holdingSymbolEl.addEventListener('blur', () => {
+    if (state.usLookupTimer) {
+      clearTimeout(state.usLookupTimer);
+      state.usLookupTimer = null;
+    }
+    const sym = holdingSymbolEl.value.trim().toUpperCase();
+    if (sym && shouldUseUsSymbolLookup(sym)) {
+      const curName = (document.getElementById('holding-name')?.value || '').trim();
+      if (!curName || (!state.holdingNameManual && curName !== state.holdingNameAutoValue)) {
+        triggerUsSymbolLookup();
+      }
+    }
+  });
+  const btnLookupUs = document.getElementById('btn-lookup-us-symbol');
+  if (btnLookupUs) {
+    btnLookupUs.addEventListener('click', () => {
+      if (state.usLookupTimer) {
+        clearTimeout(state.usLookupTimer);
+        state.usLookupTimer = null;
+      }
+      const sym = holdingSymbolEl.value.trim().toUpperCase();
+      if (!sym) {
+        setHoldingUsLookupHint('請先輸入美股或 ETF 代號（如 VOO、NVDA、VWRA.L）', 'warn');
+        return;
+      }
+      if (!shouldUseUsSymbolLookup(sym)) {
+        setHoldingUsLookupHint('台股代號可直接輸入下拉選取；查詢按鈕適用於美股 / ETF', '');
+        return;
+      }
+      triggerUsSymbolLookup({ forceRemote: true, forceOverwrite: true });
+    });
+  }
+  document.getElementById('holding-name').addEventListener('input', (e) => {
+    const val = String((e.target && e.target.value) || '').trim();
+    state.holdingNameManual = Boolean(val && val !== state.holdingNameAutoValue);
+    renderStockAutocomplete('name');
+  });
 
   document.getElementById('modal-holding').addEventListener('click', (e) => {
     const pick = e.target.closest('[data-pick-stock]');
