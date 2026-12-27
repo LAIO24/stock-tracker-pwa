@@ -148,16 +148,28 @@
               <button id="btn-toggle-holdings-view" type="button" class="btn btn-secondary btn-sm holdings-view-toggle-btn" data-toggle-holdings-view="1">☰ 精簡列表</button>
             </div>
             <div id="unrealized-fee-toolbar" class="unrealized-fee-toolbar">
-              <span class="unrealized-fee-label">未實現賣出費</span>
-              <div class="segmented-row unrealized-fee-seg" role="group" aria-label="未實現手續費折數檢視模式">
-                <button type="button" class="seg-btn active" data-unrealized-fee-mode="broker">各券商折數</button>
-                <button type="button" class="seg-btn" data-unrealized-fee-mode="full10">10折 (券商APP)</button>
-                <button type="button" class="seg-btn" data-unrealized-fee-mode="custom">自訂折數</button>
+              <div class="pnl-view-switches">
+                <div class="segmented-row pnl-seg-group" role="group" aria-label="除權息顯示模式">
+                  <button type="button" class="seg-btn" data-pnl-include-dividend="1">含息</button>
+                  <button type="button" class="seg-btn active" data-pnl-include-dividend="0">不含息</button>
+                </div>
+                <div class="segmented-row pnl-seg-group" role="group" aria-label="稅費顯示模式">
+                  <button type="button" class="seg-btn active" data-pnl-include-fee-tax="1">含稅費</button>
+                  <button type="button" class="seg-btn" data-pnl-include-fee-tax="0">不含稅費</button>
+                </div>
               </div>
-              <label id="unrealized-custom-discount-wrap" class="unrealized-custom-wrap hidden" for="input-unrealized-custom-discount">
-                <input id="input-unrealized-custom-discount" type="number" step="0.1" min="0" max="10" class="input-control input-control-sm num" value="2.8" />
-                <span>折</span>
-              </label>
+              <div id="unrealized-discount-group" class="unrealized-discount-group">
+                <span class="unrealized-fee-label">未實現賣出費</span>
+                <div class="segmented-row unrealized-fee-seg" role="group" aria-label="未實現手續費折數檢視模式">
+                  <button type="button" class="seg-btn active" data-unrealized-fee-mode="broker">各券商折數</button>
+                  <button type="button" class="seg-btn" data-unrealized-fee-mode="full10">10折 (券商APP)</button>
+                  <button type="button" class="seg-btn" data-unrealized-fee-mode="custom">自訂折數</button>
+                </div>
+                <label id="unrealized-custom-discount-wrap" class="unrealized-custom-wrap hidden" for="input-unrealized-custom-discount">
+                  <input id="input-unrealized-custom-discount" type="number" step="0.1" min="0" max="10" class="input-control input-control-sm num" value="2.8" />
+                  <span>折</span>
+                </label>
+              </div>
             </div>
           </div>
           <div id="holdings-list" class="holdings-list"></div>

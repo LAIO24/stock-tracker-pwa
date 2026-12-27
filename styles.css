@@ -3672,13 +3672,94 @@ textarea.input-control {
   margin-top: 8px;
 }
 
-/* 未實現手續費折數切換器 & 除權息顯示樣式 */
+/* 未實現手續費折數切換器 & 含息/含稅費雙開關樣式 */
 .unrealized-fee-toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.pnl-view-switches {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 4px;
+}
+
+.pnl-seg-group {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.pnl-seg-group .seg-btn {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.unrealized-discount-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  transition: opacity 0.15s ease;
+}
+
+.unrealized-discount-group.is-disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.hero-pnl-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  margin-top: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hero-pnl-controls::-webkit-scrollbar {
+  display: none;
+}
+
+.hero-pnl-controls .pnl-seg-group .seg-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.hero-mode-caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.holding-div-included-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--text-up, #10b981);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.holding-pure-spread-hint {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 .unrealized-fee-label {
