@@ -61,13 +61,13 @@ const HEADERS = {
     '現價', '漲跌幅%', '交易類型', '方向', '合約乘數', '占用保證金',
     '融資成數%', '融券成數%', '融資利率%',
     '採用策略', '建倉基數張數', '智慧單參數JSON', '智慧單設定紀錄', '更新時間',
-    '是否質押', '質押股數', '實付總成本', '買進手續費', '期初庫存', '累計除權息金額',
+    '是否質押', '質押股數', '實付總成本', '買進手續費', '期初庫存', '累計除權息金額', '成交匯率',
   ],
   [SHEET_NAMES.FUNDS]: [
     '券商', '帳戶類型', '初始本金', '初始已實現累積金額', '初始帳戶剩餘現金',
     '略過狀態', '已略過差異金額', '貸款金額', '貸款利率%', '維持率警示水位%', '備註',
     '手續費折數(折)', '整股最低手續費', '零股最低手續費', '期權每口手續費',
-    '幣別', '美股單筆手續費',
+    '幣別', '美股單筆手續費', '美股費率模式', '美股費率參數', '啟用台幣複委託',
   ],
   [SHEET_NAMES.NAV_HISTORY]: [
     '日期', '合併總淨值TWD', '台股淨值TWD', '美股淨值USD', '美股淨值TWD',
@@ -88,14 +88,14 @@ const HEADERS = {
   [SHEET_NAMES.TRANSACTIONS]: [
     'ID', '日期', '券商', '市場', '代號', '名稱', '買賣別',
     '交易類型', '股數', '成交價', '手續費與稅', '已實現損益', '策略', '備註',
-    '現金異動金額', '持倉自有成本異動', '手續費', '交易稅', '交易稅率%', '幣別',
+    '現金異動金額', '持倉自有成本異動', '手續費', '交易稅', '交易稅率%', '幣別', '成交匯率',
   ],
   [SHEET_NAMES.BENCHMARKS]: [
     '代號', '顯示名稱', '市場別', '月初收盤', '季初收盤',
     '年初收盤', '最新收盤', '當月報酬%', '當季報酬%', '當年報酬%', '當日漲跌幅%',
   ],
   [SHEET_NAMES.CASHFLOWS]: [
-    'ID', '日期', '帳戶名稱', '收支別', '類別圖示', '金額', '備註', '幣別',
+    'ID', '日期', '帳戶名稱', '收支別', '類別圖示', '金額', '備註', '幣別', '成交匯率',
   ],
   [SHEET_NAMES.JOURNALS]: [
     'ID', '日期', '標題', '關聯標的代號', '心情/盤勢標籤', '心得內容', '更新時間',
@@ -105,7 +105,7 @@ const HEADERS = {
   ],
 };
 
-// 即時匯率存放於 2_資金與槓桿 Z1/Z2，避免干擾左側 A~Q 欄資料與後續擴充
+// 即時匯率存放於 2_資金與槓桿 Z1/Z2，避免干擾左側 A~T 欄資料與後續擴充
 const FX_CELL_LABEL = 'Z1';
 const FX_CELL_FORMULA = 'Z2';
 
@@ -389,6 +389,7 @@ function setupHoldingsFormatting_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '實付總成本', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '買進手續費', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '累計除權息金額', maxRows, '#,##0.##');
+  setColFormatIfPresent_(sheet, colMap, '成交匯率', maxRows, '0.####');
 
   // 安全補齊既有持股的空白 累計除權息金額 為 0（絕不覆蓋已填數值或實付總成本）
   const holdingRows = readSheetObjects_(sheet);
@@ -418,6 +419,8 @@ function setupFundsExtras_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '期權每口手續費', maxRows, '#,##0');
   setColFormatIfPresent_(sheet, colMap, '幣別', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '美股單筆手續費', maxRows, '#,##0.##');
+  setColFormatIfPresent_(sheet, colMap, '美股費率模式', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '美股費率參數', maxRows, '@');
 
   // 安全補齊既有帳戶的空白預設值（絕不覆蓋已填數值或期初欄位）
   const fundRows = readSheetObjects_(sheet);
@@ -431,6 +434,12 @@ function setupFundsExtras_(sheet) {
     if (isBlank(row['期權每口手續費'])) { patch['期權每口手續費'] = 0; needPatch = true; }
     if (isBlank(row['幣別'])) { patch['幣別'] = 'TWD'; needPatch = true; }
     if (isBlank(row['美股單筆手續費'])) { patch['美股單筆手續費'] = 0; needPatch = true; }
+    if (isBlank(row['美股費率模式'])) {
+      const existingFlat = parseNumber_(row['美股單筆手續費']) || 0;
+      patch['美股費率模式'] = existingFlat > 0 ? 'flat' : 'zero';
+      needPatch = true;
+    }
+    if (isBlank(row['啟用台幣複委託'])) { patch['啟用台幣複委託'] = false; needPatch = true; }
     if (needPatch) {
       updateRowByObject_(sheet, row._rowIndex, patch);
     }
@@ -547,6 +556,7 @@ function setupCashflowsFormatting_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '日期', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '金額', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '幣別', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '成交匯率', maxRows, '0.####');
 
   // 安全補齊既有收支流水的空白 幣別 為 TWD（絕不覆蓋已填值）
   const rows = readSheetObjects_(sheet);
@@ -602,6 +612,7 @@ function setupTransactionsFormatting_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '現金異動金額', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '持倉自有成本異動', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '幣別', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '成交匯率', maxRows, '0.####');
 
   // 安全補齊既有交易紀錄的空白 幣別 為 TWD（絕不覆蓋已填值）
   const txRows = readSheetObjects_(sheet);
@@ -3506,14 +3517,20 @@ function handleSellHolding_(ss, body) {
   const fundsRows = readSheetObjects_(fundsSheet);
   const brokerCcy = getBrokerCurrency_(fundsRows, h['券商']);
   const isUsdAcc = brokerCcy === 'USD';
+  const isTwdSubBroker = !isUsdAcc && isUS;
   const usdTwd = (isUS || isUsdAcc) ? getUsdTwdRate_(fundsSheet, []) : 1;
+  const rawSellFx = parseNumber_(body.tradeFxRate !== undefined && body.tradeFxRate !== '' ? body.tradeFxRate : body.fxRate);
+  const holdingFx = parseNumber_(h['成交匯率']);
+  const tradeFxRate = isTwdSubBroker
+    ? ((rawSellFx !== null && rawSellFx > 0) ? roundTo_(rawSellFx, 4) : ((holdingFx !== null && holdingFx > 0) ? roundTo_(holdingFx, 4) : usdTwd))
+    : 1;
   const relFx = isUsdAcc
     ? (isUS ? 1 : (usdTwd > 0 ? 1 / usdTwd : 1))
-    : (isUS ? usdTwd : 1);
-  const feeCcy = body.feeCurrency ? normalizeCurrency_(body.feeCurrency) : brokerCcy;
+    : (isUS ? tradeFxRate : 1);
+  const feeCcy = body.feeCurrency ? normalizeCurrency_(body.feeCurrency) : (isTwdSubBroker ? 'USD' : brokerCcy);
   const feeRelFx = feeCcy === brokerCcy
     ? 1
-    : (feeCcy === 'USD' ? usdTwd : (usdTwd > 0 ? 1 / usdTwd : 1));
+    : (feeCcy === 'USD' ? (isTwdSubBroker ? tradeFxRate : usdTwd) : (usdTwd > 0 ? 1 / usdTwd : 1));
   const tradeType = String(h['交易類型'] || '現股').trim();
   const isDeriv = tradeType === '期貨' || tradeType === '選擇權';
   const dir = String(h['方向'] || '做多/買方').trim();
@@ -3522,20 +3539,23 @@ function handleSellHolding_(ss, body) {
 
   const hasExplicitSellFee = body.sellFee !== undefined || body.fee !== undefined;
   const hasExplicitSellTax = body.sellTax !== undefined || body.tax !== undefined;
+  let rawSellFeeInFeeCcy = 0;
+  let rawSellTaxInFeeCcy = 0;
   let sellFee = 0;
   let sellTax = 0;
   let parsedTaxRate = 0;
   if (hasExplicitSellFee || hasExplicitSellTax) {
-    const rawFee = parseNumber_(body.sellFee !== undefined ? body.sellFee : body.fee) || 0;
-    const rawTax = parseNumber_(body.sellTax !== undefined ? body.sellTax : body.tax) || 0;
-    sellFee = Math.max(0, roundByCurrency_(rawFee * feeRelFx, brokerCcy));
-    sellTax = Math.max(0, roundByCurrency_(rawTax * feeRelFx, brokerCcy));
+    rawSellFeeInFeeCcy = Math.max(0, parseNumber_(body.sellFee !== undefined ? body.sellFee : body.fee) || 0);
+    rawSellTaxInFeeCcy = Math.max(0, parseNumber_(body.sellTax !== undefined ? body.sellTax : body.tax) || 0);
+    sellFee = Math.max(0, roundByCurrency_(rawSellFeeInFeeCcy * feeRelFx, brokerCcy));
+    sellTax = Math.max(0, roundByCurrency_(rawSellTaxInFeeCcy * feeRelFx, brokerCcy));
     parsedTaxRate = (body.taxRate !== undefined && body.taxRate !== null && body.taxRate !== '')
       ? Math.max(0, parseNumber_(body.taxRate) || 0)
       : getDefaultTaxRate_(h['代號'], tradeType, h['市場']);
   } else {
     // 相容舊版單一 feeAndTax 呼叫
-    const legacyFeeAndTax = Math.max(0, roundByCurrency_((parseNumber_(body.feeAndTax) || 0) * feeRelFx, brokerCcy));
+    rawSellFeeInFeeCcy = Math.max(0, parseNumber_(body.feeAndTax) || 0);
+    const legacyFeeAndTax = Math.max(0, roundByCurrency_(rawSellFeeInFeeCcy * feeRelFx, brokerCcy));
     sellFee = legacyFeeAndTax;
     sellTax = 0;
     parsedTaxRate = (body.taxRate !== undefined && body.taxRate !== null && body.taxRate !== '')
@@ -3571,6 +3591,10 @@ function handleSellHolding_(ss, body) {
     const marginInterest = Math.max(0, roundByCurrency_(parseNumber_(body.marginInterest) || 0, brokerCcy));
     netProceeds = roundByCurrency_(sellPrice * sellShares * relFx - sellFee - sellTax - repaidMarginLoan - marginInterest, brokerCcy);
     realizedPnL = roundByCurrency_(netProceeds - removedCost, brokerCcy);
+  } else if (isTwdSubBroker && feeCcy === 'USD') {
+    const netUsd = sellPrice * sellShares - rawSellFeeInFeeCcy - rawSellTaxInFeeCcy;
+    netProceeds = Math.round(netUsd * tradeFxRate);
+    realizedPnL = Math.round(netProceeds - removedCost);
   } else {
     netProceeds = roundByCurrency_(sellPrice * sellShares * relFx - sellFee - sellTax, brokerCcy);
     realizedPnL = roundByCurrency_(netProceeds - removedCost, brokerCcy);
@@ -3621,8 +3645,9 @@ function handleSellHolding_(ss, body) {
     現金異動金額: netProceeds,
     持倉自有成本異動: roundByCurrency_(-removedCost, brokerCcy),
     幣別: brokerCcy,
+    成交匯率: isTwdSubBroker ? tradeFxRate : '',
     策略: h['採用策略'] || '',
-    備註: note || (isUsdAcc ? 'USD 原幣結算' : (isUS ? `匯率 ${usdTwd}` : '')),
+    備註: note || (isUsdAcc ? 'USD 原幣結算' : (isTwdSubBroker ? `台幣複委託結匯 ${tradeFxRate}` : (isUS ? `匯率 ${usdTwd}` : ''))),
   };
   handleCreateRow_(txSheet, SHEET_NAMES.TRANSACTIONS, txRecord);
 
@@ -3637,6 +3662,7 @@ function handleSellHolding_(ss, body) {
     sellFeeTwd: sellFee,
     sellTaxTwd: sellTax,
     taxRate: parsedTaxRate,
+    tradeFxRate: isTwdSubBroker ? tradeFxRate : 1,
     proratedDividend,
   };
 }
@@ -3698,6 +3724,7 @@ function handleRecordDividend_(ss, body) {
   updateRowByObject_(holdingsSheet, targetRowIndex, patch);
 
   let cashflowId = '';
+  let usedFxRate = '';
   if (syncToCashFlow && cashDividendNet > 0) {
     let cashAmt = 0;
     if (brokerCcy === 'USD') {
@@ -3705,7 +3732,10 @@ function handleRecordDividend_(ss, body) {
       cashAmt = roundTo_(cashDividendNet, 2);
     } else if (isUS) {
       const usdTwd = getUsdTwdRate_(fundsSheet, []);
-      cashAmt = Math.round(cashDividendNet * usdTwd);
+      const rawDivFx = parseNumber_(body.fxRate !== undefined && body.fxRate !== '' ? body.fxRate : body.tradeFxRate);
+      const divFxRate = (rawDivFx !== null && rawDivFx > 0) ? roundTo_(rawDivFx, 4) : usdTwd;
+      usedFxRate = divFxRate;
+      cashAmt = Math.round(cashDividendNet * divFxRate);
     } else {
       cashAmt = Math.round(cashDividendNet);
     }
@@ -3718,7 +3748,8 @@ function handleRecordDividend_(ss, body) {
       類別圖示: '💰 股息入帳',
       金額: cashAmt,
       幣別: brokerCcy,
-      備註: note || `${h['代號']} ${h['名稱']} 除權息入帳`,
+      成交匯率: usedFxRate,
+      備註: note || (usedFxRate ? `${h['代號']} ${h['名稱']} 除權息入帳（US$${cashDividendNet} × ${usedFxRate}）` : `${h['代號']} ${h['名稱']} 除權息入帳`),
     });
   }
 
@@ -3730,6 +3761,7 @@ function handleRecordDividend_(ss, body) {
     stockDividendShares,
     newDividendTotal,
     newShares,
+    tradeFxRate: usedFxRate || 1,
     cashflowId,
   };
 }
@@ -4118,8 +4150,66 @@ function handleDeleteNavSnapshot_(ss, body) {
   return { deletedDate: formatDateYMD_(hit['日期']) || hit['日期'], deletedRowIndex: hit._rowIndex };
 }
 
+const DEFAULT_US_FEE_PARAMS_ = {
+  perShare: 0.0035,
+  minFee: 0.35,
+  maxPercent: 1,
+  percentRate: 0.1,
+  pctMinFee: 0,
+  pctMaxFee: '',
+  flatFee: 0,
+  secFeeEnabled: true,
+  secFeeRatePct: 0.00206,
+  tafEnabled: true,
+  tafPerShare: 0.000195,
+  tafMaxFee: 9.79,
+};
+
+function normalizeUsFeeMode_(rawMode, fallbackFlatFee) {
+  const m = String(rawMode || '').trim().toLowerCase();
+  if (m === 'zero' || m === 'per_share' || m === 'percent' || m === 'flat') return m;
+  return (parseNumber_(fallbackFlatFee) || 0) > 0 ? 'flat' : 'zero';
+}
+
+function parseUsFeeParams_(rawParams, legacyFlatFee) {
+  let obj = {};
+  if (rawParams && typeof rawParams === 'object') {
+    obj = rawParams;
+  } else if (typeof rawParams === 'string' && rawParams.trim()) {
+    obj = safeJsonParse_(rawParams, {}) || {};
+  }
+  const numOr = (val, def) => {
+    const n = parseNumber_(val);
+    return (n !== null && n >= 0) ? n : def;
+  };
+  const optNum = (val) => {
+    if (val === '' || val === null || val === undefined) return '';
+    const n = parseNumber_(val);
+    return (n !== null && n >= 0) ? n : '';
+  };
+  const boolOr = (val, def) => {
+    if (val === undefined || val === null || val === '') return def;
+    return isTruthyFlag_(val);
+  };
+  const legacyFlat = numOr(legacyFlatFee, 0);
+  return {
+    perShare: numOr(obj.perShare, DEFAULT_US_FEE_PARAMS_.perShare),
+    minFee: numOr(obj.minFee, DEFAULT_US_FEE_PARAMS_.minFee),
+    maxPercent: numOr(obj.maxPercent, DEFAULT_US_FEE_PARAMS_.maxPercent),
+    percentRate: numOr(obj.percentRate, DEFAULT_US_FEE_PARAMS_.percentRate),
+    pctMinFee: numOr(obj.pctMinFee, DEFAULT_US_FEE_PARAMS_.pctMinFee),
+    pctMaxFee: optNum(obj.pctMaxFee),
+    flatFee: obj.flatFee !== undefined && obj.flatFee !== '' ? numOr(obj.flatFee, 0) : roundTo_(legacyFlat, 2),
+    secFeeEnabled: boolOr(obj.secFeeEnabled, DEFAULT_US_FEE_PARAMS_.secFeeEnabled),
+    secFeeRatePct: numOr(obj.secFeeRatePct, DEFAULT_US_FEE_PARAMS_.secFeeRatePct),
+    tafEnabled: boolOr(obj.tafEnabled, DEFAULT_US_FEE_PARAMS_.tafEnabled),
+    tafPerShare: numOr(obj.tafPerShare, DEFAULT_US_FEE_PARAMS_.tafPerShare),
+    tafMaxFee: numOr(obj.tafMaxFee, DEFAULT_US_FEE_PARAMS_.tafMaxFee),
+  };
+}
+
 /**
- * 讀取帳戶的手續費折數與最低手續費設定（缺漏時安全回退為市場預設值）
+ * 讀取帳戶的手續費折數與最低手續費設定（含美股費率模板、監管規費與台幣複委託開關）
  */
 function getBrokerFeeConfig_(fundRow) {
   const row = fundRow || {};
@@ -4134,7 +4224,20 @@ function getBrokerFeeConfig_(fundRow) {
   const futOptFee = (rawFutOpt !== null && rawFutOpt >= 0) ? Math.floor(rawFutOpt) : 0;
   const rawUsFlat = parseNumber_(row['美股單筆手續費']);
   const usFlatFee = (rawUsFlat !== null && rawUsFlat >= 0) ? roundTo_(rawUsFlat, 2) : 0;
-  return { currency, discount, boardMinFee, oddMinFee, futOptFee, usFlatFee };
+  const usFeeMode = normalizeUsFeeMode_(row['美股費率模式'], usFlatFee);
+  const usFeeParams = parseUsFeeParams_(row['美股費率參數'], usFlatFee);
+  const enableTwSubBroker = currency === 'TWD' ? isTruthyFlag_(row['啟用台幣複委託']) : false;
+  return {
+    currency,
+    discount,
+    boardMinFee,
+    oddMinFee,
+    futOptFee,
+    usFlatFee: usFeeMode === 'flat' ? roundTo_(usFeeParams.flatFee, 2) : usFlatFee,
+    usFeeMode,
+    usFeeParams,
+    enableTwSubBroker,
+  };
 }
 
 /**
@@ -4154,9 +4257,9 @@ function getDefaultTaxRate_(code, tradeType, market) {
 }
 
 /**
- * 共用手續費與交易稅試算工具（與前端 app.js 規則完全一致）
+ * 共用手續費與交易稅／監管規費試算工具（與前端 app.js 規則完全一致）
  * - 台股：無條件捨去至整數元
- * - 美股：絕不套用台股 0.1425% 公式，預設取該帳戶「美股單筆手續費」（預設 0）、交易稅 0
+ * - 美股：支援 zero / flat / per_share / percent 4 種模板，賣出另計 SEC 與 FINRA TAF 監管規費（無條件進位至 0.01 美元）
  */
 function calcFeesAndTax_(params) {
   const p = params || {};
@@ -4172,30 +4275,70 @@ function calcFeesAndTax_(params) {
   const cfg = p.brokerConfig || getBrokerFeeConfig_(null);
 
   let fee = 0;
-  if (isUS) {
-    fee = qty > 0 ? roundTo_(cfg.usFlatFee || 0, 2) : 0;
-  } else if (isDeriv) {
-    fee = qty > 0 ? Math.floor(qty * cfg.futOptFee) : 0;
-  } else if (turnover > 0) {
-    const rawFee = Math.floor(turnover * 0.001425 * (cfg.discount / 10));
-    const minFee = qty < 1000 ? cfg.oddMinFee : cfg.boardMinFee;
-    fee = Math.max(rawFee, minFee);
-  }
-
   let taxRate = 0;
   let tax = 0;
-  if (side === 'sell' && !isUS) {
-    taxRate = (p.taxRateOverride !== undefined && p.taxRateOverride !== null && p.taxRateOverride !== '')
-      ? Math.max(0, parseNumber_(p.taxRateOverride) || 0)
-      : getDefaultTaxRate_(p.code, tradeType, p.market);
-    const taxableBase = isDeriv ? notional : turnover;
-    tax = Math.floor(taxableBase * (taxRate / 100));
+  let secFee = 0;
+  let tafFee = 0;
+
+  if (isUS) {
+    const mode = normalizeUsFeeMode_(cfg.usFeeMode, cfg.usFlatFee);
+    const up = parseUsFeeParams_(cfg.usFeeParams, cfg.usFlatFee);
+    if (qty > 0 && turnover > 0) {
+      if (mode === 'zero') {
+        fee = 0;
+      } else if (mode === 'flat') {
+        fee = roundTo_(up.flatFee || 0, 2);
+      } else if (mode === 'per_share') {
+        const raw = Math.max(qty * (up.perShare || 0), up.minFee || 0);
+        const cap = (up.maxPercent && up.maxPercent > 0) ? turnover * (up.maxPercent / 100) : Infinity;
+        fee = roundTo_(Math.min(raw, cap), 2);
+      } else if (mode === 'percent') {
+        let raw = Math.max(turnover * ((up.percentRate || 0) / 100), up.pctMinFee || 0);
+        if (up.pctMaxFee !== '' && up.pctMaxFee !== null && up.pctMaxFee !== undefined && Number(up.pctMaxFee) >= 0) {
+          raw = Math.min(raw, Number(up.pctMaxFee));
+        }
+        fee = roundTo_(raw, 2);
+      }
+    }
+    if (side === 'sell' && qty > 0 && turnover > 0) {
+      if (up.secFeeEnabled && up.secFeeRatePct > 0) {
+        secFee = Math.max(0.01, Math.ceil(turnover * (up.secFeeRatePct / 100) * 100 - 1e-9) / 100);
+      }
+      if (up.tafEnabled && up.tafPerShare > 0) {
+        const rawTaf = Math.max(0.01, Math.ceil(qty * up.tafPerShare * 100 - 1e-9) / 100);
+        tafFee = (up.tafMaxFee && up.tafMaxFee > 0) ? Math.min(up.tafMaxFee, rawTaf) : rawTaf;
+      }
+      tax = roundTo_(secFee + tafFee, 2);
+      taxRate = up.secFeeEnabled ? up.secFeeRatePct : 0;
+    }
+  } else if (isDeriv) {
+    fee = qty > 0 ? Math.floor(qty * cfg.futOptFee) : 0;
+    if (side === 'sell') {
+      taxRate = (p.taxRateOverride !== undefined && p.taxRateOverride !== null && p.taxRateOverride !== '')
+        ? Math.max(0, parseNumber_(p.taxRateOverride) || 0)
+        : getDefaultTaxRate_(p.code, tradeType, p.market);
+      tax = Math.floor(notional * (taxRate / 100));
+    }
+  } else {
+    if (turnover > 0) {
+      const rawFee = Math.floor(turnover * 0.001425 * (cfg.discount / 10));
+      const minFee = qty < 1000 ? cfg.oddMinFee : cfg.boardMinFee;
+      fee = Math.max(rawFee, minFee);
+    }
+    if (side === 'sell') {
+      taxRate = (p.taxRateOverride !== undefined && p.taxRateOverride !== null && p.taxRateOverride !== '')
+        ? Math.max(0, parseNumber_(p.taxRateOverride) || 0)
+        : getDefaultTaxRate_(p.code, tradeType, p.market);
+      tax = Math.floor(turnover * (taxRate / 100));
+    }
   }
 
   return {
     fee,
     tax,
     taxRate,
+    secFee,
+    tafFee,
     total: isUS ? roundTo_(fee + tax, 2) : (fee + tax),
     turnover,
     notional,
@@ -4209,9 +4352,11 @@ function computeHoldingCapitalOutlayInCcy_(record, accountCurrency, usdTwd) {
   if (!record) return 0;
   const accCcy = normalizeCurrency_(accountCurrency);
   const isUS = isUSMarket_(record['市場']);
+  const tradeFx = parseNumber_(record['成交匯率']);
+  const twdSubFx = (tradeFx !== null && tradeFx > 0) ? tradeFx : usdTwd;
   const relFx = accCcy === 'USD'
     ? (isUS ? 1 : (usdTwd > 0 ? 1 / usdTwd : 1))
-    : (isUS ? usdTwd : 1);
+    : (isUS ? twdSubFx : 1);
   const shares = Math.abs(parseNumber_(record['股數']) || 0);
   const cost = parseNumber_(record['成本均價']) || 0;
   const tradeType = String(record['交易類型'] || '現股').trim();
@@ -4496,6 +4641,9 @@ function computeBrokerAccountSnapshot_(fundRow, allHoldings, allTransactions, al
     accountType,
     currency,
     usFlatFee: feeCfg.usFlatFee,
+    usFeeMode: feeCfg.usFeeMode,
+    usFeeParams: feeCfg.usFeeParams,
+    enableTwSubBroker: feeCfg.enableTwSubBroker,
     isLiabilityAccount,
     isBankAccount,
     isInvestmentAccount,
@@ -4588,28 +4736,48 @@ function handleCreateHoldingWithFunding_(ss, holdingsSheet, body) {
   const isUsdAcc = brokerCcy === 'USD';
   const ccyLabel = isUsdAcc ? 'US$' : 'NT$';
   const isUS = isUSMarket_(inputData['市場']);
-  const feeCcy = body.feeCurrency ? normalizeCurrency_(body.feeCurrency) : (isUS && isUsdAcc ? 'USD' : brokerCcy);
+  const isTwdSubBroker = !isUsdAcc && isUS;
+  const rawTradeFx = parseNumber_(
+    body.tradeFxRate !== undefined && body.tradeFxRate !== ''
+      ? body.tradeFxRate
+      : (body.fxRate !== undefined && body.fxRate !== '' ? body.fxRate : inputData['成交匯率'])
+  );
+  const tradeFxRate = isTwdSubBroker
+    ? ((rawTradeFx !== null && rawTradeFx > 0) ? roundTo_(rawTradeFx, 4) : usdTwd)
+    : 1;
+  const feeCcy = body.feeCurrency ? normalizeCurrency_(body.feeCurrency) : (isUS ? 'USD' : brokerCcy);
   const feeRelFx = feeCcy === brokerCcy
     ? 1
-    : (feeCcy === 'USD' ? usdTwd : (usdTwd > 0 ? 1 / usdTwd : 1));
+    : (feeCcy === 'USD' ? (isTwdSubBroker ? tradeFxRate : usdTwd) : (usdTwd > 0 ? 1 / usdTwd : 1));
   const rawBuyFee = parseNumber_(
     body.buyFee !== undefined ? body.buyFee : (body.fee !== undefined ? body.fee : inputData['買進手續費'])
   ) || 0;
-  const buyFee = Math.max(0, roundByCurrency_(rawBuyFee * feeRelFx, brokerCcy));
+  const buyFeeInFeeCcy = Math.max(0, roundByCurrency_(rawBuyFee, feeCcy));
+  const buyFee = Math.max(0, roundByCurrency_(buyFeeInFeeCcy * feeRelFx, brokerCcy));
   const dividendTotal = Math.max(0, roundTo_(parseNumber_(body.dividendTotal !== undefined ? body.dividendTotal : inputData['累計除權息金額']) || 0, 2));
-  const baseOutlay = computeHoldingCapitalOutlayInCcy_(inputData, brokerCcy, usdTwd);
+  const baseOutlay = isTwdSubBroker
+    ? computeHoldingCapitalOutlayInCcy_(inputData, 'USD', tradeFxRate)
+    : computeHoldingCapitalOutlayInCcy_(inputData, brokerCcy, usdTwd);
+
+  if (isTwdSubBroker) {
+    inputData['成交匯率'] = tradeFxRate;
+  }
 
   if (!isBuyDeduct) {
-    const initialOwnCost = roundByCurrency_(baseOutlay + buyFee, brokerCcy);
+    const initialOwnCost = isTwdSubBroker && feeCcy === 'USD'
+      ? Math.round((baseOutlay + buyFeeInFeeCcy) * tradeFxRate)
+      : roundByCurrency_(baseOutlay + buyFee, brokerCcy);
     inputData['實付總成本'] = initialOwnCost;
     inputData['買進手續費'] = buyFee;
     inputData['累計除權息金額'] = dividendTotal;
     inputData['期初庫存'] = true;
     const created = handleCreateRow_(holdingsSheet, SHEET_NAMES.HOLDINGS, inputData);
-    return Object.assign({}, created, { fundingMode: 'initial', currency: brokerCcy, deductedCashTwd: 0 });
+    return Object.assign({}, created, { fundingMode: 'initial', currency: brokerCcy, tradeFxRate: isTwdSubBroker ? tradeFxRate : 1, deductedCashTwd: 0 });
   }
 
-  const totalPaid = roundByCurrency_(baseOutlay + buyFee, brokerCcy);
+  const totalPaid = isTwdSubBroker && feeCcy === 'USD'
+    ? Math.round((baseOutlay + buyFeeInFeeCcy) * tradeFxRate)
+    : roundByCurrency_(baseOutlay + buyFee, brokerCcy);
   inputData['實付總成本'] = totalPaid;
   inputData['買進手續費'] = buyFee;
   inputData['累計除權息金額'] = dividendTotal;
@@ -4641,14 +4809,18 @@ function handleCreateHoldingWithFunding_(ss, holdingsSheet, body) {
     現金異動金額: roundByCurrency_(-totalPaid, brokerCcy),
     持倉自有成本異動: totalPaid,
     幣別: brokerCcy,
+    成交匯率: isTwdSubBroker ? tradeFxRate : '',
     策略: record['採用策略'] || '',
-    備註: `新買進（實付 ${ccyLabel} ${totalPaid}${buyFee > 0 ? `，含手續費 ${ccyLabel} ${buyFee}` : ''}）`,
+    備註: isTwdSubBroker
+      ? `台幣複委託新買進（US$${roundTo_(baseOutlay + buyFeeInFeeCcy, 2)} × ${tradeFxRate} = NT$ ${totalPaid}${buyFeeInFeeCcy > 0 ? `，含手續費 US$${buyFeeInFeeCcy}` : ''}）`
+      : `新買進（實付 ${ccyLabel} ${totalPaid}${buyFee > 0 ? `，含手續費 ${ccyLabel} ${buyFee}` : ''}）`,
   };
   handleCreateRow_(txSheet, SHEET_NAMES.TRANSACTIONS, txRecord);
 
   return Object.assign({}, created, {
     fundingMode: 'buy',
     currency: brokerCcy,
+    tradeFxRate: isTwdSubBroker ? tradeFxRate : 1,
     deductedCashTwd: totalPaid,
     txId,
   });
@@ -4710,13 +4882,25 @@ function handleBatchImportTrades_(ss, body) {
     const marginInterest = Math.max(0, roundByCurrency_(parseNumber_(raw.marginInterest !== undefined ? raw.marginInterest : raw.interest) || 0, brokerCcy));
 
     const itemIsUS = inferredMarket === 'US';
-    const relFx = isUsdAcc
-      ? (itemIsUS ? 1 : (usdTwd > 0 ? 1 / usdTwd : 1))
-      : (itemIsUS ? usdTwd : 1);
+    const isTwdSubBroker = !isUsdAcc && itemIsUS;
+    const rawItemFx = parseNumber_(
+      raw.tradeFxRate !== undefined && raw.tradeFxRate !== ''
+        ? raw.tradeFxRate
+        : (raw.fxRate !== undefined && raw.fxRate !== '' ? raw.fxRate : (body.tradeFxRate !== undefined && body.tradeFxRate !== '' ? body.tradeFxRate : body.fxRate))
+    );
+    const tradeFxRate = isTwdSubBroker
+      ? ((rawItemFx !== null && rawItemFx > 0) ? roundTo_(rawItemFx, 4) : usdTwd)
+      : 1;
+    const feeInUsd = itemIsUS; // 美股交易的截圖/模板手續費與規費原幣為 USD
+    const feeFxToBroker = feeInUsd
+      ? (isUsdAcc ? 1 : tradeFxRate)
+      : (isUsdAcc ? (usdTwd > 0 ? 1 / usdTwd : 1) : 1);
 
     const hasFeeVal = raw.fee !== undefined && raw.fee !== null && raw.fee !== '';
     const hasTaxVal = raw.tax !== undefined && raw.tax !== null && raw.tax !== '';
     const hasLegacyFeeAndTax = raw.feeAndTax !== undefined && raw.feeAndTax !== null && raw.feeAndTax !== '';
+    let feeInFeeCcy = 0;
+    let taxInFeeCcy = 0;
     let fee = 0;
     let tax = 0;
     let taxRate = 0;
@@ -4731,9 +4915,11 @@ function handleBatchImportTrades_(ss, body) {
         multiplier: raw.multiplier,
         brokerConfig,
       });
-      fee = hasFeeVal
-        ? Math.max(0, roundByCurrency_(parseNumber_(raw.fee) || 0, brokerCcy))
-        : (hasLegacyFeeAndTax ? Math.max(0, roundByCurrency_(parseNumber_(raw.feeAndTax) || 0, brokerCcy)) : roundByCurrency_(autoBuy.fee, brokerCcy));
+      feeInFeeCcy = hasFeeVal
+        ? Math.max(0, roundByCurrency_(parseNumber_(raw.fee) || 0, feeInUsd ? 'USD' : brokerCcy))
+        : (hasLegacyFeeAndTax ? Math.max(0, roundByCurrency_(parseNumber_(raw.feeAndTax) || 0, feeInUsd ? 'USD' : brokerCcy)) : autoBuy.fee);
+      taxInFeeCcy = 0;
+      fee = Math.max(0, roundByCurrency_(feeInFeeCcy * feeFxToBroker, brokerCcy));
       tax = 0;
       taxRate = 0;
     } else if (actionType === 'sell') {
@@ -4749,14 +4935,16 @@ function handleBatchImportTrades_(ss, body) {
         taxRateOverride: raw.taxRate,
       });
       if (!hasFeeVal && !hasTaxVal && hasLegacyFeeAndTax) {
-        fee = Math.max(0, roundByCurrency_(parseNumber_(raw.feeAndTax) || 0, brokerCcy));
-        tax = 0;
+        feeInFeeCcy = Math.max(0, roundByCurrency_(parseNumber_(raw.feeAndTax) || 0, feeInUsd ? 'USD' : brokerCcy));
+        taxInFeeCcy = 0;
         taxRate = autoSell.taxRate;
       } else {
-        fee = hasFeeVal ? Math.max(0, roundByCurrency_(parseNumber_(raw.fee) || 0, brokerCcy)) : roundByCurrency_(autoSell.fee, brokerCcy);
-        tax = hasTaxVal ? Math.max(0, roundByCurrency_(parseNumber_(raw.tax) || 0, brokerCcy)) : roundByCurrency_(autoSell.tax, brokerCcy);
+        feeInFeeCcy = hasFeeVal ? Math.max(0, roundByCurrency_(parseNumber_(raw.fee) || 0, feeInUsd ? 'USD' : brokerCcy)) : autoSell.fee;
+        taxInFeeCcy = hasTaxVal ? Math.max(0, roundByCurrency_(parseNumber_(raw.tax) || 0, feeInUsd ? 'USD' : brokerCcy)) : autoSell.tax;
         taxRate = autoSell.taxRate;
       }
+      fee = Math.max(0, roundByCurrency_(feeInFeeCcy * feeFxToBroker, brokerCcy));
+      tax = Math.max(0, roundByCurrency_(taxInFeeCcy * feeFxToBroker, brokerCcy));
     }
     const feeAndTax = roundByCurrency_(fee + tax, brokerCcy);
 
@@ -4776,9 +4964,12 @@ function handleBatchImportTrades_(ss, body) {
         '漲跌幅%': 0,
         交易類型: tradeType,
         採用策略: strategy,
+        成交匯率: isTwdSubBroker ? tradeFxRate : '',
         更新時間: getNowDateTimeString_(),
       };
-      initPayload['實付總成本'] = roundByCurrency_(computeHoldingCapitalOutlayInCcy_(initPayload, brokerCcy, usdTwd), brokerCcy);
+      initPayload['實付總成本'] = isTwdSubBroker
+        ? Math.round(computeHoldingCapitalOutlayInCcy_(initPayload, 'USD', tradeFxRate) * tradeFxRate)
+        : roundByCurrency_(computeHoldingCapitalOutlayInCcy_(initPayload, brokerCcy, usdTwd), brokerCcy);
       initPayload['買進手續費'] = 0;
       initPayload['累計除權息金額'] = Math.max(0, roundTo_(parseNumber_(raw.dividendTotal) || 0, 2));
       initPayload['期初庫存'] = true;
@@ -4806,11 +4997,14 @@ function handleBatchImportTrades_(ss, body) {
         '融券成數%': tradeType === '融券' ? 90 : '',
         '融資利率%': tradeType === '融資' ? 6.25 : '',
         採用策略: strategy,
+        成交匯率: isTwdSubBroker ? tradeFxRate : '',
         更新時間: getNowDateTimeString_(),
       };
 
       const incomingDiv = Math.max(0, roundTo_(parseNumber_(raw.dividendTotal) || 0, 2));
-      const totalPaid = roundByCurrency_(computeHoldingCapitalOutlayInCcy_(newHoldingPayload, brokerCcy, usdTwd) + fee, brokerCcy);
+      const totalPaid = isTwdSubBroker
+        ? Math.round((computeHoldingCapitalOutlayInCcy_(newHoldingPayload, 'USD', tradeFxRate) + feeInFeeCcy) * tradeFxRate)
+        : roundByCurrency_(computeHoldingCapitalOutlayInCcy_(newHoldingPayload, brokerCcy, usdTwd) + fee, brokerCcy);
       newHoldingPayload['實付總成本'] = totalPaid;
       newHoldingPayload['買進手續費'] = fee;
       newHoldingPayload['累計除權息金額'] = incomingDiv;
@@ -4848,6 +5042,7 @@ function handleBatchImportTrades_(ss, body) {
           期初庫存: false,
           更新時間: getNowDateTimeString_(),
         };
+        if (isTwdSubBroker) patch['成交匯率'] = tradeFxRate;
         if (inferredMarket !== 'US' && !parseNumber_(mergeTarget['現價'])) {
           patch['現價'] = price;
         }
@@ -4876,8 +5071,9 @@ function handleBatchImportTrades_(ss, body) {
         現金異動金額: roundByCurrency_(-totalPaid, brokerCcy),
         持倉自有成本異動: totalPaid,
         幣別: brokerCcy,
+        成交匯率: isTwdSubBroker ? tradeFxRate : '',
         策略: strategy,
-        備註: '截圖批次匯入（新買進）',
+        備註: isTwdSubBroker ? `截圖批次匯入（台幣複委託新買進，匯率 ${tradeFxRate}）` : '截圖批次匯入（新買進）',
       });
       txIds.push(txId);
       buyCount++;
@@ -4927,7 +5123,7 @@ function handleBatchImportTrades_(ss, body) {
       const lotMarket = isUSMarket_(lot['市場']) ? 'US' : 'TW';
       const lotFx = isUsdAcc
         ? (lotMarket === 'US' ? 1 : (usdTwd > 0 ? 1 / usdTwd : 1))
-        : (lotMarket === 'US' ? usdTwd : 1);
+        : (lotMarket === 'US' ? tradeFxRate : 1);
       const isDeriv = lotType === '期貨' || lotType === '選擇權';
       const dir = String(lot['方向'] || '做多/買方').trim();
       const lotShort = lotType === '融券' || (isDeriv && (dir.indexOf('空') !== -1 || dir.indexOf('賣') !== -1));
@@ -4999,6 +5195,10 @@ function handleBatchImportTrades_(ss, body) {
     if (allDerivOrShort) {
       realizedPnL = roundByCurrency_(totalGrossPnL - feeAndTax - totalRemovedBuyFee, brokerCcy);
       netProceeds = roundByCurrency_(totalRemovedCost + realizedPnL, brokerCcy);
+    } else if (isTwdSubBroker) {
+      const netUsd = price * shares - feeInFeeCcy - taxInFeeCcy;
+      netProceeds = Math.round(netUsd * tradeFxRate);
+      realizedPnL = Math.round(netProceeds - totalRemovedCost);
     } else {
       netProceeds = roundByCurrency_(totalGrossProceedsBeforeFee - feeAndTax - marginInterest, brokerCcy);
       realizedPnL = roundByCurrency_(netProceeds - totalRemovedCost, brokerCcy);
@@ -5025,8 +5225,9 @@ function handleBatchImportTrades_(ss, body) {
       現金異動金額: netProceeds,
       持倉自有成本異動: roundByCurrency_(-totalRemovedCost, brokerCcy),
       幣別: brokerCcy,
+      成交匯率: isTwdSubBroker ? tradeFxRate : '',
       策略: strategy || (candidates[0] && candidates[0]['採用策略']) || '',
-      備註: '截圖批次匯入（賣出）',
+      備註: isTwdSubBroker ? `截圖批次匯入（台幣複委託賣出，匯率 ${tradeFxRate}）` : '截圖批次匯入（賣出）',
     });
     txIds.push(txId);
     sellCount++;
@@ -5392,6 +5593,23 @@ function normalizeWriteData_(sheetName, rawData, isCreate) {
       if (isCreate) data['維持率警示水位%'] = 150;
     }
     data['幣別'] = normalizeCurrency_(data['幣別']);
+    if (data['美股費率參數'] !== undefined) {
+      const parsedParams = parseUsFeeParams_(data['美股費率參數'], data['美股單筆手續費']);
+      data['美股費率參數'] = JSON.stringify(parsedParams);
+      if (data['美股費率模式'] === 'flat') {
+        data['美股單筆手續費'] = roundTo_(parsedParams.flatFee || 0, 2);
+      }
+    }
+    if (data['美股費率模式'] !== undefined) {
+      data['美股費率模式'] = normalizeUsFeeMode_(data['美股費率模式'], data['美股單筆手續費']);
+    } else if (isCreate) {
+      data['美股費率模式'] = (parseNumber_(data['美股單筆手續費']) || 0) > 0 ? 'flat' : 'zero';
+    }
+    if (data['啟用台幣複委託'] !== undefined) {
+      data['啟用台幣複委託'] = data['幣別'] === 'TWD' ? isTruthyFlag_(data['啟用台幣複委託']) : false;
+    } else if (isCreate) {
+      data['啟用台幣複委託'] = false;
+    }
     if (data['美股單筆手續費'] === undefined || data['美股單筆手續費'] === '') {
       data['美股單筆手續費'] = 0;
     } else {
@@ -5571,10 +5789,17 @@ function isUsTickerLike_(rawSymbol) {
   return /^[A-Z][A-Z0-9.\-]*$/.test(s);
 }
 
+const KNOWN_EXCHANGE_SUFFIX_RE_ = /\.(L|IL|DE|SW|AS|PA|TO|V|AX|HK|T|SI|KS|KQ|CO|OL|ST|HE|MI|MC|BR|LS|VI|IR|F)$/i;
+
 function toYahooUsSymbol_(rawSymbol) {
   let sym = String(rawSymbol !== undefined && rawSymbol !== null ? rawSymbol : '').trim().toUpperCase();
   if (!sym) return '';
-  sym = sym.replace(/^(US:|NASDAQ:|NYSE:|AMEX:)/, '').replace(/\.(TW|TWO)$/, '').trim();
+  sym = sym.replace(/^(US:|NASDAQ:|NYSE:|AMEX:|LSE:|LON:)/, '').replace(/\.(TW|TWO)$/, '').trim();
+  // 若已含倫敦/歐洲/海外交易所後綴（如 VWRA.L、CSPX.L），保留原代號查詢
+  if (KNOWN_EXCHANGE_SUFFIX_RE_.test(sym)) {
+    return sym;
+  }
+  // 美股類別股點號（如 BRK.B、BF.B）轉為 Yahoo 格式 BRK-B
   sym = sym.replace(/\./g, '-');
   return sym;
 }

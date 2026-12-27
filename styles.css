@@ -3826,3 +3826,100 @@ textarea.input-control {
   color: #60a5fa;
   border-color: #3b82f6;
 }
+
+/* ==================== 美股費率模板、監管規費與台幣複委託 ==================== */
+.badge-subbroker {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  vertical-align: middle;
+}
+
+:root[data-theme="daylight"] .badge-subbroker,
+:root[data-theme="cafe"] .badge-subbroker,
+:root[data-theme="matcha"] .badge-subbroker {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+.tw-subbroker-toggle {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.28);
+  font-size: 12.5px;
+}
+
+.us-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 520px) {
+  .us-preset-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.us-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.us-preset-btn small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.us-preset-btn:hover,
+.us-preset-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.us-reg-fee-box {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.18);
+}
+
+:root[data-theme="daylight"] .us-reg-fee-box,
+:root[data-theme="cafe"] .us-reg-fee-box,
+:root[data-theme="matcha"] .us-reg-fee-box {
+  background: rgba(248, 250, 252, 0.85);
+}
+
+.fx-rate-box {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.08);
+  margin-bottom: 10px;
+}
+
+.sell-tax-grid.is-single-col {
+  grid-template-columns: 1fr;
+}

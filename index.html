@@ -616,6 +616,16 @@
 
         <div id="holding-currency-warn" class="status-banner is-warn hidden" style="margin-top:-2px;margin-bottom:10px;"></div>
 
+        <div id="holding-fx-rate-wrap" class="fx-rate-box hidden">
+          <div class="form-grid-2" style="align-items:end;margin-bottom:0;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="holding-fx-rate">成交結匯匯率 (1 USD = ? TWD)</label>
+              <input id="holding-fx-rate" type="number" step="0.0001" min="0" class="input-control num" placeholder="例如：32.50" />
+            </div>
+            <div id="holding-fx-preview" class="fee-formula-hint" style="margin:0;line-height:1.45;"></div>
+          </div>
+        </div>
+
         <div class="form-grid-2">
           <div class="form-group autocomplete-wrap">
             <label for="holding-symbol">代號 *（台股自動帶入）</label>
@@ -866,17 +876,98 @@
               <input id="fund-fut-opt-fee" type="number" step="1" min="0" class="input-control num" value="0" />
             </div>
           </div>
+          <label class="inline-checkbox-row tw-subbroker-toggle" for="fund-enable-tw-subbroker">
+            <input id="fund-enable-tw-subbroker" type="checkbox" />
+            <span>同時啟用<strong>美股複委託（台幣交割）</strong></span>
+          </label>
         </div>
 
         <div id="fund-us-fee-section" class="fee-config-box hidden">
           <div class="fee-config-head">
-            <span class="fee-config-title">美國券商手續費設定 (USD)</span>
-            <span class="fee-rate-badge">免證交稅 / 免 0.1425%</span>
+            <span class="fee-config-title">美股券商費率與監管規費設定 (USD)</span>
+            <span id="fund-us-fee-summary-badge" class="fee-rate-badge">免佣金 $0</span>
           </div>
-          <div class="form-group" style="margin-bottom:0;">
-            <label for="fund-us-flat-fee">預設美股單筆手續費 (US$，選填)</label>
+
+          <div class="fee-formula-hint" style="margin:0 0 6px;">一鍵套用券商費率模板（套用後數值仍可自由微調）：</div>
+          <div class="us-preset-grid">
+            <button type="button" class="us-preset-btn" data-us-fee-preset="zero">Firstrade / Schwab<small>免佣金 $0</small></button>
+            <button type="button" class="us-preset-btn" data-us-fee-preset="ibkr_tiered">IBKR 階梯式<small>$0.0035/股 低消$0.35</small></button>
+            <button type="button" class="us-preset-btn" data-us-fee-preset="ibkr_fixed">IBKR 固定式<small>$0.005/股 低消$1.00</small></button>
+            <button type="button" class="us-preset-btn" data-us-fee-preset="tw_subbroker">台灣複委託<small>0.1% 可調低消/上限</small></button>
+            <button type="button" class="us-preset-btn" data-us-fee-preset="flat">自訂固定手續費<small>每筆固定 US$ X</small></button>
+          </div>
+
+          <div class="form-group" style="margin-top:10px;margin-bottom:8px;">
+            <label for="fund-us-fee-mode">美股手續費計算模式</label>
+            <select id="fund-us-fee-mode" class="input-control">
+              <option value="zero">免佣金 (zero)</option>
+              <option value="per_share">按股計費 (per_share / IBKR)</option>
+              <option value="percent">按比例計費 (percent / 台灣複委託)</option>
+              <option value="flat">每筆固定金額 (flat)</option>
+            </select>
+          </div>
+
+          <div id="fund-us-per-share-fields" class="form-grid-3 hidden" style="margin-bottom:8px;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="fund-us-per-share">每股費率 (US$)</label>
+              <input id="fund-us-per-share" type="number" step="0.0001" min="0" class="input-control num" value="0.0035" />
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="fund-us-min-fee">最低手續費 (US$)</label>
+              <input id="fund-us-min-fee" type="number" step="0.01" min="0" class="input-control num" value="0.35" />
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="fund-us-max-pct">上限 (% 成交額)</label>
+              <input id="fund-us-max-pct" type="number" step="0.01" min="0" class="input-control num" value="1" />
+            </div>
+          </div>
+
+          <div id="fund-us-percent-fields" class="form-grid-3 hidden" style="margin-bottom:8px;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="fund-us-percent-rate">手續費率 (%)</label>
+              <input id="fund-us-percent-rate" type="number" step="0.01" min="0" class="input-control num" value="0.1" />
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="fund-us-pct-min-fee">最低低消 (US$)</label>
+              <input id="fund-us-pct-min-fee" type="number" step="0.01" min="0" class="input-control num" value="0" />
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="fund-us-pct-max-fee">最高上限 (US$ 選填)</label>
+              <input id="fund-us-pct-max-fee" type="number" step="0.01" min="0" class="input-control num" placeholder="無上限" />
+            </div>
+          </div>
+
+          <div id="fund-us-flat-fields" class="form-group hidden" style="margin-bottom:8px;">
+            <label for="fund-us-flat-fee">每筆固定手續費 (US$)</label>
             <input id="fund-us-flat-fee" type="number" step="0.01" min="0" class="input-control num" value="0" placeholder="例如：0（Firstrade / Schwab 免手續費）" />
-            <div class="fee-formula-hint">留 0 代表免手續費；若為 IBKR / 複委託可填入每筆預設固定美元手續費，交易時仍可手動覆寫。</div>
+          </div>
+
+          <div class="us-reg-fee-box">
+            <div class="fee-config-head" style="margin-bottom:6px;">
+              <span class="fee-config-title" style="font-size:12px;">賣出監管規費設定（僅賣出收取，無條件進位至 US$0.01）</span>
+            </div>
+            <div class="form-grid-2" style="margin-bottom:6px;">
+              <label class="inline-checkbox-row" for="fund-us-sec-enabled" style="font-size:12px;">
+                <input id="fund-us-sec-enabled" type="checkbox" checked />
+                <span>SEC 規費 (%)</span>
+              </label>
+              <input id="fund-us-sec-rate" type="number" step="0.00001" min="0" class="input-control num" value="0.00206" />
+            </div>
+            <div class="form-grid-3" style="align-items:center;">
+              <label class="inline-checkbox-row" for="fund-us-taf-enabled" style="font-size:12px;">
+                <input id="fund-us-taf-enabled" type="checkbox" checked />
+                <span>FINRA TAF</span>
+              </label>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="fund-us-taf-per-share" style="font-size:11px;">每股 (US$)</label>
+                <input id="fund-us-taf-per-share" type="number" step="0.000001" min="0" class="input-control num" value="0.000195" />
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="fund-us-taf-max" style="font-size:11px;">單筆上限 (US$)</label>
+                <input id="fund-us-taf-max" type="number" step="0.01" min="0" class="input-control num" value="9.79" />
+              </div>
+            </div>
+            <div class="fee-formula-hint" style="margin-top:6px;">若遇到 TAF 暫免或費率調整，可直接取消勾選或修改上方費率。</div>
           </div>
         </div>
 
@@ -957,9 +1048,19 @@
           </div>
         </div>
 
+        <div id="sell-fx-rate-wrap" class="fx-rate-box hidden">
+          <div class="form-grid-2" style="align-items:end;margin-bottom:0;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="sell-fx-rate">賣出結匯匯率 (1 USD = ? TWD)</label>
+              <input id="sell-fx-rate" type="number" step="0.0001" min="0" class="input-control num" placeholder="例如：32.50" />
+            </div>
+            <div id="sell-fx-preview" class="fee-formula-hint" style="margin:0;line-height:1.45;"></div>
+          </div>
+        </div>
+
         <div id="sell-tax-section" class="fee-config-box">
           <div class="tax-section-header">
-            <span class="fee-config-title">交易稅 / 證交稅設定</span>
+            <span id="sell-tax-section-title" class="fee-config-title">交易稅 / 證交稅設定</span>
             <button id="btn-reset-sell-tax" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
           </div>
           <div id="sell-tax-pills-wrap" class="tax-rate-pills">
@@ -968,8 +1069,8 @@
             <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.15">當沖 0.15%</button>
             <button type="button" class="tax-rate-pill" data-sell-tax-rate="0">債券ETF 0%</button>
           </div>
-          <div class="sell-tax-grid">
-            <div class="sell-tax-field">
+          <div id="sell-tax-grid" class="sell-tax-grid">
+            <div id="sell-tax-rate-field" class="sell-tax-field">
               <label for="sell-tax-rate">交易稅率 (%)</label>
               <input id="sell-tax-rate" type="number" step="0.001" min="0" class="input-control num" value="0.3" />
             </div>
@@ -1567,7 +1668,17 @@
           </div>
           <div id="dividend-us-tax-pills" class="tax-rate-pills us-div-tax-pills hidden" style="margin-top:-2px;margin-bottom:10px;">
             <button type="button" class="tax-rate-pill active" data-us-div-tax-rate="30">30% 一般美股</button>
+            <button type="button" class="tax-rate-pill" data-us-div-tax-rate="15">15% 愛爾蘭ETF</button>
             <button type="button" class="tax-rate-pill" data-us-div-tax-rate="0">0% 免扣稅</button>
+          </div>
+          <div id="dividend-fx-rate-wrap" class="fx-rate-box hidden" style="margin-bottom:10px;">
+            <div class="form-grid-2" style="align-items:end;margin-bottom:0;">
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="dividend-fx-rate">股息入帳匯率 (1 USD = ? TWD)</label>
+                <input id="dividend-fx-rate" type="number" step="0.0001" min="0" class="input-control num" placeholder="例如：32.50" />
+              </div>
+              <div id="dividend-fx-preview" class="fee-formula-hint" style="margin:0;line-height:1.45;"></div>
+            </div>
           </div>
           <div class="form-group" style="margin-bottom:0;">
             <label id="dividend-cash-net-label" for="dividend-cash-net">實領除權息金額 (NT$)</label>
