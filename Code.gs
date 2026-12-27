@@ -67,7 +67,7 @@ const HEADERS = {
     '券商', '帳戶類型', '初始本金', '初始已實現累積金額', '初始帳戶剩餘現金',
     '略過狀態', '已略過差異金額', '貸款金額', '貸款利率%', '維持率警示水位%', '備註',
     '手續費折數(折)', '整股最低手續費', '零股最低手續費', '期權每口手續費',
-    '幣別', '美股單筆手續費', '美股費率模式', '美股費率參數', '啟用台幣複委託',
+    '幣別', '美股單筆手續費', '美股費率模式', '美股費率參數', '啟用台幣複委託', '排序',
   ],
   [SHEET_NAMES.NAV_HISTORY]: [
     '日期', '合併總淨值TWD', '台股淨值TWD', '美股淨值USD', '美股淨值TWD',
@@ -78,7 +78,7 @@ const HEADERS = {
   ],
   [SHEET_NAMES.STRATEGIES]: [
     '策略名稱', '策略類型', '初始基數設定', '網格間距%', '每階買賣張數',
-    '防守停損%', '保本啟動獲利%', '階梯移動停利JSON', '買進前檢查項目JSON', '備註',
+    '防守停損%', '保本啟動獲利%', '階梯移動停利JSON', '買進前檢查項目JSON', '備註', '排序',
   ],
   [SHEET_NAMES.SECTORS]: [
     '大分類', '細項分類', '市場', '代號', '名稱',
@@ -425,6 +425,7 @@ function setupFundsExtras_(sheet) {
   setColFormatIfPresent_(sheet, colMap, '美股單筆手續費', maxRows, '#,##0.##');
   setColFormatIfPresent_(sheet, colMap, '美股費率模式', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '美股費率參數', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '排序', maxRows, '0');
 
   // 安全補齊既有帳戶的空白預設值（絕不覆蓋已填數值或期初欄位）
   const fundRows = readSheetObjects_(sheet);
@@ -487,6 +488,7 @@ function setupDefaultStrategiesIfEmpty_(sheet) {
   const maxRows = Math.max(sheet.getMaxRows(), 100);
   setColFormatIfPresent_(sheet, colMap, 'ID', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '策略名稱', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '排序', maxRows, '0');
 
   const existing = readSheetObjects_(sheet, ['策略名稱', 'ID']);
   if (existing.length > 0) return;
@@ -3240,7 +3242,11 @@ function getDashboardData_(options) {
     || (lastSummary && (lastSummary.lastSyncAt || lastSummary.timestamp))
     || '';
 
-  const funds = readSheetObjects_(fundsSheet);
+  const funds = readSheetObjects_(fundsSheet).map((f) =>
+    Object.assign({}, f, {
+      sortOrder: parseSortOrderValue_(f['排序']),
+    })
+  );
   const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS), ['代號', '採用策略']).map((h) => {
     const brokerCcy = getBrokerCurrency_(funds, h['券商']);
     const buyFee = getHoldingBuyFeeInCcy_(h, brokerCcy);
@@ -3269,6 +3275,7 @@ function getDashboardData_(options) {
       Object.assign({}, s, {
         策略名稱: String(s['策略名稱'] !== undefined && s['策略名稱'] !== null ? s['策略名稱'] : '').trim(),
         ID: s['ID'] !== undefined && s['ID'] !== null ? String(s['ID']).trim() : '',
+        sortOrder: parseSortOrderValue_(s['排序']),
       })
     ),
     transactions,
@@ -3519,6 +3526,8 @@ function doPost(e) {
       result = handleSaveNavSnapshot_(ss, body);
     } else if (opLower === 'deletenavsnapshot') {
       result = handleDeleteNavSnapshot_(ss, body);
+    } else if (opLower === 'savesortorder') {
+      result = handleSaveSortOrder_(ss, body);
     } else {
       const sheetName = SHEET_ALIAS_MAP[String(body.sheet || '').trim()];
       const editableSheets = [
@@ -4772,6 +4781,7 @@ function computeBrokerAccountSnapshot_(fundRow, allHoldings, allTransactions, al
     broker,
     accountType,
     currency,
+    sortOrder: parseSortOrderValue_(fundRow['排序']),
     usFlatFee: feeCfg.usFlatFee,
     usFeeMode: feeCfg.usFeeMode,
     usFeeParams: feeCfg.usFeeParams,
@@ -5526,19 +5536,138 @@ function updateRowByObject_(sheet, rowIndex, patchObj) {
   sheet.getRange(rowIndex, 1, 1, headers.length).setValues([out]);
 }
 
+function parseSortOrderValue_(val) {
+  if (val === '' || val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+function handleSaveSortOrder_(ss, body) {
+  const rawTarget = String(body.target || '').trim().toLowerCase();
+  const isAccounts = rawTarget === 'accounts' || rawTarget === 'funds' || rawTarget === 'brokers';
+  const isStrategies = rawTarget === 'strategies';
+  if (!isAccounts && !isStrategies) {
+    throw new Error('不支援的排序目標：' + rawTarget);
+  }
+
+  const orderList = Array.isArray(body.orderList) ? body.orderList : [];
+  if (orderList.length === 0) {
+    return { target: isAccounts ? 'accounts' : 'strategies', updatedCount: 0 };
+  }
+
+  const sheetName = isAccounts ? SHEET_NAMES.FUNDS : SHEET_NAMES.STRATEGIES;
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    return { target: isAccounts ? 'accounts' : 'strategies', updatedCount: 0 };
+  }
+
+  ensureSheetColumnsSafely_(sheet, HEADERS[sheetName]);
+  const colMap = getHeaderMap_(sheet);
+  const sortColIdx = colMap['排序'];
+  if (sortColIdx === undefined) {
+    throw new Error(sheetName + ' 缺少「排序」欄位');
+  }
+
+  const textCols = isStrategies ? ['策略名稱', 'ID'] : ['券商'];
+  const rows = readSheetObjects_(sheet, textCols);
+  if (rows.length === 0) {
+    return { target: isAccounts ? 'accounts' : 'strategies', updatedCount: 0 };
+  }
+
+  // 建立唯一順序表（保持傳入順序，強制轉字串去空白）
+  const seenKeys = new Set();
+  const cleanOrder = [];
+  orderList.forEach((rawKey) => {
+    const k = String(rawKey !== undefined && rawKey !== null ? rawKey : '').trim();
+    if (!k || seenKeys.has(k)) return;
+    seenKeys.add(k);
+    cleanOrder.push(k);
+  });
+
+  const orderRank = {};
+  cleanOrder.forEach((k, idx) => {
+    orderRank[k] = idx + 1;
+  });
+
+  const matchedRowIndexes = new Set();
+  let updatedCount = 0;
+
+  rows.forEach((r) => {
+    const nameKey = isAccounts
+      ? String(r['券商'] !== undefined && r['券商'] !== null ? r['券商'] : '').trim()
+      : String(r['策略名稱'] !== undefined && r['策略名稱'] !== null ? r['策略名稱'] : '').trim();
+    const idKey = isStrategies && r['ID'] !== undefined && r['ID'] !== null
+      ? String(r['ID']).trim()
+      : '';
+
+    let rank = null;
+    if (idKey && orderRank[idKey] !== undefined) {
+      rank = orderRank[idKey];
+    } else if (nameKey && orderRank[nameKey] !== undefined) {
+      rank = orderRank[nameKey];
+    }
+
+    if (rank !== null) {
+      const cell = sheet.getRange(r._rowIndex, sortColIdx + 1);
+      cell.setNumberFormat('0');
+      cell.setValue(rank);
+      matchedRowIndexes.add(r._rowIndex);
+      updatedCount++;
+    }
+  });
+
+  // 未出現在 orderList 中的既有列（例如並行新增項目）接在最後端
+  let tailRank = cleanOrder.length;
+  rows.forEach((r) => {
+    if (matchedRowIndexes.has(r._rowIndex)) return;
+    tailRank++;
+    const cell = sheet.getRange(r._rowIndex, sortColIdx + 1);
+    cell.setNumberFormat('0');
+    cell.setValue(tailRank);
+  });
+
+  return {
+    target: isAccounts ? 'accounts' : 'strategies',
+    updatedCount,
+    orderList: cleanOrder,
+  };
+}
+
 function handleCreateRow_(sheet, sheetName, data) {
+  if (sheetName === SHEET_NAMES.FUNDS || sheetName === SHEET_NAMES.STRATEGIES) {
+    ensureSheetColumnsSafely_(sheet, HEADERS[sheetName]);
+  }
   const headers = getSheetHeaders_(sheet);
-  const existing = readSheetObjects_(sheet);
+  const textCols = sheetName === SHEET_NAMES.STRATEGIES ? ['策略名稱', 'ID'] : null;
+  const existing = readSheetObjects_(sheet, textCols);
   const nextRow = existing.length > 0 ? existing[existing.length - 1]._rowIndex + 1 : 2;
 
   const normalized = normalizeWriteData_(sheetName, data, true);
+  if (sheetName === SHEET_NAMES.FUNDS || sheetName === SHEET_NAMES.STRATEGIES) {
+    const rawSort = normalized['排序'];
+    if (rawSort === '' || rawSort === null || rawSort === undefined || !Number.isFinite(Number(rawSort))) {
+      let maxSort = 0;
+      existing.forEach((r) => {
+        const s = parseSortOrderValue_(r['排序']);
+        if (s !== null && s > maxSort) maxSort = s;
+      });
+      if (maxSort === 0 && existing.length > 0) maxSort = existing.length;
+      normalized['排序'] = maxSort + 1;
+    } else {
+      normalized['排序'] = Number(rawSort);
+    }
+  }
   const rowValues = headers.map((h) => (normalized[h] !== undefined ? normalized[h] : ''));
 
   applyTextFormatsBeforeWrite_(sheet, sheetName, nextRow);
   sheet.getRange(nextRow, 1, 1, headers.length).setValues([rowValues]);
   maybeInjectUSFormula_(sheet, sheetName, nextRow, normalized);
 
-  return { rowIndex: nextRow, record: rowArrayToObject_(headers, rowValues, nextRow) };
+  const outRecord = rowArrayToObject_(headers, rowValues, nextRow);
+  if (sheetName === SHEET_NAMES.FUNDS || sheetName === SHEET_NAMES.STRATEGIES) {
+    outRecord.sortOrder = parseSortOrderValue_(outRecord['排序']);
+  }
+  return { rowIndex: nextRow, record: outRecord };
 }
 
 function handleUpdateRow_(sheet, sheetName, body) {

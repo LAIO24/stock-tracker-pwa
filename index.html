@@ -137,6 +137,7 @@
               <p class="card-subtitle">先建立券商／保證金／活存／貸款帳戶，再新增持股與記錄流水</p>
             </div>
             <div class="portfolio-hero-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-open-sort-modal="accounts">↕ 調整帳戶排序</button>
               <button id="btn-open-screenshot-import" type="button" class="btn btn-accent-import btn-sm" data-open-screenshot-import="portfolio">📷 截圖辨識記帳 / 匯入</button>
               <button id="btn-add-fund" type="button" class="btn btn-primary btn-sm">+ 新增帳戶</button>
             </div>
@@ -227,6 +228,27 @@
 
     <!-- ==================== 分頁三：策略檢查表與智慧單試算 ==================== -->
     <section id="view-strategy" class="tab-view" aria-label="策略檢查表與智慧單試算">
+      <div id="strategy-filter-section" class="card section-block">
+        <div class="card-header-row">
+          <div>
+            <h2 class="card-title">策略持股檢視</h2>
+            <p class="card-subtitle">點選策略篩選專屬持股與損益統計；支援自訂策略順序</p>
+          </div>
+          <div class="strategy-header-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-open-sort-modal="strategies">↕ 調整策略排序</button>
+            <button type="button" class="btn btn-primary btn-sm" data-open-add-strategy="1">+ 新增策略</button>
+          </div>
+        </div>
+        <div class="strategy-filter-controls">
+          <div id="strategy-filter-pills" class="strategy-filter-bar" role="tablist" aria-label="策略篩選"></div>
+          <div class="strategy-filter-select-wrap">
+            <label for="strategy-filter-select" class="sr-only">快速切換策略</label>
+            <select id="strategy-filter-select" class="input-control input-control-sm" aria-label="快速切換策略"></select>
+          </div>
+        </div>
+        <div id="strategy-focus-panel" class="strategy-focus-panel hidden"></div>
+      </div>
+
       <div class="strategy-grid">
         <div class="card">
           <div class="card-header-row">
@@ -371,7 +393,10 @@
               <h2 class="card-title">策略與智慧單規則庫</h2>
               <p class="card-subtitle">所有參數皆可自訂，同步寫入 `4_策略與智慧單規則`</p>
             </div>
-            <button id="btn-add-strategy" type="button" class="btn btn-primary btn-sm">+ 新增策略</button>
+            <div class="strategy-header-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-open-sort-modal="strategies">↕ 調整排序</button>
+              <button id="btn-add-strategy" type="button" class="btn btn-primary btn-sm">+ 新增策略</button>
+            </div>
           </div>
           <div id="strategy-rules-list" class="strategy-rules-list"></div>
         </div>
@@ -610,6 +635,7 @@
         </div>
         <div id="settings-test-status" class="status-banner hidden"></div>
         <div class="modal-utility-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-open-sort-modal="accounts">↕ 調整帳戶排序</button>
           <button id="btn-test-connection" type="button" class="btn btn-secondary btn-sm">測試連線</button>
           <button id="btn-clear-cache" type="button" class="btn btn-secondary btn-sm">清除本地快取</button>
           <button id="btn-reset-demo" type="button" class="btn btn-secondary btn-sm">重置展示假資料</button>
@@ -1815,6 +1841,24 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ==================== Modal：帳戶 / 策略自由排序 ==================== -->
+  <div id="modal-sort-order" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sort-order-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="modal-sort-order-title" class="modal-title">調整排序</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-sort-order" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="sort-order-subtitle" class="form-hint" style="margin-top:0;margin-bottom:12px;">拖曳左側 ☰ 或點擊右側 ↑ ↓ 調整顯示順序，儲存後將同步套用至全站。</p>
+        <div id="sort-order-list" class="sort-order-list" role="list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="modal-sort-order">取消</button>
+        <button id="btn-save-sort-order" type="button" class="btn btn-primary">儲存順序</button>
+      </div>
     </div>
   </div>
 

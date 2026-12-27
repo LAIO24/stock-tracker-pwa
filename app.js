@@ -36,6 +36,9 @@ const STORAGE_KEYS = {
   XRAY_AI_PRIVACY_ONLY_PCT: 'stp_xray_ai_privacy_only_pct_v1',
   FESTIVE_THEME: 'stp_festive_theme_v1',
   US_STOCK_NAME_CACHE: 'usStockNameCache',
+  ACCOUNT_SORT_ORDER: 'accountSortOrder',
+  STRATEGY_SORT_ORDER: 'strategySortOrder',
+  STRATEGY_PAGE_FILTER: 'stp_strategy_page_filter_v1',
 };
 
 const THEME_META = {
@@ -65,6 +68,8 @@ const state = {
   holdingGroupExpanded: {},
   txBroker: 'ALL',
   cashflowAccountFilter: 'ALL',
+  strategyPageFilter: localStorage.getItem('stp_strategy_page_filter_v1') || 'ALL',
+  sortModal: { target: 'accounts', items: [], dragIndex: -1, touchDrag: null },
 
   // 📊 持股配置分析（Portfolio X-Ray）狀態
   xray: {
@@ -988,6 +993,44 @@ function handleDemoMutation(payload) {
   const db = getDemoDB();
   const { sheet, operation, id, rowIndex, data } = payload;
 
+  if (operation === 'saveSortOrder') {
+    const rawTarget = String(payload.target || '').trim().toLowerCase();
+    const isAccounts = rawTarget === 'accounts' || rawTarget === 'funds' || rawTarget === 'brokers';
+    const orderList = Array.isArray(payload.orderList)
+      ? payload.orderList.map((k) => String(k ?? '').trim()).filter(Boolean)
+      : [];
+    const rankMap = {};
+    orderList.forEach((k, idx) => { rankMap[k] = idx + 1; });
+    const list = isAccounts ? (db.dashboard.funds || []) : (db.dashboard.strategies || []);
+    let updatedCount = 0;
+    list.forEach((item) => {
+      const nameKey = isAccounts ? String(item.券商 ?? '').trim() : String(item.策略名稱 ?? '').trim();
+      const idKey = !isAccounts && item.ID !== undefined && item.ID !== null ? String(item.ID).trim() : '';
+      const rank = (idKey && rankMap[idKey] !== undefined)
+        ? rankMap[idKey]
+        : (nameKey && rankMap[nameKey] !== undefined ? rankMap[nameKey] : null);
+      if (rank !== null) {
+        item.排序 = rank;
+        item.sortOrder = rank;
+        updatedCount++;
+      }
+    });
+    if (isAccounts) {
+      db.dashboard.funds = sortAccounts(list);
+    } else {
+      db.dashboard.strategies = sortStrategies(list);
+    }
+    saveDemoDB(db);
+    state.dashboard = db.dashboard;
+    return {
+      ok: true,
+      demo: true,
+      mode: 'demo',
+      operation,
+      result: { target: isAccounts ? 'accounts' : 'strategies', updatedCount, orderList },
+    };
+  }
+
   if (operation === 'sellHolding') {
     const idx = db.dashboard.holdings.findIndex((h) => h.ID === id || (rowIndex && h._rowIndex === Number(rowIndex)));
     if (idx === -1) throw new Error('找不到要賣出的部位');
@@ -1811,7 +1854,9 @@ function handleDemoMutation(payload) {
   } else if (sheet === '2_資金與槓桿' || sheet === 'funds') {
     const list = db.dashboard.funds;
     if (operation === 'create') {
-      list.push({ ...data, _rowIndex: list.length + 2 });
+      const nextSort = getNextSortOrderValue(list);
+      const sortVal = parseSortOrderValue(data.排序) ?? nextSort;
+      list.push({ ...data, 排序: sortVal, sortOrder: sortVal, _rowIndex: list.length + 2 });
     } else if (operation === 'update') {
       const idx = list.findIndex((f) => f.券商 === id || (rowIndex && f._rowIndex === Number(rowIndex)));
       if (idx === -1) throw new Error('找不到該帳戶');
@@ -1827,7 +1872,9 @@ function handleDemoMutation(payload) {
       ID: data.ID !== undefined && data.ID !== null ? String(data.ID).trim() : '',
     };
     if (operation === 'create') {
-      list.push({ ...normalizedData, _rowIndex: list.length + 2 });
+      const nextSort = getNextSortOrderValue(list);
+      const sortVal = parseSortOrderValue(normalizedData.排序) ?? nextSort;
+      list.push({ ...normalizedData, 排序: sortVal, sortOrder: sortVal, _rowIndex: list.length + 2 });
     } else if (operation === 'update') {
       const idx = list.findIndex((s) =>
         (rowIndex && s._rowIndex === Number(rowIndex)) ||
@@ -1872,7 +1919,7 @@ function stratNameEq(a, b) {
 }
 
 function findStrategyRecord(meta = {}) {
-  const strategies = (state.dashboard && state.dashboard.strategies) || [];
+  const strategies = sortStrategies((state.dashboard && state.dashboard.strategies) || []);
   const targetId = meta.id !== undefined && meta.id !== null ? String(meta.id).trim() : '';
   const targetName = meta.name !== undefined && meta.name !== null ? String(meta.name).trim() : '';
   const targetRow = meta.rowIndex !== undefined && meta.rowIndex !== '' && meta.rowIndex !== null
@@ -1900,15 +1947,162 @@ function findStrategyRecord(meta = {}) {
   return null;
 }
 
+function parseSortOrderValue(val) {
+  if (val === '' || val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+function getNextSortOrderValue(list) {
+  const arr = Array.isArray(list) ? list : [];
+  let maxSort = 0;
+  arr.forEach((item) => {
+    const s = parseSortOrderValue(item && (item.sortOrder !== undefined ? item.sortOrder : item.排序));
+    if (s !== null && s > maxSort) maxSort = s;
+  });
+  if (maxSort === 0 && arr.length > 0) maxSort = arr.length;
+  return maxSort + 1;
+}
+
+function getLocalSortOrder(target) {
+  const key = target === 'strategies' ? STORAGE_KEYS.STRATEGY_SORT_ORDER : STORAGE_KEYS.ACCOUNT_SORT_ORDER;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((x) => String(x ?? '').trim()).filter(Boolean);
+  } catch (_) {
+    return [];
+  }
+}
+
+function setLocalSortOrder(target, orderList) {
+  const key = target === 'strategies' ? STORAGE_KEYS.STRATEGY_SORT_ORDER : STORAGE_KEYS.ACCOUNT_SORT_ORDER;
+  const clean = Array.isArray(orderList)
+    ? orderList.map((x) => String(x ?? '').trim()).filter(Boolean)
+    : [];
+  try {
+    localStorage.setItem(key, JSON.stringify(clean));
+  } catch (_) { /* ignore */ }
+  return clean;
+}
+
+function getAccountSortKeys(item) {
+  if (typeof item === 'string' || typeof item === 'number') {
+    const s = String(item).trim();
+    return s ? [s] : [];
+  }
+  if (!item || typeof item !== 'object') return [];
+  const name = String(item.券商 ?? item.broker ?? item.name ?? '').trim();
+  return name ? [name] : [];
+}
+
+function getStrategySortKeys(item) {
+  if (typeof item === 'string' || typeof item === 'number') {
+    const s = String(item).trim();
+    return s ? [s] : [];
+  }
+  if (!item || typeof item !== 'object') return [];
+  const keys = [];
+  const idKey = item.ID !== undefined && item.ID !== null ? String(item.ID).trim() : '';
+  const nameKey = item.策略名稱 !== undefined && item.策略名稱 !== null
+    ? String(item.策略名稱).trim()
+    : (item.name !== undefined && item.name !== null ? String(item.name).trim() : '');
+  if (idKey) keys.push(idKey);
+  if (nameKey && nameKey !== idKey) keys.push(nameKey);
+  return keys;
+}
+
+function sortByOrderPreference(list, target) {
+  const arr = Array.isArray(list) ? list.slice() : [];
+  if (arr.length <= 1) return arr;
+  const localOrder = getLocalSortOrder(target);
+  const rankMap = {};
+  localOrder.forEach((k, idx) => {
+    if (rankMap[k] === undefined) rankMap[k] = idx;
+  });
+  const getKeys = target === 'strategies' ? getStrategySortKeys : getAccountSortKeys;
+
+  return arr
+    .map((item, origIdx) => {
+      const keys = getKeys(item);
+      let localRank = Infinity;
+      for (let i = 0; i < keys.length; i++) {
+        if (rankMap[keys[i]] !== undefined) {
+          localRank = rankMap[keys[i]];
+          break;
+        }
+      }
+      const remoteSort = (item && typeof item === 'object')
+        ? parseSortOrderValue(item.sortOrder !== undefined ? item.sortOrder : item.排序)
+        : null;
+      return {
+        item,
+        origIdx,
+        hasLocal: Number.isFinite(localRank),
+        localRank,
+        hasRemote: remoteSort !== null,
+        remoteSort: remoteSort !== null ? remoteSort : Infinity,
+      };
+    })
+    .sort((a, b) => {
+      if (a.hasLocal && b.hasLocal) {
+        if (a.localRank !== b.localRank) return a.localRank - b.localRank;
+        return a.origIdx - b.origIdx;
+      }
+      if (a.hasLocal !== b.hasLocal) return a.hasLocal ? -1 : 1;
+      if (a.hasRemote && b.hasRemote) {
+        if (a.remoteSort !== b.remoteSort) return a.remoteSort - b.remoteSort;
+        return a.origIdx - b.origIdx;
+      }
+      if (a.hasRemote !== b.hasRemote) return a.hasRemote ? -1 : 1;
+      return a.origIdx - b.origIdx;
+    })
+    .map((x) => x.item);
+}
+
+function sortAccounts(list) {
+  return sortByOrderPreference(list, 'accounts');
+}
+
+function sortStrategies(list) {
+  return sortByOrderPreference(list, 'strategies');
+}
+
+function isLegacyUnknownActionError(err) {
+  const msg = String((err && err.message) || err || '');
+  return /不支援|禁止寫入|unknown\s*(action|operation)|無效的?\s*(action|operation)/i.test(msg);
+}
+
 function normalizeDashboardData(data) {
   if (!data || typeof data !== 'object') return data;
+  if (Array.isArray(data.funds)) {
+    data.funds = sortAccounts(
+      data.funds.map((f) => ({
+        ...f,
+        sortOrder: parseSortOrderValue(f && (f.sortOrder !== undefined ? f.sortOrder : f.排序)),
+      }))
+    );
+  }
+  if (Array.isArray(data.brokerAccounts)) {
+    data.brokerAccounts = sortAccounts(
+      data.brokerAccounts.map((acc) => ({
+        ...acc,
+        sortOrder: parseSortOrderValue(acc && (acc.sortOrder !== undefined ? acc.sortOrder : acc.排序)),
+      }))
+    );
+  }
   if (Array.isArray(data.strategies)) {
-    data.strategies = data.strategies.map((s) => ({
-      ...s,
-      ID: s && s.ID !== undefined && s.ID !== null ? String(s.ID).trim() : '',
-      策略名稱: s && s.策略名稱 !== undefined && s.策略名稱 !== null ? String(s.策略名稱).trim() : '',
-      備註: s && s.備註 !== undefined && s.備註 !== null ? String(s.備註) : '',
-    }));
+    data.strategies = sortStrategies(
+      data.strategies.map((s) => ({
+        ...s,
+        ID: s && s.ID !== undefined && s.ID !== null ? String(s.ID).trim() : '',
+        策略名稱: s && s.策略名稱 !== undefined && s.策略名稱 !== null ? String(s.策略名稱).trim() : '',
+        備註: s && s.備註 !== undefined && s.備註 !== null ? String(s.備註) : '',
+        sortOrder: parseSortOrderValue(s && (s.sortOrder !== undefined ? s.sortOrder : s.排序)),
+      }))
+    );
   }
   if (Array.isArray(data.holdings)) {
     data.holdings = data.holdings.map((h) => ({
@@ -2177,8 +2371,9 @@ async function handleImportAllSectors() {
  * 動態取得使用者已建立的帳戶名稱清單（絕不寫死任何預設券商）
  */
 function getUserAccountsList() {
+  const sortedFunds = sortAccounts(state.dashboard.funds || []);
   const set = new Set();
-  (state.dashboard.funds || []).forEach((f) => {
+  sortedFunds.forEach((f) => {
     const name = String(f.券商 || '').trim();
     if (name) set.add(name);
   });
@@ -2191,7 +2386,7 @@ function getAllFilterableAccountNames() {
     const name = String(h.券商 || '').trim();
     if (name) set.add(name);
   });
-  return Array.from(set);
+  return sortAccounts(Array.from(set));
 }
 
 function normalizeCurrency(raw) {
@@ -3348,7 +3543,7 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     if (acc && acc.broker) serverAccountMap[String(acc.broker).trim()] = acc;
   });
 
-  const filteredFunds = allFunds.filter(
+  const filteredFunds = sortAccounts(allFunds).filter(
     (f) => brokerFilter === 'ALL' || String(f.券商).trim() === brokerFilter
   );
   const brokerSnaps = filteredFunds.map((f) =>
@@ -6027,10 +6222,428 @@ function renderCashflowsPanel() {
 
 // ============================ 分頁三：策略檢查表與智慧單試算 ============================
 
+const STRATEGY_FILTER_UNASSIGNED = '__UNASSIGNED__';
+
+function setStrategyPageFilter(filterKey) {
+  const next = filterKey === undefined || filterKey === null || filterKey === ''
+    ? 'ALL'
+    : String(filterKey).trim();
+  state.strategyPageFilter = next || 'ALL';
+  try {
+    localStorage.setItem(STORAGE_KEYS.STRATEGY_PAGE_FILTER, state.strategyPageFilter);
+  } catch (_) { /* ignore */ }
+  renderStrategyFilterAndFocusPanel();
+  renderStrategyRulesList();
+}
+
+function getStrategyHoldingCountMap(holdings) {
+  const countMap = new Map();
+  let unassignedCount = 0;
+  (holdings || []).forEach((h) => {
+    const sName = String(h.採用策略 ?? '').trim();
+    if (!sName) {
+      unassignedCount++;
+      return;
+    }
+    countMap.set(sName, (countMap.get(sName) || 0) + 1);
+  });
+  return { countMap, unassignedCount };
+}
+
+function renderStrategyFilterAndFocusPanel() {
+  const pillsEl = document.getElementById('strategy-filter-pills');
+  const selectEl = document.getElementById('strategy-filter-select');
+  const focusEl = document.getElementById('strategy-focus-panel');
+  if (!pillsEl || !focusEl) return;
+
+  const strategies = sortStrategies(state.dashboard.strategies || []);
+  const allMetrics = computePortfolioMetrics('ALL', 'ALL');
+  const enrichedHoldings = allMetrics.enrichedHoldings || [];
+  const { countMap, unassignedCount } = getStrategyHoldingCountMap(enrichedHoldings);
+
+  // 驗證記憶中的篩選策略是否仍存在（若已刪除則自動退回 ALL）
+  let currentFilter = String(state.strategyPageFilter ?? 'ALL').trim() || 'ALL';
+  if (
+    currentFilter !== 'ALL' &&
+    currentFilter !== STRATEGY_FILTER_UNASSIGNED &&
+    !strategies.some((s) => stratNameEq(s.策略名稱, currentFilter))
+  ) {
+    currentFilter = 'ALL';
+    state.strategyPageFilter = 'ALL';
+    try {
+      localStorage.setItem(STORAGE_KEYS.STRATEGY_PAGE_FILTER, 'ALL');
+    } catch (_) { /* ignore */ }
+  }
+
+  const pillDefs = [
+    { key: 'ALL', label: '全部', count: enrichedHoldings.length },
+    ...strategies.map((s) => {
+      const sName = String(s.策略名稱 ?? '').trim();
+      return {
+        key: sName,
+        label: sName || '（未命名策略）',
+        count: countMap.get(sName) || 0,
+      };
+    }),
+    { key: STRATEGY_FILTER_UNASSIGNED, label: '未分類', count: unassignedCount },
+  ];
+
+  pillsEl.innerHTML = pillDefs
+    .map((p) => {
+      const isActive = p.key === currentFilter || (
+        p.key !== 'ALL' &&
+        p.key !== STRATEGY_FILTER_UNASSIGNED &&
+        currentFilter !== 'ALL' &&
+        currentFilter !== STRATEGY_FILTER_UNASSIGNED &&
+        stratNameEq(p.key, currentFilter)
+      );
+      return `<button type="button" class="strategy-filter-pill ${isActive ? 'active' : ''}" role="tab" aria-selected="${isActive ? 'true' : 'false'}" data-strategy-filter="${escapeHtml(p.key)}"><span>${escapeHtml(p.label)}</span><span class="strategy-pill-count">${p.count}</span></button>`;
+    })
+    .join('');
+
+  if (selectEl) {
+    selectEl.innerHTML = pillDefs
+      .map((p) => {
+        const isSelected = p.key === currentFilter || (
+          p.key !== 'ALL' &&
+          p.key !== STRATEGY_FILTER_UNASSIGNED &&
+          currentFilter !== 'ALL' &&
+          currentFilter !== STRATEGY_FILTER_UNASSIGNED &&
+          stratNameEq(p.key, currentFilter)
+        );
+        return `<option value="${escapeHtml(p.key)}" ${isSelected ? 'selected' : ''}>${escapeHtml(p.label)} (${p.count})</option>`;
+      })
+      .join('');
+    selectEl.value = currentFilter;
+  }
+
+  if (currentFilter === 'ALL') {
+    focusEl.classList.add('hidden');
+    focusEl.innerHTML = '';
+    return;
+  }
+
+  focusEl.classList.remove('hidden');
+  const isUnassigned = currentFilter === STRATEGY_FILTER_UNASSIGNED;
+  const matchedIdx = isUnassigned
+    ? -1
+    : strategies.findIndex((s) => stratNameEq(s.策略名稱, currentFilter));
+  const stratObj = matchedIdx >= 0 ? strategies[matchedIdx] : null;
+  const filteredHoldings = enrichedHoldings.filter((h) => {
+    const hStrat = String(h.採用策略 ?? '').trim();
+    return isUnassigned ? hStrat === '' : stratNameEq(hStrat, currentFilter);
+  });
+
+  const totalMvTwd = filteredHoldings.reduce((s, h) => s + (Number(h._marketValueTwd) || 0), 0);
+  const totalUsdMvTwd = filteredHoldings.reduce((s, h) => s + (h._isUS ? (Number(h._marketValueTwd) || 0) : 0), 0);
+  const totalCostTwd = filteredHoldings.reduce((s, h) => s + (Number(h._costBaseTwd) || 0), 0);
+  const totalPnlTwd = filteredHoldings.reduce((s, h) => s + (Number(h._pnlTwd) || 0), 0);
+  const totalPnlPct = totalCostTwd > 0 ? roundTo((totalPnlTwd / totalCostTwd) * 100, 2) : 0;
+  const weightDenom = allMetrics.investNavTwd > 0 ? allMetrics.investNavTwd : allMetrics.totalExposureTwd;
+  const weightPct = weightDenom > 0 ? roundTo((totalMvTwd / weightDenom) * 100, 1) : 0;
+  const pnlCls = totalPnlTwd > 0 ? 'text-up' : totalPnlTwd < 0 ? 'text-down' : '';
+
+  const typeLabelMap = { none: '無策略', dividend: '長線存股', grid: '存股網格', swing: '波段策略' };
+  let ruleBadgesHtml = '';
+  let rulesDescHtml = '';
+  let editBtnHtml = '';
+  let addHoldingBtnHtml = '';
+  const displayName = isUnassigned ? '未分類持股' : (String(stratObj ? stratObj.策略名稱 : currentFilter).trim());
+
+  if (stratObj) {
+    const sName = String(stratObj.策略名稱 ?? '').trim();
+    const sId = String(stratObj.ID ?? '').trim();
+    const sRow = stratObj._rowIndex !== undefined && stratObj._rowIndex !== null ? String(stratObj._rowIndex) : '';
+    const sType = String(stratObj.策略類型 ?? 'none').trim().toLowerCase();
+    const checks = parseChecklistItems(stratObj.買進前檢查項目JSON);
+    const tiers = parseTrailingTiers(stratObj.階梯移動停利JSON);
+    const noteText = String(stratObj.備註 ?? '').trim();
+    const badgeParts = [`<span class="badge badge-spot">${escapeHtml(typeLabelMap[sType] || sType)}</span>`];
+    if (sType === 'grid' && stratObj['網格間距%']) badgeParts.push(`<span class="badge badge-margin">網格 ${escapeHtml(stratObj['網格間距%'])}%</span>`);
+    if (sType === 'swing' && stratObj['防守停損%']) badgeParts.push(`<span class="badge badge-margin">停損 ${escapeHtml(stratObj['防守停損%'])}%</span>`);
+    if (sType === 'swing' && stratObj['保本啟動獲利%']) badgeParts.push(`<span class="badge badge-neutral">保本 +${escapeHtml(stratObj['保本啟動獲利%'])}%</span>`);
+    if (sType === 'swing' && tiers.length) badgeParts.push(`<span class="badge badge-neutral">移動停利 ${tiers.length} 階</span>`);
+    if (checks.length) badgeParts.push(`<span class="badge badge-neutral">檢查 ${checks.length} 項</span>`);
+    ruleBadgesHtml = badgeParts.join('');
+    rulesDescHtml = noteText
+      ? escapeHtml(noteText)
+      : (checks.length > 0 ? `已設定 ${checks.length} 項買進前檢查規則` : '尚未填寫規則');
+    editBtnHtml = `<button type="button" class="btn btn-secondary btn-sm" data-edit-strategy="${escapeHtml(sName)}" data-strategy-id="${escapeHtml(sId)}" data-strategy-row-index="${escapeHtml(sRow)}" data-strategy-index="${matchedIdx}">編輯策略</button>`;
+    addHoldingBtnHtml = `<button type="button" class="btn btn-primary btn-sm" data-add-holding-for-strategy="${escapeHtml(sName)}">+ 新增此策略持股</button>`;
+  } else {
+    rulesDescHtml = '尚未綁定任何策略標籤的持股部位';
+    addHoldingBtnHtml = `<button type="button" class="btn btn-primary btn-sm" data-add-holding-for-strategy="">+ 新增持股</button>`;
+  }
+
+  const pnlModeHint = typeof getUnrealizedModeCaption === 'function'
+    ? getUnrealizedModeCaption().replace(/^目前口徑：/, '')
+    : '';
+  const summaryHtml = `
+    <div class="strategy-focus-summary">
+      <div class="strategy-focus-head">
+        <div>
+          <div class="strategy-focus-title-row">
+            <h3 class="strategy-focus-name">${escapeHtml(displayName)}</h3>
+            ${ruleBadgesHtml}
+            <span class="badge badge-neutral">${filteredHoldings.length} 檔部位</span>
+          </div>
+          <p class="strategy-focus-rules">${rulesDescHtml}</p>
+        </div>
+        <div class="strategy-focus-actions">
+          ${editBtnHtml}
+          ${addHoldingBtnHtml}
+        </div>
+      </div>
+      <div class="strategy-focus-stats">
+        <div class="strategy-stat-cell">
+          <div class="strategy-stat-label">總市值（折合台幣）</div>
+          <div class="strategy-stat-value">${mMoney(formatCurrencyTwd(totalMvTwd))}</div>
+          ${totalUsdMvTwd > 0 ? `<div class="strategy-stat-sub">含美股 ${mMoney(formatCompactTwd(totalUsdMvTwd))}</div>` : '<div class="strategy-stat-sub">依即時匯率換算</div>'}
+        </div>
+        <div class="strategy-stat-cell">
+          <div class="strategy-stat-label">佔投資部位權重</div>
+          <div class="strategy-stat-value">${weightPct.toFixed(1)}%</div>
+          <div class="strategy-stat-sub">以投資部位淨值計算</div>
+        </div>
+        <div class="strategy-stat-cell">
+          <div class="strategy-stat-label">投入總成本</div>
+          <div class="strategy-stat-value">${mMoney(formatCurrencyTwd(totalCostTwd))}</div>
+          <div class="strategy-stat-sub">${state.pnlIncludeFeeTax === false ? '純價差成本基礎' : '含買進手續費基礎'}</div>
+        </div>
+        <div class="strategy-stat-cell">
+          <div class="strategy-stat-label">未實現損益</div>
+          <div class="strategy-stat-value ${pnlCls}">${mMoney(formatSignedCurrencyTwd(totalPnlTwd))}</div>
+          <div class="strategy-stat-sub ${pnlCls}">${formatSignedPct(totalPnlPct)}${pnlModeHint ? ` ・ ${escapeHtml(pnlModeHint)}` : ''}</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  let holdingsHtml = '';
+  if (filteredHoldings.length === 0) {
+    holdingsHtml = `
+      <div class="strategy-empty-state">
+        <p>此策略目前尚無持股</p>
+        <div class="strategy-empty-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-strategy-filter="ALL">返回全部策略</button>
+          ${isUnassigned
+            ? '<button type="button" class="btn btn-primary btn-sm" data-add-holding-for-strategy="">+ 新增持股</button>'
+            : `<button type="button" class="btn btn-primary btn-sm" data-add-holding-for-strategy="${escapeHtml(displayName)}">+ 新增持股至此策略</button>`}
+        </div>
+      </div>
+    `;
+  } else {
+    const sortedRows = filteredHoldings.slice().sort((a, b) => (Number(b._marketValueTwd) || 0) - (Number(a._marketValueTwd) || 0));
+    holdingsHtml = `
+      <div class="strategy-focus-holdings">
+        ${sortedRows
+          .map((h) => {
+            const isUS = Boolean(h._isUS);
+            const isUsdAcc = getBrokerCurrency(h.券商) === 'USD';
+            const sharesText = mMoney(formatSharesDisplay(Math.abs(toNum(h.股數) || 0), isUS));
+            const avgCostText = mMoney(isUS ? formatCurrencyUsd(h._displayAvgCost || h.成本均價, 2) : formatNum(h._displayAvgCost || h.成本均價, 2));
+            const priceText = isUS ? formatCurrencyUsd(h._price || h.現價, 2) : formatNum(h._price || h.現價, 2);
+            const rowPnlNative = isUsdAcc ? (Number(h._pnl) || 0) : (Number(h._pnlTwd) || 0);
+            const rowPnlCls = rowPnlNative > 0 ? 'text-up' : rowPnlNative < 0 ? 'text-down' : '';
+            const rowPnlText = isUS && isUsdAcc
+              ? `${mMoney(formatSignedCurrencyUsd(h._pnl || 0, 2))} (${formatSignedPct(h._pnlPct || 0)})`
+              : `${mMoney(formatSignedCurrencyTwd(h._pnlTwd || 0))} (${formatSignedPct(h._pnlPct || 0)})`;
+            const usdSubText = isUsdAcc ? ` ≈ ${mMoney(formatSignedCurrencyTwd(h._pnlTwd || 0))}` : '';
+            const isShortOrDeriv = h._isDeriv || String(h.交易類型 || '').trim() === '融券';
+            return `
+              <div class="strategy-holding-row">
+                <div class="strategy-holding-main">
+                  <div class="strategy-holding-title">
+                    <span>${escapeHtml(h.代號)}</span>
+                    <span>${escapeHtml(h.名稱)}</span>
+                    <span class="badge badge-neutral">${escapeHtml(h.券商)}</span>
+                    <span class="badge badge-spot">${escapeHtml(h.交易類型 || '現股')}</span>
+                  </div>
+                  <div class="strategy-holding-meta">
+                    數量：${sharesText} ｜ 均價：${avgCostText} ｜ 現價：${escapeHtml(priceText)}
+                  </div>
+                </div>
+                <div class="strategy-holding-metrics">
+                  <span class="strategy-holding-price">市值 ${mMoney(formatCurrencyTwd(h._marketValueTwd || 0))}</span>
+                  <span class="strategy-holding-pnl ${rowPnlCls}">${rowPnlText}${usdSubText}</span>
+                </div>
+                <div class="strategy-holding-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" data-jump-strategy="${escapeHtml(h.ID)}">智慧單試算</button>
+                  <button type="button" class="btn btn-danger btn-sm" data-sell-holding="${escapeHtml(h.ID)}">${isShortOrDeriv ? '平倉' : '賣出'}</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-edit-holding="${escapeHtml(h.ID)}">編輯</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  focusEl.innerHTML = summaryHtml + holdingsHtml;
+}
+
+function openSortOrderModal(target) {
+  const cleanTarget = target === 'strategies' ? 'strategies' : 'accounts';
+  const settingsModal = document.getElementById('modal-settings');
+  if (settingsModal && !settingsModal.classList.contains('hidden')) {
+    closeModal('modal-settings');
+  }
+
+  let items = [];
+  if (cleanTarget === 'accounts') {
+    const funds = sortAccounts(state.dashboard.funds || []);
+    items = funds
+      .map((f) => {
+        const name = String(f.券商 ?? '').trim();
+        if (!name) return null;
+        const accType = String(f.帳戶類型 || '證券戶').trim();
+        const ccy = normalizeCurrency(f.幣別);
+        return { key: name, label: name, meta: `${accType} · ${ccy}` };
+      })
+      .filter(Boolean);
+  } else {
+    const strategies = sortStrategies(state.dashboard.strategies || []);
+    const typeLabelMap = { none: '無策略', dividend: '長線存股', grid: '存股網格', swing: '波段策略' };
+    items = strategies
+      .map((s) => {
+        const name = String(s.策略名稱 ?? '').trim();
+        const id = s.ID !== undefined && s.ID !== null ? String(s.ID).trim() : '';
+        const key = id || name;
+        if (!key) return null;
+        const sType = String(s.策略類型 ?? 'none').trim().toLowerCase();
+        return { key, label: name || '（未命名策略）', meta: typeLabelMap[sType] || sType };
+      })
+      .filter(Boolean);
+  }
+
+  state.sortModal = { target: cleanTarget, items, dragIndex: -1, touchDrag: null };
+  const titleEl = document.getElementById('modal-sort-order-title');
+  const subtitleEl = document.getElementById('sort-order-subtitle');
+  if (titleEl) titleEl.textContent = cleanTarget === 'accounts' ? '調整帳戶排序' : '調整策略排序';
+  if (subtitleEl) {
+    subtitleEl.textContent = cleanTarget === 'accounts'
+      ? '拖曳左側 ☰ 或點擊右側 ↑ ↓ 調整帳戶順序，儲存後同步套用至全站清單與下拉選單。'
+      : '拖曳左側 ☰ 或點擊右側 ↑ ↓ 調整策略順序，儲存後同步套用至策略檢視與所有策略下拉選單。';
+  }
+  renderSortOrderModalList();
+  openModal('modal-sort-order');
+}
+
+function renderSortOrderModalList() {
+  const listEl = document.getElementById('sort-order-list');
+  if (!listEl) return;
+  const items = (state.sortModal && state.sortModal.items) || [];
+  if (items.length === 0) {
+    listEl.innerHTML = `<div class="empty-state" style="padding:16px;">目前沒有可排序的${state.sortModal && state.sortModal.target === 'strategies' ? '策略' : '帳戶'}。</div>`;
+    return;
+  }
+
+  listEl.innerHTML = items
+    .map((it, idx) => `
+      <div class="sort-order-row" role="listitem" draggable="true" data-sort-idx="${idx}" data-sort-key="${escapeHtml(it.key)}">
+        <span class="sort-drag-handle" aria-label="拖曳排序" title="拖曳調整順序">☰</span>
+        <span class="sort-order-rank">${idx + 1}</span>
+        <div class="sort-order-info">
+          <div class="sort-order-name">${escapeHtml(it.label)}</div>
+          <div class="sort-order-meta">${escapeHtml(it.meta || '')}</div>
+        </div>
+        <div class="sort-order-actions">
+          <button type="button" class="sort-move-btn" data-sort-move="up" data-sort-idx="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="上移">↑</button>
+          <button type="button" class="sort-move-btn" data-sort-move="down" data-sort-idx="${idx}" ${idx === items.length - 1 ? 'disabled' : ''} aria-label="下移">↓</button>
+        </div>
+      </div>
+    `)
+    .join('');
+}
+
+function clearSortDragIndicators() {
+  document.querySelectorAll('#sort-order-list .sort-order-row').forEach((row) => {
+    row.classList.remove('is-dragging', 'is-drag-over-top', 'is-drag-over-bottom');
+  });
+}
+
+function moveSortOrderItem(fromIdx, toIdx) {
+  const items = state.sortModal && state.sortModal.items;
+  if (!Array.isArray(items)) return;
+  if (fromIdx < 0 || fromIdx >= items.length) return;
+  const clampedTo = Math.max(0, Math.min(items.length - 1, toIdx));
+  if (fromIdx === clampedTo) return;
+  const [moved] = items.splice(fromIdx, 1);
+  items.splice(clampedTo, 0, moved);
+  renderSortOrderModalList();
+}
+
+async function saveSortOrderModal() {
+  const target = state.sortModal && state.sortModal.target === 'strategies' ? 'strategies' : 'accounts';
+  const items = (state.sortModal && state.sortModal.items) || [];
+  const orderList = items.map((it) => String(it.key ?? '').trim()).filter(Boolean);
+
+  // 1. 立即寫入 localStorage 並套用畫面
+  setLocalSortOrder(target, orderList);
+  const rankMap = {};
+  orderList.forEach((k, idx) => { rankMap[k] = idx + 1; });
+
+  if (target === 'accounts') {
+    (state.dashboard.funds || []).forEach((f) => {
+      const nameKey = String(f.券商 ?? '').trim();
+      if (rankMap[nameKey] !== undefined) {
+        f.排序 = rankMap[nameKey];
+        f.sortOrder = rankMap[nameKey];
+      }
+    });
+    state.dashboard.funds = sortAccounts(state.dashboard.funds || []);
+    if (Array.isArray(state.dashboard.brokerAccounts)) {
+      state.dashboard.brokerAccounts = sortAccounts(state.dashboard.brokerAccounts);
+    }
+  } else {
+    (state.dashboard.strategies || []).forEach((s) => {
+      const idKey = s.ID !== undefined && s.ID !== null ? String(s.ID).trim() : '';
+      const nameKey = String(s.策略名稱 ?? '').trim();
+      const rank = (idKey && rankMap[idKey] !== undefined)
+        ? rankMap[idKey]
+        : (nameKey && rankMap[nameKey] !== undefined ? rankMap[nameKey] : null);
+      if (rank !== null) {
+        s.排序 = rank;
+        s.sortOrder = rank;
+      }
+    });
+    state.dashboard.strategies = sortStrategies(state.dashboard.strategies || []);
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEYS.CACHE_DASHBOARD, JSON.stringify({
+      cachedAt: new Date().toISOString(),
+      data: state.dashboard,
+    }));
+  } catch (_) { /* ignore */ }
+
+  renderAllDashboardBoundViews();
+  updateHeaderMeta();
+  closeModal('modal-sort-order');
+
+  if (orderList.length === 0) return;
+
+  // 2. 跨裝置同步至 Google Sheets（若為舊版 Code.gs 則靜默保留本機排序）
+  const hasApi = Boolean(getApiUrl());
+  try {
+    await apiPost({ operation: 'saveSortOrder', target, orderList });
+    showToast(hasApi ? '已儲存排序並同步至雲端' : '已儲存排序順序', 'ok');
+  } catch (err) {
+    if (isLegacyUnknownActionError(err)) {
+      showToast('已儲存本機排序（更新 Code.gs 後可跨裝置同步）', 'ok');
+    } else {
+      showToast(`已儲存本機排序，但雲端同步失敗：${err.message || err}`, 'warn');
+    }
+  }
+}
+
 function renderStrategyView() {
-  const strategies = state.dashboard.strategies || [];
+  const strategies = sortStrategies(state.dashboard.strategies || []);
   const holdings = state.dashboard.holdings || [];
   const accounts = getUserAccountsList();
+
+  renderStrategyFilterAndFocusPanel();
 
   const stratSelect = document.getElementById('calc-strategy-select');
   const selectedNorm = String(state.selectedStrategyName ?? '').trim();
@@ -6475,7 +7088,7 @@ function buildSmartOrderParamsPayload() {
 }
 
 function renderStrategyRulesList() {
-  const strategies = state.dashboard.strategies || [];
+  const strategies = sortStrategies(state.dashboard.strategies || []);
   const container = document.getElementById('strategy-rules-list');
 
   if (strategies.length === 0) {
@@ -6484,6 +7097,7 @@ function renderStrategyRulesList() {
   }
 
   const typeLabelMap = { none: '無策略', dividend: '長線存股', grid: '存股網格', swing: '波段策略' };
+  const activeFilter = String(state.strategyPageFilter ?? 'ALL').trim();
 
   container.innerHTML = strategies
     .map((s, idx) => {
@@ -6493,9 +7107,10 @@ function renderStrategyRulesList() {
       const sType = String(s.策略類型 ?? 'none').trim().toLowerCase();
       const checks = parseChecklistItems(s.買進前檢查項目JSON);
       const tiers = parseTrailingTiers(s.階梯移動停利JSON);
+      const isSelected = activeFilter !== 'ALL' && activeFilter !== STRATEGY_FILTER_UNASSIGNED && stratNameEq(activeFilter, sName);
       return `
-        <div class="strategy-rule-card">
-          <div class="strategy-rule-head">
+        <div class="strategy-rule-card ${isSelected ? 'is-selected-strategy' : ''}">
+          <div class="strategy-rule-head strategy-rule-head-clickable" data-select-strategy-card="${escapeHtml(sName)}" title="點擊檢視此策略持股">
             <span class="strategy-rule-name">${escapeHtml(sName || '（未命名策略）')}</span>
             <div class="strategy-rule-actions">
               <button type="button" class="btn btn-secondary btn-sm" data-edit-strategy="${escapeHtml(sName)}" data-strategy-id="${escapeHtml(sId)}" data-strategy-row-index="${escapeHtml(sRow)}" data-strategy-index="${idx}">編輯</button>
@@ -7112,7 +7727,7 @@ function updateHoldingFundingPreview() {
     : '請輸入股數與成本均價';
 }
 
-function openHoldingModal(holdingId = '') {
+function openHoldingModal(holdingId = '', opts = {}) {
   if (!holdingId && !ensureAccountExistsOrPrompt()) return;
 
   const form = document.getElementById('form-holding');
@@ -7127,7 +7742,7 @@ function openHoldingModal(holdingId = '') {
     .join('');
 
   const stratSelect = document.getElementById('holding-strategy');
-  const strategies = state.dashboard.strategies || [];
+  const strategies = sortStrategies(state.dashboard.strategies || []);
   stratSelect.innerHTML = strategies
     .map((s) => {
       const sName = String(s.策略名稱 ?? '').trim();
@@ -7171,6 +7786,15 @@ function openHoldingModal(holdingId = '') {
     const divLabelEl = document.getElementById('holding-dividend-label');
     if (divLabelEl) divLabelEl.textContent = '累計除權息金額 (NT$)';
     state.holdingFeeManual = false;
+    if (opts && opts.defaultStrategy !== undefined && opts.defaultStrategy !== null) {
+      const defStrat = String(opts.defaultStrategy).trim();
+      if (defStrat && defStrat !== 'ALL' && defStrat !== STRATEGY_FILTER_UNASSIGNED) {
+        if (!strategies.some((s) => stratNameEq(s.策略名稱, defStrat))) {
+          stratSelect.innerHTML += `<option value="${escapeHtml(defStrat)}">${escapeHtml(defStrat)}</option>`;
+        }
+        stratSelect.value = defStrat;
+      }
+    }
     if (buyRadio) buyRadio.checked = true;
     if (fundingGroup) fundingGroup.classList.remove('hidden');
     if (shortcutBar) shortcutBar.classList.remove('hidden');
@@ -9090,6 +9714,31 @@ function bindEvents() {
     const jumpBtn = e.target.closest('[data-jump-strategy]');
     if (jumpBtn) { jumpToStrategyWithHolding(jumpBtn.dataset.jumpStrategy); return; }
 
+    const openSortBtn = e.target.closest('[data-open-sort-modal]');
+    if (openSortBtn) {
+      openSortOrderModal(openSortBtn.dataset.openSortModal);
+      return;
+    }
+
+    const openAddStratBtn = e.target.closest('[data-open-add-strategy]');
+    if (openAddStratBtn) {
+      openStrategyModal('');
+      return;
+    }
+
+    const stratFilterBtn = e.target.closest('[data-strategy-filter]');
+    if (stratFilterBtn) {
+      setStrategyPageFilter(stratFilterBtn.dataset.strategyFilter);
+      return;
+    }
+
+    const addHoldingForStratBtn = e.target.closest('[data-add-holding-for-strategy]');
+    if (addHoldingForStratBtn) {
+      const defStrat = addHoldingForStratBtn.dataset.addHoldingForStrategy;
+      openHoldingModal('', { defaultStrategy: defStrat });
+      return;
+    }
+
     const toggleViewBtn = e.target.closest('[data-toggle-holdings-view]');
     if (toggleViewBtn) {
       state.portfolioViewMode = state.portfolioViewMode === 'compact' ? 'group' : 'compact';
@@ -9820,6 +10469,26 @@ function bindEvents() {
     }
   });
 
+  const strategyFilterSelect = document.getElementById('strategy-filter-select');
+  if (strategyFilterSelect) {
+    strategyFilterSelect.addEventListener('change', (e) => {
+      setStrategyPageFilter(e.target.value);
+    });
+  }
+
+  const strategyFocusPanel = document.getElementById('strategy-focus-panel');
+  if (strategyFocusPanel) {
+    strategyFocusPanel.addEventListener('click', (e) => {
+      const editBtn = e.target.closest('[data-edit-strategy]');
+      if (!editBtn) return;
+      openStrategyModal(editBtn.dataset.editStrategy, {
+        id: editBtn.dataset.strategyId,
+        rowIndex: editBtn.dataset.strategyRowIndex,
+        index: editBtn.dataset.strategyIndex,
+      });
+    });
+  }
+
   document.getElementById('strategy-rules-list').addEventListener('click', (e) => {
     const editBtn = e.target.closest('[data-edit-strategy]');
     if (editBtn) {
@@ -9838,8 +10507,138 @@ function bindEvents() {
         rowIndex: delBtn.dataset.strategyRowIndex,
         index: delBtn.dataset.strategyIndex,
       });
+      return;
+    }
+    const cardHead = e.target.closest('[data-select-strategy-card]');
+    if (cardHead) {
+      setStrategyPageFilter(cardHead.dataset.selectStrategyCard);
+      const section = document.getElementById('strategy-filter-section');
+      if (section && typeof section.scrollIntoView === 'function') {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   });
+
+  // 帳戶 / 策略自由排序 Modal 互動（按鈕上下移 + 桌面拖曳 + 手機觸控拖曳）
+  const sortModalEl = document.getElementById('modal-sort-order');
+  const sortListEl = document.getElementById('sort-order-list');
+  const saveSortBtn = document.getElementById('btn-save-sort-order');
+  if (sortModalEl) {
+    sortModalEl.addEventListener('click', (e) => {
+      const moveBtn = e.target.closest('[data-sort-move]');
+      if (!moveBtn || moveBtn.disabled) return;
+      const idx = Number(moveBtn.dataset.sortIdx);
+      if (!Number.isInteger(idx)) return;
+      const dir = moveBtn.dataset.sortMove;
+      moveSortOrderItem(idx, dir === 'up' ? idx - 1 : idx + 1);
+    });
+  }
+  if (saveSortBtn) {
+    saveSortBtn.addEventListener('click', saveSortOrderModal);
+  }
+  if (sortListEl) {
+    sortListEl.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('.sort-order-row');
+      if (!row) return;
+      const idx = Number(row.dataset.sortIdx);
+      if (!Number.isInteger(idx)) return;
+      state.sortModal.dragIndex = idx;
+      row.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', String(idx)); } catch (_) { /* ignore */ }
+      }
+    });
+    sortListEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      const row = e.target.closest('.sort-order-row');
+      if (!row) return;
+      const targetIdx = Number(row.dataset.sortIdx);
+      if (!Number.isInteger(targetIdx) || targetIdx === state.sortModal.dragIndex) return;
+      const rect = row.getBoundingClientRect();
+      const insertAfter = e.clientY > rect.top + rect.height / 2;
+      sortListEl.querySelectorAll('.sort-order-row').forEach((r) => {
+        if (r === row) return;
+        r.classList.remove('is-drag-over-top', 'is-drag-over-bottom');
+      });
+      row.classList.toggle('is-drag-over-top', !insertAfter);
+      row.classList.toggle('is-drag-over-bottom', insertAfter);
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    });
+    sortListEl.addEventListener('dragleave', (e) => {
+      const row = e.target.closest('.sort-order-row');
+      if (row) row.classList.remove('is-drag-over-top', 'is-drag-over-bottom');
+    });
+    sortListEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const row = e.target.closest('.sort-order-row');
+      const fromIdx = state.sortModal.dragIndex;
+      state.sortModal.dragIndex = -1;
+      if (!row || !Number.isInteger(fromIdx) || fromIdx < 0) {
+        clearSortDragIndicators();
+        return;
+      }
+      const rawTo = Number(row.dataset.sortIdx);
+      const rect = row.getBoundingClientRect();
+      const insertAfter = e.clientY > rect.top + rect.height / 2;
+      clearSortDragIndicators();
+      if (!Number.isInteger(rawTo)) return;
+      let toIdx = insertAfter ? rawTo + 1 : rawTo;
+      if (fromIdx < toIdx) toIdx--;
+      moveSortOrderItem(fromIdx, toIdx);
+    });
+    sortListEl.addEventListener('dragend', () => {
+      state.sortModal.dragIndex = -1;
+      clearSortDragIndicators();
+    });
+
+    // 手機觸控拖曳（僅從左側 ☰ 把手觸發，不影響清單捲動）
+    sortListEl.addEventListener('touchstart', (e) => {
+      const handle = e.target.closest('.sort-drag-handle');
+      if (!handle) return;
+      const row = handle.closest('.sort-order-row');
+      if (!row || !e.touches || !e.touches[0]) return;
+      const idx = Number(row.dataset.sortIdx);
+      if (!Number.isInteger(idx)) return;
+      state.sortModal.touchDrag = { fromIdx: idx, toIdx: idx, insertAfter: false };
+      row.classList.add('is-dragging');
+    }, { passive: true });
+    sortListEl.addEventListener('touchmove', (e) => {
+      if (!state.sortModal.touchDrag || !e.touches || !e.touches[0]) return;
+      e.preventDefault();
+      const touch = e.touches[0];
+      const elAtPoint = document.elementFromPoint(touch.clientX, touch.clientY);
+      const targetRow = elAtPoint && elAtPoint.closest ? elAtPoint.closest('.sort-order-row') : null;
+      if (!targetRow || !sortListEl.contains(targetRow)) return;
+      const rawTo = Number(targetRow.dataset.sortIdx);
+      if (!Number.isInteger(rawTo)) return;
+      const rect = targetRow.getBoundingClientRect();
+      const insertAfter = touch.clientY > rect.top + rect.height / 2;
+      sortListEl.querySelectorAll('.sort-order-row').forEach((r) => {
+        if (r === targetRow && rawTo !== state.sortModal.touchDrag.fromIdx) {
+          r.classList.toggle('is-drag-over-top', !insertAfter);
+          r.classList.toggle('is-drag-over-bottom', insertAfter);
+        } else {
+          r.classList.remove('is-drag-over-top', 'is-drag-over-bottom');
+        }
+      });
+      state.sortModal.touchDrag.toIdx = rawTo;
+      state.sortModal.touchDrag.insertAfter = insertAfter;
+    }, { passive: false });
+    const finishTouchDrag = () => {
+      const td = state.sortModal.touchDrag;
+      state.sortModal.touchDrag = null;
+      clearSortDragIndicators();
+      if (!td) return;
+      let toIdx = td.insertAfter ? td.toIdx + 1 : td.toIdx;
+      if (td.fromIdx < toIdx) toIdx--;
+      if (td.fromIdx !== toIdx) {
+        moveSortOrderItem(td.fromIdx, toIdx);
+      }
+    };
+    sortListEl.addEventListener('touchend', finishTouchDrag);
+    sortListEl.addEventListener('touchcancel', finishTouchDrag);
+  }
 
   document.getElementById('strategy-type').addEventListener('change', toggleStrategyModalFields);
 
@@ -10967,7 +11766,7 @@ function setScreenshotStatusBanner(text = '', type = '') {
 
 function getInvestmentAccountsForImport() {
   const allAccounts = getUserAccountsList();
-  const investOnly = (state.dashboard.funds || [])
+  const investOnly = sortAccounts(state.dashboard.funds || [])
     .filter((f) => {
       const name = String(f.券商 || '').trim();
       const accType = String(f.帳戶類型 || '證券戶').trim();
@@ -10975,7 +11774,7 @@ function getInvestmentAccountsForImport() {
     })
     .map((f) => String(f.券商 || '').trim());
   const deduped = Array.from(new Set(investOnly));
-  return deduped.length > 0 ? deduped : allAccounts;
+  return deduped.length > 0 ? sortAccounts(deduped) : allAccounts;
 }
 
 function populateScreenshotTargetBrokerSelect(preferredHint = '') {
@@ -11171,7 +11970,7 @@ function renderScreenshotReviewTable() {
   const container = document.getElementById('screenshot-review-rows');
   if (!container) return;
   const rows = state.screenshotImport.rows || [];
-  const strategies = (state.dashboard && state.dashboard.strategies) || [];
+  const strategies = sortStrategies((state.dashboard && state.dashboard.strategies) || []);
   const strategyOptions = ['<option value="">（不指定）</option>']
     .concat(strategies.map((s) => `<option value="${escapeHtml(s.策略名稱)}">${escapeHtml(s.策略名稱)}</option>`));
 
@@ -12272,8 +13071,18 @@ function computePortfolioXrayData(allMetrics = null) {
       pctOfNav: investNavTwd > 0 ? (x.valueTwd / investNavTwd) * 100 : 0,
     }));
 
+  const orderedStratNames = sortStrategies(state.dashboard.strategies || [])
+    .map((s) => String(s.策略名稱 ?? '').trim())
+    .filter(Boolean);
+  const stratOrderRank = {};
+  orderedStratNames.forEach((n, i) => { stratOrderRank[n] = i; });
   const strategyItems = Array.from(strategyMap.values())
-    .sort((a, b) => b.valueTwd - a.valueTwd)
+    .sort((a, b) => {
+      const ra = stratOrderRank[a.name] !== undefined ? stratOrderRank[a.name] : Infinity;
+      const rb = stratOrderRank[b.name] !== undefined ? stratOrderRank[b.name] : Infinity;
+      if (ra !== rb) return ra - rb;
+      return b.valueTwd - a.valueTwd;
+    })
     .map((x, idx) => ({
       name: x.name,
       valueTwd: x.valueTwd,
@@ -12500,9 +13309,9 @@ function computePortfolioXrayData(allMetrics = null) {
   });
 
   const strategyActualMap = {};
-  (state.dashboard.strategies || []).forEach((s) => {
+  sortStrategies(state.dashboard.strategies || []).forEach((s) => {
     const n = String(s.策略名稱 ?? '').trim();
-    if (n && n !== '無策略' && n !== '未分類' && !strategyActualMap[n]) strategyActualMap[n] = 0;
+    if (n && n !== '無策略' && n !== '未分類' && strategyActualMap[n] === undefined) strategyActualMap[n] = 0;
   });
   strategyItems.forEach((st) => {
     strategyActualMap[st.name] = (strategyActualMap[st.name] || 0) + st.valueTwd;
