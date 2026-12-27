@@ -39,6 +39,9 @@ const STORAGE_KEYS = {
   ACCOUNT_SORT_ORDER: 'accountSortOrder',
   STRATEGY_SORT_ORDER: 'strategySortOrder',
   STRATEGY_PAGE_FILTER: 'stp_strategy_page_filter_v1',
+  CUSTOM_RETURN_RANGE: 'stp_custom_return_range_v1',
+  MA_ALERTS_READ: 'stp_ma_alerts_read_v1',
+  STRATEGY_SUBTAB: 'stp_strategy_subtab_v1',
 };
 
 const THEME_META = {
@@ -69,6 +72,24 @@ const state = {
   txBroker: 'ALL',
   cashflowAccountFilter: 'ALL',
   strategyPageFilter: localStorage.getItem('stp_strategy_page_filter_v1') || 'ALL',
+  strategySubTab: localStorage.getItem('stp_strategy_subtab_v1') === 'ma' ? 'ma' : 'holdings',
+  maFilter: 'ALL',
+  maAlertBannerCollapsed: false,
+  maHighlightSymbol: '',
+  customReturn: (() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('stp_custom_return_range_v1') || 'null');
+      if (parsed && typeof parsed === 'object') {
+        return {
+          open: Boolean(parsed.open),
+          preset: String(parsed.preset || '30d'),
+          startDate: String(parsed.startDate || ''),
+          endDate: String(parsed.endDate || ''),
+        };
+      }
+    } catch (_) { /* ignore */ }
+    return { open: false, preset: '30d', startDate: '', endDate: '' };
+  })(),
   sortModal: { target: 'accounts', items: [], dragIndex: -1, touchDrag: null },
 
   // 📊 持股配置分析（Portfolio X-Ray）狀態
@@ -559,6 +580,8 @@ function createInitialDemoDB() {
           備註: '範例股票質押借款（維持率 211%）',
         },
       ],
+      maCache: buildDemoMaCache(),
+      maRules: buildDemoMaRules(),
       stockLookup: Array.from(lookupMap.values()),
       meta: {
         usdTwd: 32.15,
@@ -569,6 +592,73 @@ function createInitialDemoDB() {
     },
     sectors: sectorsData,
   };
+}
+
+function buildDemoMaCache() {
+  const nowStr = '2026-12-09 14:35:00';
+  return {
+    '2330': {
+      代號: '2330', 市場: 'TW', 最新收盤日: '2026-12-09', 最新收盤價: 1080, 前一日收盤價: 1065,
+      MA5: 1070, MA10: 1058, MA20: 1035, MA60: 1010, MA120: 965, MA240: 920,
+      slopes: { 5: 'up', 10: 'up', 20: 'up', 60: 'up', 120: 'up', 240: 'up' },
+      crosses: { '5_10': null, '5_20': null, '10_20': null, '20_60': null, '60_240': null, price_5: null, price_10: null, price_20: null, price_60: null, price_120: null, price_240: null },
+      均線排列狀態: 'bull', 更新時間: nowStr,
+    },
+    '0050': {
+      代號: '0050', 市場: 'TW', 最新收盤日: '2026-12-09', 最新收盤價: 185.5, 前一日收盤價: 186.2,
+      MA5: 186.1, MA10: 185.8, MA20: 183.4, MA60: 181.2, MA120: 176.5, MA240: 196.0,
+      slopes: { 5: 'flat', 10: 'flat', 20: 'up', 60: 'up', 120: 'up', 240: 'up' },
+      crosses: { '5_10': null, '5_20': null, '10_20': null, '20_60': null, '60_240': null, price_5: 'below', price_10: 'below', price_20: null, price_60: null, price_120: null, price_240: null },
+      均線排列狀態: 'neutral', 更新時間: nowStr,
+    },
+    '3037': {
+      代號: '3037', 市場: 'TW', 最新收盤日: '2026-12-09', 最新收盤價: 142, 前一日收盤價: 148,
+      MA5: 146.5, MA10: 150.2, MA20: 154.0, MA60: 161.5, MA120: 168.0, MA240: 172.0,
+      slopes: { 5: 'down', 10: 'down', 20: 'down', 60: 'down', 120: 'down', 240: 'down' },
+      crosses: { '5_10': null, '5_20': null, '10_20': null, '20_60': null, '60_240': null, price_5: 'below', price_10: 'below', price_20: null, price_60: null, price_120: null, price_240: null },
+      均線排列狀態: 'bear', 更新時間: nowStr,
+    },
+    NVDA: {
+      代號: 'NVDA', 市場: 'US', 最新收盤日: '2026-12-08', 最新收盤價: 141.5, 前一日收盤價: 138.2,
+      MA5: 139.0, MA10: 136.5, MA20: 132.0, MA60: 126.4, MA120: 118.2, MA240: 105.0,
+      slopes: { 5: 'up', 10: 'up', 20: 'up', 60: 'up', 120: 'up', 240: 'up' },
+      crosses: { '5_10': 'golden', '5_20': null, '10_20': null, '20_60': null, '60_240': null, price_5: null, price_10: null, price_20: null, price_60: null, price_120: null, price_240: null },
+      均線排列狀態: 'bull', 更新時間: nowStr,
+    },
+  };
+}
+
+function buildDemoMaRules() {
+  return [
+    {
+      規則ID: 'MAR-DEMO-001',
+      套用範圍: 'strategy',
+      目標對象: '波段策略',
+      規則名稱: '跌破 20MA 防守警示',
+      條件類型: 'price_below_ma',
+      主均線: 20,
+      次均線: '',
+      門檻數值: '',
+      警示等級: 'danger',
+      行動備註: '考慮清倉或減碼',
+      啟用: true,
+      建立時間: '2026-12-01 09:00:00',
+    },
+    {
+      規則ID: 'MAR-DEMO-002',
+      套用範圍: 'strategy',
+      目標對象: '存股策略',
+      規則名稱: '年線負乖離 -5% 加碼第 1 階',
+      條件類型: 'bias_below',
+      主均線: 240,
+      次均線: '',
+      門檻數值: -5,
+      警示等級: 'opportunity',
+      行動備註: '分批布局第 1 階',
+      啟用: true,
+      建立時間: '2026-12-01 09:05:00',
+    },
+  ];
 }
 
 function buildDemoNavHistory() {
@@ -992,6 +1082,63 @@ async function apiPost(payload, options = {}) {
 function handleDemoMutation(payload) {
   const db = getDemoDB();
   const { sheet, operation, id, rowIndex, data } = payload;
+
+  if (operation === 'refreshMovingAverages') {
+    db.dashboard.maCache = db.dashboard.maCache || buildDemoMaCache();
+    const nowStr = formatDateTimeNow();
+    const filterSyms = Array.isArray(payload.symbols) && payload.symbols.length > 0
+      ? payload.symbols.map((s) => String(s ?? '').trim().toUpperCase())
+      : Object.keys(db.dashboard.maCache);
+    filterSyms.forEach((sym) => {
+      if (db.dashboard.maCache[sym]) db.dashboard.maCache[sym].更新時間 = nowStr;
+    });
+    saveDemoDB(db);
+    state.dashboard = db.dashboard;
+    return {
+      ok: true,
+      demo: true,
+      mode: 'demo',
+      operation,
+      result: { ok: true, updatedCount: filterSyms.filter((s) => db.dashboard.maCache[s]).length, totalTargets: filterSyms.length, partial: false, failedSymbols: [], maCache: db.dashboard.maCache },
+    };
+  }
+
+  if (operation === 'saveMaRule') {
+    db.dashboard.maRules = Array.isArray(db.dashboard.maRules) ? db.dashboard.maRules : [];
+    const raw = payload.data || payload || {};
+    const scope = String(raw.套用範圍 || raw.scope || 'strategy').trim().toLowerCase() === 'symbol' ? 'symbol' : 'strategy';
+    const target = String(raw.目標對象 !== undefined ? raw.目標對象 : (raw.target || '')).trim();
+    const normalizedTarget = scope === 'symbol' ? target.toUpperCase() : target;
+    const ruleId = String(raw.規則ID || payload.id || '').trim() || `MAR-DEMO-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const nextRule = {
+      規則ID: ruleId,
+      套用範圍: scope,
+      目標對象: normalizedTarget,
+      規則名稱: String(raw.規則名稱 || raw.name || '').trim(),
+      條件類型: String(raw.條件類型 || raw.condition || 'price_below_ma').trim(),
+      主均線: Number(raw.主均線 !== undefined ? raw.主均線 : (raw.mainMa || 20)) || 20,
+      次均線: raw.次均線 !== undefined && raw.次均線 !== '' && raw.次均線 !== null ? Number(raw.次均線) : (raw.subMa !== undefined && raw.subMa !== '' && raw.subMa !== null ? Number(raw.subMa) : ''),
+      門檻數值: raw.門檻數值 !== undefined && raw.門檻數值 !== '' && raw.門檻數值 !== null ? Number(raw.門檻數值) : (raw.threshold !== undefined && raw.threshold !== '' && raw.threshold !== null ? Number(raw.threshold) : ''),
+      警示等級: String(raw.警示等級 || raw.level || 'warn').trim().toLowerCase(),
+      行動備註: String(raw.行動備註 !== undefined ? raw.行動備註 : (raw.note || '')).trim(),
+      啟用: raw.啟用 !== undefined ? isTruthyFlag(raw.啟用) : (raw.enabled !== undefined ? isTruthyFlag(raw.enabled) : true),
+      建立時間: formatDateTimeNow(),
+    };
+    const existIdx = db.dashboard.maRules.findIndex((r) => String(r.規則ID ?? '').trim() === ruleId);
+    if (existIdx >= 0) db.dashboard.maRules[existIdx] = { ...db.dashboard.maRules[existIdx], ...nextRule };
+    else db.dashboard.maRules.push(nextRule);
+    saveDemoDB(db);
+    state.dashboard = db.dashboard;
+    return { ok: true, demo: true, mode: 'demo', operation, result: { rule: nextRule, maRules: db.dashboard.maRules } };
+  }
+
+  if (operation === 'deleteMaRule') {
+    const targetId = String(payload.id || payload.ruleId || '').trim();
+    db.dashboard.maRules = (db.dashboard.maRules || []).filter((r) => String(r.規則ID ?? '').trim() !== targetId);
+    saveDemoDB(db);
+    state.dashboard = db.dashboard;
+    return { ok: true, demo: true, mode: 'demo', operation, result: { deleted: true, deletedRuleId: targetId, maRules: db.dashboard.maRules } };
+  }
 
   if (operation === 'saveSortOrder') {
     const rawTarget = String(payload.target || '').trim().toLowerCase();
@@ -2117,6 +2264,62 @@ function normalizeDashboardData(data) {
       ...t,
       策略: t && t.策略 !== undefined && t.策略 !== null ? String(t.策略).trim() : '',
     }));
+  }
+  if (data.maCache && typeof data.maCache === 'object' && !Array.isArray(data.maCache)) {
+    const normCache = {};
+    Object.keys(data.maCache).forEach((rawKey) => {
+      const entry = data.maCache[rawKey];
+      if (!entry || typeof entry !== 'object') return;
+      const sym = String(entry.代號 !== undefined && entry.代號 !== null ? entry.代號 : rawKey).trim().toUpperCase();
+      if (!sym) return;
+      let slopes = entry.slopes;
+      if (!slopes || typeof slopes !== 'object') {
+        try { slopes = JSON.parse(entry.MA斜率JSON || '{}'); } catch (_) { slopes = {}; }
+      }
+      let crosses = entry.crosses;
+      if (!crosses || typeof crosses !== 'object') {
+        try { crosses = JSON.parse(entry.MA交叉JSON || '{}'); } catch (_) { crosses = {}; }
+      }
+      normCache[sym] = {
+        ...entry,
+        代號: sym,
+        市場: String(entry.市場 || 'TW').trim().toUpperCase(),
+        最新收盤日: String(entry.最新收盤日 || '').trim(),
+        最新收盤價: toNum(entry.最新收盤價),
+        前一日收盤價: toNum(entry.前一日收盤價),
+        MA5: toNum(entry.MA5),
+        MA10: toNum(entry.MA10),
+        MA20: toNum(entry.MA20),
+        MA60: toNum(entry.MA60),
+        MA120: toNum(entry.MA120),
+        MA240: toNum(entry.MA240),
+        slopes: (slopes && typeof slopes === 'object') ? slopes : {},
+        crosses: (crosses && typeof crosses === 'object') ? crosses : {},
+        均線排列狀態: String(entry.均線排列狀態 || 'neutral').trim(),
+        更新時間: String(entry.更新時間 || '').trim(),
+      };
+    });
+    data.maCache = normCache;
+  } else if (!data.maCache) {
+    data.maCache = {};
+  }
+  if (Array.isArray(data.maRules)) {
+    data.maRules = data.maRules.map((r) => ({
+      ...r,
+      規則ID: String(r && r.規則ID !== undefined && r.規則ID !== null ? r.規則ID : '').trim(),
+      套用範圍: String((r && r.套用範圍) || 'strategy').trim().toLowerCase(),
+      目標對象: String(r && r.目標對象 !== undefined && r.目標對象 !== null ? r.目標對象 : '').trim(),
+      規則名稱: String((r && r.規則名稱) || '').trim(),
+      條件類型: String((r && r.條件類型) || 'price_below_ma').trim(),
+      主均線: Number(r && r.主均線) || 20,
+      次均線: r && r.次均線 !== '' && r.次均線 !== null && r.次均線 !== undefined ? Number(r.次均線) : '',
+      門檻數值: r && r.門檻數值 !== '' && r.門檻數值 !== null && r.門檻數值 !== undefined ? Number(r.門檻數值) : '',
+      警示等級: String((r && r.警示等級) || 'warn').trim().toLowerCase(),
+      行動備註: String((r && r.行動備註) || '').trim(),
+      啟用: r && (r.啟用 === '' || r.啟用 === undefined || r.啟用 === null) ? true : isTruthyFlag(r && r.啟用),
+    }));
+  } else if (!data.maRules) {
+    data.maRules = [];
   }
   return data;
 }
@@ -3880,7 +4083,1041 @@ function getLatestMarketReturns() {
       qtd: latest ? (toNum(latest['美股當季報酬%']) ?? 0) : 0,
       ytd: latest ? (toNum(latest['美股當年報酬%']) ?? 0) : 0,
     },
+    rows,
+    latestDate: latest ? latest._date : '',
+    earliestDate: rows.length > 0 ? rows[0]._date : '',
   };
+}
+
+// ==================== 模組一：本地時區日期區間與自訂報酬查詢 ====================
+
+function formatYyMmDd(ymd) {
+  const norm = normalizeDateStr(ymd);
+  if (!norm || !/^\d{4}-\d{2}-\d{2}$/.test(norm)) return '--.--.--';
+  return `${norm.slice(2, 4)}.${norm.slice(5, 7)}.${norm.slice(8, 10)}`;
+}
+
+function formatRangeShort(startYmd, endYmd) {
+  if (!startYmd || !endYmd) return '(--.--.----)';
+  return `(${formatYyMmDd(startYmd)}-${formatYyMmDd(endYmd)})`;
+}
+
+function shiftLocalDateYmd(ymd, delta = {}) {
+  const norm = normalizeDateStr(ymd) || formatDateToday();
+  const parts = norm.split('-').map(Number);
+  const d = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
+  if (delta.years) d.setFullYear(d.getFullYear() + delta.years);
+  if (delta.months) d.setMonth(d.getMonth() + delta.months);
+  if (delta.days) d.setDate(d.getDate() + delta.days);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function getPeriodDateRanges(navRows) {
+  const rows = (navRows || [])
+    .map((r) => ({ ...r, _date: normalizeDateStr(r.日期) }))
+    .filter((r) => r._date && /^\d{4}-\d{2}-\d{2}$/.test(r._date))
+    .sort((a, b) => (a._date < b._date ? -1 : a._date > b._date ? 1 : 0));
+
+  const endDate = rows.length > 0 ? rows[rows.length - 1]._date : formatDateToday();
+  const earliestDate = rows.length > 0 ? rows[0]._date : endDate;
+  const year = endDate.slice(0, 4);
+  const month = Number(endDate.slice(5, 7));
+  const qStartMonth = Math.floor((month - 1) / 3) * 3 + 1;
+
+  const rawMtdStart = `${year}-${pad2(month)}-01`;
+  const rawQtdStart = `${year}-${pad2(qStartMonth)}-01`;
+  const rawYtdStart = `${year}-01-01`;
+
+  const alignStart = (rawStart) => (earliestDate && earliestDate > rawStart ? earliestDate : rawStart);
+
+  const mtdStart = alignStart(rawMtdStart);
+  const qtdStart = alignStart(rawQtdStart);
+  const ytdStart = alignStart(rawYtdStart);
+
+  return {
+    earliestDate,
+    endDate,
+    mtd: { start: mtdStart, end: endDate, label: formatRangeShort(mtdStart, endDate) },
+    qtd: { start: qtdStart, end: endDate, label: formatRangeShort(qtdStart, endDate) },
+    ytd: { start: ytdStart, end: endDate, label: formatRangeShort(ytdStart, endDate) },
+  };
+}
+
+function saveCustomReturnPrefs() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.CUSTOM_RETURN_RANGE, JSON.stringify({
+      open: Boolean(state.customReturn && state.customReturn.open),
+      preset: String((state.customReturn && state.customReturn.preset) || '30d'),
+      startDate: String((state.customReturn && state.customReturn.startDate) || ''),
+      endDate: String((state.customReturn && state.customReturn.endDate) || ''),
+    }));
+  } catch (_) { /* ignore */ }
+}
+
+function getSortedValidNavRows(navRows) {
+  return (navRows || [])
+    .map((r) => ({ ...r, _date: normalizeDateStr(r.日期) }))
+    .filter((r) => r._date && /^\d{4}-\d{2}-\d{2}$/.test(r._date))
+    .sort((a, b) => (a._date < b._date ? -1 : a._date > b._date ? 1 : 0));
+}
+
+function snapNavRowForDate(sortedRows, targetYmd, snapFirstIfBefore = false) {
+  if (!Array.isArray(sortedRows) || sortedRows.length === 0 || !targetYmd) return null;
+  for (let i = sortedRows.length - 1; i >= 0; i--) {
+    if (sortedRows[i]._date <= targetYmd) return sortedRows[i];
+  }
+  return snapFirstIfBefore ? sortedRows[0] : null;
+}
+
+function resolveNavValueForMarket(row, marketFilter) {
+  if (!row) return null;
+  if (marketFilter === 'TW') return toNum(row['台股淨值TWD']);
+  if (marketFilter === 'US') return toNum(row['美股淨值USD']);
+  return toNum(row['投資部位淨值TWD']) ?? toNum(row['合併總淨值TWD']) ?? toNum(row['全資產淨值TWD']);
+}
+
+function computeCustomRangeReturn(navRows, startInput, endInput, marketFilter = 'ALL', benchmarks = []) {
+  const sorted = getSortedValidNavRows(navRows);
+  if (sorted.length < 2) {
+    return { valid: false, reason: '歷史淨值紀錄不足 2 筆，暫無法計算區間報酬。', minDate: sorted[0] ? sorted[0]._date : '', maxDate: sorted[0] ? sorted[0]._date : '' };
+  }
+  const minDate = sorted[0]._date;
+  const maxDate = sorted[sorted.length - 1]._date;
+  let sDate = normalizeDateStr(startInput) || minDate;
+  let eDate = normalizeDateStr(endInput) || maxDate;
+  if (sDate > eDate) {
+    const tmp = sDate;
+    sDate = eDate;
+    eDate = tmp;
+  }
+
+  const startRow = snapNavRowForDate(sorted, sDate, true);
+  const endRow = snapNavRowForDate(sorted, eDate, false);
+  if (!startRow || !endRow || startRow._date === endRow._date) {
+    return { valid: false, reason: '選定區間內不足 2 筆不同交易日的有效紀錄。', minDate, maxDate, startDate: sDate, endDate: eDate };
+  }
+
+  const startVal = resolveNavValueForMarket(startRow, marketFilter);
+  const endVal = resolveNavValueForMarket(endRow, marketFilter);
+  if (startVal === null || endVal === null || !Number.isFinite(startVal) || !Number.isFinite(endVal) || startVal <= 0) {
+    return { valid: false, reason: '該區間起點淨值無效或為 0，請調整日期。', minDate, maxDate, startDate: sDate, endDate: eDate };
+  }
+
+  const pct = roundTo(((endVal - startVal) / startVal) * 100, 2);
+  const diffVal = endVal - startVal;
+
+  // 若起迄日之 基準報酬JSON 有記錄相同基準，試算同期大盤與超額報酬
+  let benchCompare = null;
+  try {
+    const startSnapRaw = startRow['基準報酬JSON'];
+    const endSnapRaw = endRow['基準報酬JSON'];
+    if (startSnapRaw && endSnapRaw) {
+      const startArr = typeof startSnapRaw === 'string' ? JSON.parse(startSnapRaw) : startSnapRaw;
+      const endArr = typeof endSnapRaw === 'string' ? JSON.parse(endSnapRaw) : endSnapRaw;
+      if (Array.isArray(startArr) && Array.isArray(endArr)) {
+        const preferred = (benchmarks || []).find((b) =>
+          marketFilter === 'ALL' ? true : (isUSMarket(b.市場別) ? marketFilter === 'US' : marketFilter === 'TW')
+        );
+        const targetSym = preferred ? String(preferred.代號 || '').trim() : '';
+        const sObj = startArr.find((x) => x && String(x.symbol || '').trim() === targetSym) || startArr[0];
+        const eObj = sObj ? endArr.find((x) => x && String(x.symbol || '').trim() === String(sObj.symbol || '').trim()) : null;
+        if (sObj && eObj && sObj.ytd !== null && eObj.ytd !== null && Number.isFinite(Number(sObj.ytd)) && Number.isFinite(Number(eObj.ytd))) {
+          const bPct = roundTo((((1 + Number(eObj.ytd) / 100) / (1 + Number(sObj.ytd) / 100)) - 1) * 100, 2);
+          if (Number.isFinite(bPct)) {
+            benchCompare = {
+              name: eObj.name || sObj.name || sObj.symbol,
+              pct: bPct,
+              excessPct: roundTo(pct - bPct, 2),
+            };
+          }
+        }
+      }
+    }
+  } catch (_) { /* ignore */ }
+
+  return {
+    valid: true,
+    minDate,
+    maxDate,
+    startDate: sDate,
+    endDate: eDate,
+    actualStart: startRow._date,
+    actualEnd: endRow._date,
+    actualRangeLabel: formatRangeShort(startRow._date, endRow._date),
+    startVal,
+    endVal,
+    diffVal,
+    pct,
+    isUsd: marketFilter === 'US',
+    benchCompare,
+  };
+}
+
+function getPresetDatesForRange(presetKey, minDate, maxDate) {
+  if (!maxDate) return { startDate: '', endDate: '' };
+  if (presetKey === 'all') return { startDate: minDate || maxDate, endDate: maxDate };
+  const map = {
+    '7d': { days: -7 },
+    '30d': { days: -30 },
+    '3m': { months: -3 },
+    '6m': { months: -6 },
+    '1y': { years: -1 },
+  };
+  const shift = map[presetKey] || { days: -30 };
+  let startDate = shiftLocalDateYmd(maxDate, shift);
+  if (minDate && startDate < minDate) startDate = minDate;
+  return { startDate, endDate: maxDate };
+}
+
+function buildCustomReturnPanelHtml(navRows, marketFilter, benchmarks) {
+  const sorted = getSortedValidNavRows(navRows);
+  const minDate = sorted.length > 0 ? sorted[0]._date : '';
+  const maxDate = sorted.length > 0 ? sorted[sorted.length - 1]._date : '';
+  if (!state.customReturn) {
+    state.customReturn = { open: false, preset: '30d', startDate: '', endDate: '' };
+  }
+  if (!state.customReturn.startDate && maxDate) {
+    const def = getPresetDatesForRange(state.customReturn.preset || '30d', minDate, maxDate);
+    state.customReturn.startDate = def.startDate;
+    state.customReturn.endDate = def.endDate;
+  }
+  const cr = state.customReturn;
+  const presets = [
+    { key: '7d', label: '近7天' },
+    { key: '30d', label: '近30天' },
+    { key: '3m', label: '近3月' },
+    { key: '6m', label: '近半年' },
+    { key: '1y', label: '近1年' },
+    { key: 'all', label: '全部(成立以來)' },
+  ];
+
+  const calc = cr.open ? computeCustomRangeReturn(sorted, cr.startDate, cr.endDate, marketFilter, benchmarks) : null;
+  let resultHtml = '';
+  if (cr.open && calc) {
+    if (!calc.valid) {
+      resultHtml = `<div class="custom-return-result"><div class="kpi-sub">${escapeHtml(calc.reason || '資料不足')}</div></div>`;
+    } else {
+      const pctCls = calc.pct > 0 ? 'text-up' : calc.pct < 0 ? 'text-down' : '';
+      const diffTxt = calc.isUsd
+        ? mMoney(formatSignedCurrencyUsd(calc.diffVal, 2))
+        : mMoney(formatSignedCurrencyTwd(calc.diffVal));
+      const benchHtml = calc.benchCompare
+        ? `<div class="custom-return-meta">同期大盤（${escapeHtml(calc.benchCompare.name)}）：<strong class="${calc.benchCompare.pct > 0 ? 'text-up' : calc.benchCompare.pct < 0 ? 'text-down' : ''}">${formatSignedPct(calc.benchCompare.pct)}</strong> ｜ 超額：<strong class="${calc.benchCompare.excessPct > 0 ? 'text-up' : calc.benchCompare.excessPct < 0 ? 'text-down' : ''}">${formatSignedPct(calc.benchCompare.excessPct)}</strong></div>`
+        : '';
+      resultHtml = `
+        <div class="custom-return-result">
+          <div class="custom-return-result-grid">
+            <div>
+              <div class="custom-return-stat-label">區間個人報酬率</div>
+              <div class="custom-return-stat-val ${pctCls}">${formatSignedPct(calc.pct)}</div>
+            </div>
+            <div>
+              <div class="custom-return-stat-label">區間淨值變化</div>
+              <div class="custom-return-stat-val ${pctCls}">${diffTxt}</div>
+            </div>
+          </div>
+          <div class="custom-return-meta">實際採計：${escapeHtml(calc.actualRangeLabel)}</div>
+          ${benchHtml}
+        </div>
+      `;
+    }
+  }
+
+  return `
+    <div class="custom-return-panel">
+      <button type="button" id="btn-toggle-custom-return" class="custom-return-toggle" data-toggle-custom-return="1">
+        <span>📅 自訂時間區間查詢</span>
+        <span>${cr.open ? '收合 ▴' : '展開 ▾'}</span>
+      </button>
+      ${cr.open ? `
+        <div class="custom-return-body">
+          <div class="custom-return-presets">
+            ${presets.map((p) => `<button type="button" class="custom-preset-pill ${cr.preset === p.key ? 'active' : ''}" data-custom-return-preset="${p.key}">${p.label}</button>`).join('')}
+          </div>
+          <div class="custom-return-inputs">
+            <div>
+              <label for="custom-return-start">開始日期</label>
+              <input id="custom-return-start" type="date" class="input-control input-control-sm" value="${escapeHtml(cr.startDate)}" ${minDate ? `min="${escapeHtml(minDate)}"` : ''} ${maxDate ? `max="${escapeHtml(maxDate)}"` : ''} />
+            </div>
+            <div>
+              <label for="custom-return-end">結束日期</label>
+              <input id="custom-return-end" type="date" class="input-control input-control-sm" value="${escapeHtml(cr.endDate)}" ${minDate ? `min="${escapeHtml(minDate)}"` : ''} ${maxDate ? `max="${escapeHtml(maxDate)}"` : ''} />
+            </div>
+          </div>
+          ${resultHtml}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+// ==================== 模組三：均線規則引擎與 APP 內提醒中心 ====================
+
+const MA_LEVEL_META = {
+  danger: { icon: '🔴', label: '風險／出場', badgeCls: 'ma-trigger-danger', order: 0 },
+  warn: { icon: '🟡', label: '注意／過熱', badgeCls: 'ma-trigger-warn', order: 1 },
+  opportunity: { icon: '🟢', label: '進場／加碼', badgeCls: 'ma-trigger-opportunity', order: 2 },
+};
+
+const MA_CONDITION_LABELS = {
+  price_below_ma: '收盤跌破均線',
+  price_above_ma: '收盤站上均線',
+  bias_below: '負乖離 <= 門檻%',
+  bias_above: '正乖離 >= 門檻%',
+  ma_cross_up: '均線黃金交叉',
+  ma_cross_down: '均線死亡交叉',
+  ma_slope_down: '均線下彎',
+  ma_slope_up: '均線上彎',
+};
+
+function getMaAlertsReadSet() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.MA_ALERTS_READ);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function saveMaAlertsReadSet(set) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.MA_ALERTS_READ, JSON.stringify(Array.from(set)));
+  } catch (_) { /* ignore */ }
+}
+
+function getMaValueFromEntry(entry, period) {
+  if (!entry) return null;
+  const v = toNum(entry[`MA${period}`]);
+  return v !== null && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+function getMaSlopeFromEntry(entry, period) {
+  if (!entry || !entry.slopes || typeof entry.slopes !== 'object') return null;
+  return entry.slopes[String(period)] || null;
+}
+
+function evaluateMaAlerts(holdings, maCache, maRules) {
+  const cache = (maCache && typeof maCache === 'object') ? maCache : {};
+  const rules = Array.isArray(maRules) ? maRules : [];
+  const readSet = getMaAlertsReadSet();
+
+  // 去重跨券商同代號標的並保留所有綁定策略；一併納入規則額外監控之 symbol 觀察股
+  const symbolMap = new Map();
+  (holdings || []).forEach((h) => {
+    const tradeType = String(h.交易類型 || '現股').trim();
+    if (tradeType === '期貨' || tradeType === '選擇權') return;
+    const sym = String(h.代號 ?? '').trim().toUpperCase();
+    if (!sym) return;
+    if (!symbolMap.has(sym)) {
+      symbolMap.set(sym, { symbol: sym, name: String(h.名稱 || sym), market: isUSMarket(h.市場) ? 'US' : 'TW', strategies: new Set(), isHolding: true });
+    }
+    const item = symbolMap.get(sym);
+    const st = String(h.採用策略 ?? '').trim();
+    if (st) item.strategies.add(st);
+  });
+
+  rules.forEach((r) => {
+    if (String(r.套用範圍 || '').trim().toLowerCase() !== 'symbol') return;
+    const sym = String(r.目標對象 ?? '').trim().toUpperCase();
+    if (!sym) return;
+    if (!symbolMap.has(sym)) {
+      const mkt = /^\d{4,6}[A-Z]?$/i.test(sym) ? 'TW' : 'US';
+      symbolMap.set(sym, { symbol: sym, name: sym, market: mkt, strategies: new Set(), isHolding: false });
+    }
+  });
+
+  const alerts = [];
+  rules.forEach((rule) => {
+    if (rule.啟用 === false) return;
+    const ruleId = String(rule.規則ID ?? '').trim();
+    const scope = String(rule.套用範圍 || 'strategy').trim().toLowerCase();
+    const targetObj = String(rule.目標對象 ?? '').trim();
+    const cond = String(rule.條件類型 || 'price_below_ma').trim();
+    const mainMa = Number(rule.主均線) || 20;
+    const subMa = Number(rule.次均線) || 0;
+    const threshold = rule.門檻數值 !== '' && rule.門檻數值 !== null && rule.門檻數值 !== undefined ? Number(rule.門檻數值) : null;
+    const level = MA_LEVEL_META[rule.警示等級] ? rule.警示等級 : 'warn';
+
+    symbolMap.forEach((info) => {
+      const matchTarget = scope === 'symbol'
+        ? info.symbol === targetObj.toUpperCase()
+        : Array.from(info.strategies).some((s) => stratNameEq(s, targetObj));
+      if (!matchTarget) return;
+
+      const entry = cache[info.symbol];
+      if (!entry) return;
+      const close = toNum(entry.最新收盤價);
+      const maVal = getMaValueFromEntry(entry, mainMa);
+      if (close === null || close <= 0) return;
+
+      let triggered = false;
+      let detail = '';
+      const biasPct = (maVal !== null && maVal > 0) ? roundTo(((close - maVal) / maVal) * 100, 2) : null;
+
+      if (cond === 'price_below_ma') {
+        if (maVal !== null && close < maVal) {
+          triggered = true;
+          detail = `收盤 ${close} < MA${mainMa} (${maVal})，乖離 ${formatSignedPct(biasPct)}`;
+        }
+      } else if (cond === 'price_above_ma') {
+        if (maVal !== null && close > maVal) {
+          triggered = true;
+          detail = `收盤 ${close} > MA${mainMa} (${maVal})，乖離 ${formatSignedPct(biasPct)}`;
+        }
+      } else if (cond === 'bias_below') {
+        if (maVal !== null && threshold !== null && Number.isFinite(threshold) && biasPct <= threshold) {
+          triggered = true;
+          detail = `MA${mainMa} 負乖離 ${formatSignedPct(biasPct)} <= ${threshold}%`;
+        }
+      } else if (cond === 'bias_above') {
+        if (maVal !== null && threshold !== null && Number.isFinite(threshold) && biasPct >= threshold) {
+          triggered = true;
+          detail = `MA${mainMa} 正乖離 ${formatSignedPct(biasPct)} >= +${threshold}%`;
+        }
+      } else if (cond === 'ma_cross_up' || cond === 'ma_cross_down') {
+        const pairKey = subMa > 0 ? `${Math.min(mainMa, subMa)}_${Math.max(mainMa, subMa)}` : '';
+        const crossVal = entry.crosses && pairKey ? entry.crosses[pairKey] : null;
+        if (cond === 'ma_cross_up' && crossVal === 'golden') {
+          triggered = true;
+          detail = `MA${Math.min(mainMa, subMa)} 與 MA${Math.max(mainMa, subMa)} 剛發生黃金交叉`;
+        } else if (cond === 'ma_cross_down' && crossVal === 'dead') {
+          triggered = true;
+          detail = `MA${Math.min(mainMa, subMa)} 與 MA${Math.max(mainMa, subMa)} 剛發生死亡交叉`;
+        }
+      } else if (cond === 'ma_slope_down') {
+        if (getMaSlopeFromEntry(entry, mainMa) === 'down') {
+          triggered = true;
+          detail = `MA${mainMa} 斜率下彎（${maVal !== null ? maVal : '-'}）`;
+        }
+      } else if (cond === 'ma_slope_up') {
+        if (getMaSlopeFromEntry(entry, mainMa) === 'up') {
+          triggered = true;
+          detail = `MA${mainMa} 斜率上彎（${maVal !== null ? maVal : '-'}）`;
+        }
+      }
+
+      if (!triggered) return;
+      const latestDate = String(entry.最新收盤日 || formatDateToday()).trim();
+      const readKey = `${latestDate}::${ruleId}::${info.symbol}`;
+      alerts.push({
+        readKey,
+        isRead: readSet.has(readKey),
+        ruleId,
+        ruleName: String(rule.規則名稱 || MA_CONDITION_LABELS[cond] || cond),
+        level,
+        symbol: info.symbol,
+        name: info.name,
+        market: info.market,
+        close,
+        maPeriod: mainMa,
+        maVal,
+        biasPct,
+        latestDate,
+        note: String(rule.行動備註 || '').trim(),
+        detail,
+      });
+    });
+  });
+
+  alerts.sort((a, b) => {
+    const la = MA_LEVEL_META[a.level] ? MA_LEVEL_META[a.level].order : 9;
+    const lb = MA_LEVEL_META[b.level] ? MA_LEVEL_META[b.level].order : 9;
+    if (la !== lb) return la - lb;
+    if (a.isRead !== b.isRead) return a.isRead ? 1 : -1;
+    return a.symbol.localeCompare(b.symbol);
+  });
+
+  return alerts;
+}
+
+function getCurrentMaAlerts() {
+  return evaluateMaAlerts(
+    (state.dashboard && state.dashboard.holdings) || [],
+    (state.dashboard && state.dashboard.maCache) || {},
+    (state.dashboard && state.dashboard.maRules) || []
+  );
+}
+
+function updateMaAlertIndicators() {
+  const alerts = getCurrentMaAlerts();
+  const unreadAlerts = alerts.filter((a) => !a.isRead);
+  const unreadCount = unreadAlerts.length;
+
+  const bellBtn = document.getElementById('btn-ma-alerts-bell');
+  const bellBadge = document.getElementById('ma-bell-badge');
+  if (bellBtn) bellBtn.classList.toggle('has-unread', unreadCount > 0);
+  if (bellBadge) {
+    bellBadge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+    bellBadge.classList.toggle('hidden', unreadCount === 0);
+  }
+
+  const tabBadge = document.getElementById('strategy-ma-tab-badge');
+  if (tabBadge) {
+    tabBadge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+    tabBadge.classList.toggle('hidden', unreadCount === 0);
+  }
+
+  const bannerEl = document.getElementById('dashboard-ma-alert-banner');
+  if (bannerEl) {
+    if (unreadCount === 0 || state.maAlertBannerCollapsed) {
+      bannerEl.classList.add('hidden');
+      bannerEl.innerHTML = '';
+    } else {
+      const symCount = new Set(unreadAlerts.map((a) => a.symbol)).size;
+      bannerEl.classList.remove('hidden');
+      bannerEl.innerHTML = `
+        <div class="ma-alert-banner-main" data-open-ma-alerts="1">
+          <span>🔔</span>
+          <span>今日有 <strong>${symCount}</strong> 檔標的（${unreadCount} 則）觸發均線規則 → 查看</span>
+        </div>
+        <div class="ma-alert-banner-actions">
+          <button type="button" class="btn btn-secondary btn-xs" data-dismiss-ma-banner="1">收合</button>
+        </div>
+      `;
+    }
+  }
+}
+
+function markMaAlertRead(readKey) {
+  if (!readKey) return;
+  const set = getMaAlertsReadSet();
+  set.add(String(readKey));
+  saveMaAlertsReadSet(set);
+  updateMaAlertIndicators();
+  if (!document.getElementById('modal-ma-alerts').classList.contains('hidden')) {
+    renderMaAlertsModalBody();
+  }
+}
+
+function markAllMaAlertsRead() {
+  const alerts = getCurrentMaAlerts();
+  const set = getMaAlertsReadSet();
+  alerts.forEach((a) => set.add(a.readKey));
+  saveMaAlertsReadSet(set);
+  updateMaAlertIndicators();
+  renderMaAlertsModalBody();
+  showToast('已全部標記為已讀', 'ok');
+}
+
+function renderMaAlertsModalBody() {
+  const bodyEl = document.getElementById('ma-alerts-modal-body');
+  if (!bodyEl) return;
+  const alerts = getCurrentMaAlerts();
+  if (alerts.length === 0) {
+    bodyEl.innerHTML = '<div class="empty-state" style="padding:18px;">今日尚無均線規則觸發提醒。</div>';
+    return;
+  }
+
+  const groups = ['danger', 'warn', 'opportunity'];
+  bodyEl.innerHTML = groups
+    .map((lvl) => {
+      const list = alerts.filter((a) => a.level === lvl);
+      if (list.length === 0) return '';
+      const meta = MA_LEVEL_META[lvl];
+      return `
+        <div class="ma-alert-group">
+          <div class="ma-alert-group-title">${meta.icon} ${meta.label}（${list.length}）</div>
+          ${list
+            .map(
+              (a) => `
+              <div class="ma-alert-item ${a.isRead ? 'is-read' : ''}">
+                <div class="ma-alert-item-main">
+                  <div class="ma-alert-item-head">${escapeHtml(a.symbol)} ${escapeHtml(a.name)} ・ ${escapeHtml(a.ruleName)}</div>
+                  <div class="ma-alert-item-sub">${escapeHtml(a.detail)}${a.note ? ` ｜ 建議：${escapeHtml(a.note)}` : ''}</div>
+                  <div class="ma-alert-item-sub">基準日：${escapeHtml(a.latestDate)}</div>
+                </div>
+                <div class="ma-rule-actions">
+                  ${!a.isRead ? `<button type="button" class="btn btn-secondary btn-xs" data-mark-ma-read="${escapeHtml(a.readKey)}">標記已讀</button>` : '<span class="badge badge-neutral">已讀</span>'}
+                  <button type="button" class="btn btn-secondary btn-xs" data-jump-ma-symbol="${escapeHtml(a.symbol)}">查看</button>
+                </div>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function openMaAlertsModal() {
+  renderMaAlertsModalBody();
+  openModal('modal-ma-alerts');
+}
+
+function setStrategySubTab(subTab) {
+  const next = subTab === 'ma' ? 'ma' : 'holdings';
+  state.strategySubTab = next;
+  try {
+    localStorage.setItem(STORAGE_KEYS.STRATEGY_SUBTAB, next);
+  } catch (_) { /* ignore */ }
+  renderStrategyView();
+}
+
+function jumpToMaRadarSymbol(symbol) {
+  const cleanSym = String(symbol ?? '').trim().toUpperCase();
+  state.maHighlightSymbol = cleanSym;
+  state.maFilter = 'ALL';
+  state.strategySubTab = 'ma';
+  try {
+    localStorage.setItem(STORAGE_KEYS.STRATEGY_SUBTAB, 'ma');
+  } catch (_) { /* ignore */ }
+  const alertsModal = document.getElementById('modal-ma-alerts');
+  if (alertsModal && !alertsModal.classList.contains('hidden')) {
+    closeModal('modal-ma-alerts');
+  }
+  switchTab('strategy');
+  renderStrategyView();
+  if (cleanSym) {
+    setTimeout(() => {
+      const target = document.getElementById(`ma-card-${cleanSym}`);
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+  }
+}
+
+function buildHoldingMaQuickHtml(symbol) {
+  const sym = String(symbol ?? '').trim().toUpperCase();
+  const entry = state.dashboard && state.dashboard.maCache && state.dashboard.maCache[sym];
+  if (!entry) return '';
+  const arrow = (s) => (s === 'up' ? '↗' : s === 'down' ? '↘' : s === 'flat' ? '→' : '-');
+  const close = toNum(entry.最新收盤價);
+  const tagFor = (p, label) => {
+    const mv = getMaValueFromEntry(entry, p);
+    if (mv === null) return `${label}:-`;
+    const cls = close !== null && close >= mv ? 'text-down' : 'text-up';
+    return `<span class="${cls}">${label}${arrow(getMaSlopeFromEntry(entry, p))}</span>`;
+  };
+  const alerts = getCurrentMaAlerts().filter((a) => a.symbol === sym);
+  const alertHtml = alerts.length > 0
+    ? `<span class="ma-trigger-pill ${MA_LEVEL_META[alerts[0].level].badgeCls}">${MA_LEVEL_META[alerts[0].level].icon} ${alerts.length}則觸發</span>`
+    : '';
+  return `
+    <div class="holding-ma-quick-row" data-jump-ma-symbol="${escapeHtml(sym)}" title="點擊前往均線雷達檢視詳細技術面">
+      <span>📈 均線：</span>
+      <span>${tagFor(20, '月')} / ${tagFor(60, '季')} / ${tagFor(240, '年')}</span>
+      ${alertHtml}
+    </div>
+  `;
+}
+
+function renderMaRadarAndRulesView() {
+  const listEl = document.getElementById('ma-radar-list');
+  const pillsEl = document.getElementById('ma-radar-filter-pills');
+  const metaEl = document.getElementById('ma-radar-meta');
+  const rulesListEl = document.getElementById('ma-rules-list');
+  const presetSelectEl = document.getElementById('ma-preset-target-select');
+  if (!listEl || !pillsEl || !rulesListEl) return;
+
+  const holdings = (state.dashboard && state.dashboard.holdings) || [];
+  const maCache = (state.dashboard && state.dashboard.maCache) || {};
+  const maRules = (state.dashboard && state.dashboard.maRules) || [];
+  const strategies = sortStrategies((state.dashboard && state.dashboard.strategies) || []);
+  const alerts = evaluateMaAlerts(holdings, maCache, maRules);
+
+  // 收集去重標的
+  const targetMap = new Map();
+  holdings.forEach((h) => {
+    const tt = String(h.交易類型 || '現股').trim();
+    if (tt === '期貨' || tt === '選擇權') return;
+    const sym = String(h.代號 ?? '').trim().toUpperCase();
+    if (!sym) return;
+    if (!targetMap.has(sym)) {
+      targetMap.set(sym, { symbol: sym, name: String(h.名稱 || sym), market: isUSMarket(h.市場) ? 'US' : 'TW', strategies: new Set(), isWatch: false });
+    }
+    const st = String(h.採用策略 ?? '').trim();
+    if (st) targetMap.get(sym).strategies.add(st);
+  });
+  maRules.forEach((r) => {
+    if (String(r.套用範圍 || '').trim().toLowerCase() !== 'symbol') return;
+    const sym = String(r.目標對象 ?? '').trim().toUpperCase();
+    if (!sym || targetMap.has(sym)) return;
+    const mkt = /^\d{4,6}[A-Z]?$/i.test(sym) ? 'TW' : 'US';
+    targetMap.set(sym, { symbol: sym, name: sym, market: mkt, strategies: new Set(), isWatch: true });
+  });
+
+  const allTargets = Array.from(targetMap.values());
+  let latestUpdate = '';
+  Object.values(maCache).forEach((entry) => {
+    if (entry && entry.更新時間 && entry.更新時間 > latestUpdate) latestUpdate = entry.更新時間;
+  });
+  if (metaEl) {
+    metaEl.textContent = `口徑：未還原收盤價（近 2 年日 K）｜${latestUpdate ? `最後更新：${latestUpdate}` : '尚未更新均線快取'}`;
+  }
+
+  // 篩選膠囊
+  const filterDefs = [
+    { key: 'ALL', label: '全部', count: allTargets.length },
+    { key: 'TRIGGERED', label: '僅看有觸發', count: allTargets.filter((t) => alerts.some((a) => a.symbol === t.symbol)).length },
+    { key: 'BULL', label: '多頭排列', count: allTargets.filter((t) => (maCache[t.symbol] && maCache[t.symbol].均線排列狀態) === 'bull').length },
+    { key: 'BEAR', label: '空頭排列', count: allTargets.filter((t) => (maCache[t.symbol] && maCache[t.symbol].均線排列狀態) === 'bear').length },
+    ...strategies.map((s) => {
+      const sName = String(s.策略名稱 ?? '').trim();
+      return {
+        key: `STRAT::${sName}`,
+        label: sName,
+        count: allTargets.filter((t) => Array.from(t.strategies).some((x) => stratNameEq(x, sName))).length,
+      };
+    }),
+  ];
+
+  pillsEl.innerHTML = filterDefs
+    .map((p) => {
+      const active = state.maFilter === p.key;
+      return `<button type="button" class="strategy-filter-pill ${active ? 'active' : ''}" data-ma-filter="${escapeHtml(p.key)}"><span>${escapeHtml(p.label)}</span><span class="strategy-pill-count">${p.count}</span></button>`;
+    })
+    .join('');
+
+  const filtered = allTargets.filter((t) => {
+    const f = state.maFilter || 'ALL';
+    if (f === 'ALL') return true;
+    if (f === 'TRIGGERED') return alerts.some((a) => a.symbol === t.symbol);
+    if (f === 'BULL') return (maCache[t.symbol] && maCache[t.symbol].均線排列狀態) === 'bull';
+    if (f === 'BEAR') return (maCache[t.symbol] && maCache[t.symbol].均線排列狀態) === 'bear';
+    if (f.startsWith('STRAT::')) {
+      const targetStrat = f.slice(7);
+      return Array.from(t.strategies).some((x) => stratNameEq(x, targetStrat));
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="empty-state">目前篩選條件下無監控標的，或請先點擊「🔄 立即更新均線」。</div>';
+  } else {
+    const alignMeta = {
+      bull: { label: '多頭排列', cls: 'ma-align-bull' },
+      bear: { label: '空頭排列', cls: 'ma-align-bear' },
+      neutral: { label: '盤整糾結', cls: 'ma-align-neutral' },
+    };
+    const slopeArrow = (s) => (s === 'up' ? '↗' : s === 'down' ? '↘' : s === 'flat' ? '→' : '');
+    const periods = [5, 10, 20, 60, 120, 240];
+
+    listEl.innerHTML = filtered
+      .map((t) => {
+        const entry = maCache[t.symbol] || null;
+        const close = entry ? toNum(entry.最新收盤價) : null;
+        const alignInfo = alignMeta[entry ? entry.均線排列狀態 : 'neutral'] || alignMeta.neutral;
+        const symAlerts = alerts.filter((a) => a.symbol === t.symbol);
+        const isHi = state.maHighlightSymbol && state.maHighlightSymbol === t.symbol;
+        const cellsHtml = periods
+          .map((p) => {
+            const mv = entry ? getMaValueFromEntry(entry, p) : null;
+            if (mv === null) {
+              return `<div class="ma-cell"><div class="ma-cell-head">${p}MA</div><div class="ma-cell-price">-</div><div class="ma-cell-bias">-</div></div>`;
+            }
+            const bias = close !== null && close > 0 ? roundTo(((close - mv) / mv) * 100, 2) : null;
+            const isAbove = close !== null && close >= mv;
+            const sArrow = slopeArrow(getMaSlopeFromEntry(entry, p));
+            return `
+              <div class="ma-cell ${close !== null ? (isAbove ? 'is-above' : 'is-below') : ''}">
+                <div class="ma-cell-head">${p}MA ${sArrow}</div>
+                <div class="ma-cell-price">${formatPrice(mv, t.market === 'US' ? 2 : 2)}</div>
+                <div class="ma-cell-bias">${bias !== null ? formatSignedPct(bias) : '-'}</div>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <div id="ma-card-${escapeHtml(t.symbol)}" class="ma-radar-card ${isHi ? 'is-highlighted' : ''}">
+            <div class="ma-radar-head">
+              <div>
+                <div class="ma-radar-title">
+                  <span>${escapeHtml(t.symbol)}</span>
+                  <span>${escapeHtml(t.name)}</span>
+                  <span class="ma-align-badge ${alignInfo.cls}">${alignInfo.label}</span>
+                  ${t.isWatch ? '<span class="badge badge-neutral">觀察股</span>' : ''}
+                </div>
+                <div class="ma-radar-sub">
+                  ${entry ? `收盤 ${t.market === 'US' ? 'US$' : ''}${formatPrice(close, 2)} ｜ 日期 ${escapeHtml(entry.最新收盤日 || '--')}` : '尚未建立 2 年均線快取，請點右側更新'}
+                </div>
+              </div>
+              <div class="ma-radar-actions">
+                <button type="button" class="btn btn-secondary btn-xs" data-refresh-ma-symbol="${escapeHtml(t.symbol)}">🔄</button>
+                <button type="button" class="btn btn-primary btn-xs" data-add-ma-rule-symbol="${escapeHtml(t.symbol)}">＋ 設規則</button>
+              </div>
+            </div>
+            ${symAlerts.length > 0 ? `
+              <div class="ma-triggered-strip">
+                ${symAlerts.map((a) => `<span class="ma-trigger-pill ${MA_LEVEL_META[a.level].badgeCls}">${MA_LEVEL_META[a.level].icon} ${escapeHtml(a.ruleName)}${a.note ? `（${escapeHtml(a.note)}）` : ''}</span>`).join('')}
+              </div>
+            ` : ''}
+            <div class="ma-grid-6">${cellsHtml}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // 範本目標策略下拉
+  if (presetSelectEl) {
+    const prev = presetSelectEl.value;
+    presetSelectEl.innerHTML = strategies.length
+      ? strategies.map((s) => {
+          const n = String(s.策略名稱 ?? '').trim();
+          return `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`;
+        }).join('')
+      : '<option value="無策略">無策略</option>';
+    if (prev && strategies.some((s) => stratNameEq(s.策略名稱, prev))) {
+      presetSelectEl.value = prev;
+    }
+  }
+
+  // 規則管理清單
+  if (maRules.length === 0) {
+    rulesListEl.innerHTML = '<div class="empty-state">尚未建立均線策略規則，可點擊上方「⚡ 一鍵套用範本」或「+ 新增均線規則」。</div>';
+  } else {
+    rulesListEl.innerHTML = maRules
+      .map((r) => {
+        const meta = MA_LEVEL_META[r.警示等級] || MA_LEVEL_META.warn;
+        const scopeLabel = r.套用範圍 === 'symbol' ? `代號 ${r.目標對象}` : `策略 ${r.目標對象}`;
+        const condLabel = MA_CONDITION_LABELS[r.條件類型] || r.條件類型;
+        const detailTxt = (r.條件類型 === 'ma_cross_up' || r.條件類型 === 'ma_cross_down')
+          ? `MA${r.主均線} × MA${r.次均線 || 20}`
+          : (r.條件類型 === 'bias_below' || r.條件類型 === 'bias_above')
+            ? `MA${r.主均線} 門檻 ${r.門檻數值}%`
+            : `MA${r.主均線}`;
+        return `
+          <div class="ma-rule-card ${r.啟用 === false ? 'is-disabled' : ''}">
+            <div class="ma-rule-info">
+              <div class="ma-rule-title-row">
+                <span class="ma-trigger-pill ${meta.badgeCls}">${meta.icon} ${meta.label}</span>
+                <span>${escapeHtml(r.規則名稱)}</span>
+                <span class="badge badge-neutral">${escapeHtml(scopeLabel)}</span>
+              </div>
+              <div class="ma-rule-meta">${escapeHtml(condLabel)}（${escapeHtml(detailTxt)}）${r.行動備註 ? ` ｜ 行動：${escapeHtml(r.行動備註)}` : ''}</div>
+            </div>
+            <div class="ma-rule-actions">
+              <button type="button" class="btn btn-secondary btn-xs" data-toggle-ma-rule="${escapeHtml(r.規則ID)}">${r.啟用 === false ? '已停用' : '啟用中'}</button>
+              <button type="button" class="btn btn-secondary btn-xs" data-edit-ma-rule="${escapeHtml(r.規則ID)}">編輯</button>
+              <button type="button" class="btn btn-danger btn-xs" data-delete-ma-rule="${escapeHtml(r.規則ID)}">刪除</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+}
+
+function toggleMaRuleFormFields() {
+  const scope = document.getElementById('ma-rule-scope').value;
+  document.getElementById('ma-rule-target-strategy-wrap').classList.toggle('hidden', scope === 'symbol');
+  document.getElementById('ma-rule-target-symbol-wrap').classList.toggle('hidden', scope !== 'symbol');
+  const cond = document.getElementById('ma-rule-condition').value;
+  document.getElementById('ma-rule-sub-ma-wrap').classList.toggle('hidden', !(cond === 'ma_cross_up' || cond === 'ma_cross_down'));
+  document.getElementById('ma-rule-threshold-wrap').classList.toggle('hidden', !(cond === 'bias_below' || cond === 'bias_above'));
+}
+
+function openMaRuleModal(ruleId = '', presetOpts = {}) {
+  const form = document.getElementById('form-ma-rule');
+  if (!form) return;
+  form.reset();
+
+  const stratSel = document.getElementById('ma-rule-target-strategy');
+  const strategies = sortStrategies((state.dashboard && state.dashboard.strategies) || []);
+  stratSel.innerHTML = strategies.length
+    ? strategies.map((s) => {
+        const n = String(s.策略名稱 ?? '').trim();
+        return `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`;
+      }).join('')
+    : '<option value="無策略">無策略</option>';
+
+  const delBtn = document.getElementById('btn-delete-ma-rule-modal');
+  const rules = (state.dashboard && state.dashboard.maRules) || [];
+  const existing = ruleId ? rules.find((r) => String(r.規則ID ?? '').trim() === String(ruleId).trim()) : null;
+
+  if (existing) {
+    document.getElementById('modal-ma-rule-title').textContent = '編輯均線策略規則';
+    document.getElementById('ma-rule-id').value = existing.規則ID;
+    document.getElementById('ma-rule-scope').value = existing.套用範圍 === 'symbol' ? 'symbol' : 'strategy';
+    if (existing.套用範圍 === 'symbol') {
+      document.getElementById('ma-rule-target-symbol').value = String(existing.目標對象 ?? '').trim();
+    } else {
+      const targetStr = String(existing.目標對象 ?? '').trim();
+      if (targetStr && !strategies.some((s) => stratNameEq(s.策略名稱, targetStr))) {
+        stratSel.innerHTML += `<option value="${escapeHtml(targetStr)}">${escapeHtml(targetStr)}</option>`;
+      }
+      stratSel.value = targetStr;
+    }
+    document.getElementById('ma-rule-name').value = existing.規則名稱 || '';
+    document.getElementById('ma-rule-condition').value = existing.條件類型 || 'price_below_ma';
+    document.getElementById('ma-rule-main-ma').value = String(existing.主均線 || 20);
+    document.getElementById('ma-rule-sub-ma').value = String(existing.次均線 || 20);
+    document.getElementById('ma-rule-threshold').value = existing.門檻數值 !== '' ? existing.門檻數值 : '';
+    document.getElementById('ma-rule-level').value = existing.警示等級 || 'warn';
+    document.getElementById('ma-rule-note').value = existing.行動備註 || '';
+    document.getElementById('ma-rule-enabled').checked = existing.啟用 !== false;
+    delBtn.classList.remove('hidden');
+  } else {
+    document.getElementById('modal-ma-rule-title').textContent = '新增均線策略規則';
+    document.getElementById('ma-rule-id').value = '';
+    if (presetOpts && presetOpts.symbol) {
+      document.getElementById('ma-rule-scope').value = 'symbol';
+      document.getElementById('ma-rule-target-symbol').value = String(presetOpts.symbol).trim().toUpperCase();
+    } else {
+      document.getElementById('ma-rule-scope').value = 'strategy';
+    }
+    document.getElementById('ma-rule-condition').value = 'price_below_ma';
+    document.getElementById('ma-rule-main-ma').value = '20';
+    document.getElementById('ma-rule-sub-ma').value = '60';
+    document.getElementById('ma-rule-level').value = 'warn';
+    document.getElementById('ma-rule-enabled').checked = true;
+    delBtn.classList.add('hidden');
+  }
+
+  toggleMaRuleFormFields();
+  openModal('modal-ma-rule');
+}
+
+async function saveMaRuleFromForm(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  const scope = document.getElementById('ma-rule-scope').value;
+  const target = scope === 'symbol'
+    ? String(document.getElementById('ma-rule-target-symbol').value || '').trim().toUpperCase()
+    : String(document.getElementById('ma-rule-target-strategy').value || '').trim();
+  const name = String(document.getElementById('ma-rule-name').value || '').trim();
+  if (!target || !name) {
+    showToast('請填寫目標對象與規則名稱', 'warn');
+    return;
+  }
+
+  const rulePayload = {
+    規則ID: String(document.getElementById('ma-rule-id').value || '').trim(),
+    套用範圍: scope,
+    目標對象: target,
+    規則名稱: name,
+    條件類型: document.getElementById('ma-rule-condition').value,
+    主均線: Number(document.getElementById('ma-rule-main-ma').value) || 20,
+    次均線: Number(document.getElementById('ma-rule-sub-ma').value) || '',
+    門檻數值: document.getElementById('ma-rule-threshold').value !== '' ? Number(document.getElementById('ma-rule-threshold').value) : '',
+    警示等級: document.getElementById('ma-rule-level').value,
+    行動備註: String(document.getElementById('ma-rule-note').value || '').trim(),
+    啟用: document.getElementById('ma-rule-enabled').checked,
+  };
+
+  try {
+    const res = await apiPost({ operation: 'saveMaRule', data: rulePayload });
+    if (res && res.result && Array.isArray(res.result.maRules)) {
+      state.dashboard.maRules = res.result.maRules;
+      normalizeDashboardData(state.dashboard);
+    }
+    closeModal('modal-ma-rule');
+    renderMaRadarAndRulesView();
+    updateMaAlertIndicators();
+    showToast('已儲存均線策略規則', 'ok');
+  } catch (err) {
+    showToast(`儲存均線規則失敗：${err.message || err}`, 'err');
+  }
+}
+
+async function deleteMaRuleById(ruleId) {
+  const id = String(ruleId ?? '').trim();
+  if (!id) return;
+  if (!window.confirm('確定刪除此均線策略規則？')) return;
+  try {
+    const res = await apiPost({ operation: 'deleteMaRule', id });
+    if (res && res.result && Array.isArray(res.result.maRules)) {
+      state.dashboard.maRules = res.result.maRules;
+      normalizeDashboardData(state.dashboard);
+    } else {
+      state.dashboard.maRules = (state.dashboard.maRules || []).filter((r) => String(r.規則ID ?? '').trim() !== id);
+    }
+    const modal = document.getElementById('modal-ma-rule');
+    if (modal && !modal.classList.contains('hidden')) closeModal('modal-ma-rule');
+    renderMaRadarAndRulesView();
+    updateMaAlertIndicators();
+    showToast('已刪除均線規則', 'ok');
+  } catch (err) {
+    showToast(`刪除均線規則失敗：${err.message || err}`, 'err');
+  }
+}
+
+async function toggleMaRuleEnabled(ruleId) {
+  const id = String(ruleId ?? '').trim();
+  const rule = ((state.dashboard && state.dashboard.maRules) || []).find((r) => String(r.規則ID ?? '').trim() === id);
+  if (!rule) return;
+  try {
+    const res = await apiPost({
+      operation: 'saveMaRule',
+      data: { ...rule, 啟用: !(rule.啟用 !== false) },
+    });
+    if (res && res.result && Array.isArray(res.result.maRules)) {
+      state.dashboard.maRules = res.result.maRules;
+      normalizeDashboardData(state.dashboard);
+    }
+    renderMaRadarAndRulesView();
+    updateMaAlertIndicators();
+  } catch (err) {
+    showToast(`切換規則狀態失敗：${err.message || err}`, 'err');
+  }
+}
+
+async function applyMaRulePreset(presetKey) {
+  const targetSel = document.getElementById('ma-preset-target-select');
+  const targetStrat = targetSel && targetSel.value ? String(targetSel.value).trim() : '';
+  if (!targetStrat) {
+    showToast('請先建立或選擇目標策略', 'warn');
+    return;
+  }
+
+  const presets = {
+    right_growth: [
+      { 規則名稱: '跌破 10MA 減碼', 條件類型: 'price_below_ma', 主均線: 10, 次均線: '', 門檻數值: '', 警示等級: 'warn', 行動備註: '減碼一半' },
+      { 規則名稱: '跌破 20MA 防守', 條件類型: 'price_below_ma', 主均線: 20, 次均線: '', 門檻數值: '', 警示等級: 'danger', 行動備註: '考慮清倉' },
+      { 規則名稱: '20MA 正乖離過熱', 條件類型: 'bias_above', 主均線: 20, 次均線: '', 門檻數值: 20, 警示等級: 'warn', 行動備註: '過熱勿追高' },
+    ],
+    left_annual_bias: [
+      { 規則名稱: '年線負乖離 -5%', 條件類型: 'bias_below', 主均線: 240, 次均線: '', 門檻數值: -5, 警示等級: 'opportunity', 行動備註: '加碼第 1 階' },
+      { 規則名稱: '年線負乖離 -10%', 條件類型: 'bias_below', 主均線: 240, 次均線: '', 門檻數值: -10, 警示等級: 'opportunity', 行動備註: '加碼第 2 階' },
+      { 規則名稱: '年線負乖離 -15%', 條件類型: 'bias_below', 主均線: 240, 次均線: '', 門檻數值: -15, 警示等級: 'opportunity', 行動備註: '加碼第 3 階' },
+    ],
+  };
+
+  const list = presets[presetKey];
+  if (!list) return;
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const res = await apiPost({
+        operation: 'saveMaRule',
+        data: { ...list[i], 套用範圍: 'strategy', 目標對象: targetStrat, 啟用: true },
+      });
+      if (res && res.result && Array.isArray(res.result.maRules)) {
+        state.dashboard.maRules = res.result.maRules;
+      }
+    }
+    normalizeDashboardData(state.dashboard);
+    renderMaRadarAndRulesView();
+    updateMaAlertIndicators();
+    showToast(`已為「${targetStrat}」套用 ${list.length} 條範本規則`, 'ok');
+  } catch (err) {
+    showToast(`套用範本失敗：${err.message || err}`, 'err');
+  }
+}
+
+async function triggerRefreshMovingAverages(symbols = []) {
+  const btn = document.getElementById('btn-refresh-ma');
+  if (btn) { btn.disabled = true; btn.textContent = '更新中...'; }
+  try {
+    const res = await apiPost({ operation: 'refreshMovingAverages', symbols }, { timeoutMs: 120000 });
+    const r = res && res.result ? res.result : res;
+    if (r && r.maCache) {
+      state.dashboard.maCache = r.maCache;
+      normalizeDashboardData(state.dashboard);
+      try {
+        localStorage.setItem(STORAGE_KEYS.CACHE_DASHBOARD, JSON.stringify({ cachedAt: new Date().toISOString(), data: state.dashboard }));
+      } catch (_) { /* ignore */ }
+    }
+    renderMaRadarAndRulesView();
+    updateMaAlertIndicators();
+    showToast(`✅ 均線快取已更新 ${r ? (r.updatedCount || 0) : 0} 檔${r && r.partial ? '（分批保留進度）' : ''}`, 'ok');
+  } catch (err) {
+    showToast(`更新均線失敗：${err.message || err}`, 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 立即更新均線'; }
+  }
 }
 
 // ============================ 當日可勾選智慧單提醒引擎 ============================
@@ -4150,6 +5387,7 @@ function renderAllDashboardBoundViews() {
   renderPortfolioView();
   renderStrategyView();
   renderJournalView();
+  updateMaAlertIndicators();
   if (state.sectorsLoadedOnce) {
     renderSectorsView();
   }
@@ -4541,14 +5779,38 @@ function renderDashboardView() {
     `;
   };
 
+  const periodRanges = getPeriodDateRanges(state.dashboard.navHistory || []);
   const periods = [
-    { key: 'mtd', title: '當月報酬 (MTD)', benchCol: '當月報酬%' },
-    { key: 'qtd', title: '當季報酬 (QTD)', benchCol: '當季報酬%' },
-    { key: 'ytd', title: '當年報酬 (YTD)', benchCol: '當年報酬%' },
+    { key: 'mtd', title: '當月報酬 (MTD)', shortTitle: '當月報酬', benchCol: '當月報酬%', range: periodRanges.mtd.label },
+    { key: 'qtd', title: '當季報酬 (QTD)', shortTitle: '當季報酬', benchCol: '當季報酬%', range: periodRanges.qtd.label },
+    { key: 'ytd', title: '當年報酬 (YTD)', shortTitle: '當年報酬', benchCol: '當年報酬%', range: periodRanges.ytd.label },
   ];
 
   const showTwRow = state.dashboardMarket === 'ALL' || state.dashboardMarket === 'TW';
   const showUsRow = state.dashboardMarket === 'ALL' || state.dashboardMarket === 'US';
+
+  const kpiStripHtml = `
+    <div class="returns-kpi-strip">
+      ${periods.map((p) => {
+        const primaryVal = showTwRow ? returnsData.tw[p.key] : returnsData.us[p.key];
+        const primaryCls = primaryVal > 0 ? 'text-up' : primaryVal < 0 ? 'text-down' : '';
+        const primaryLabel = showTwRow ? formatSignedPct(returnsData.tw[p.key]) : formatSignedPct(returnsData.us[p.key]);
+        const subText = (showTwRow && showUsRow) ? `美 ${formatSignedPct(returnsData.us[p.key])}` : (showTwRow ? '台股帳戶' : '美股帳戶');
+        return `
+          <div class="returns-kpi-card">
+            <div>
+              <div class="returns-kpi-title">${p.shortTitle}</div>
+              <div class="returns-kpi-date">${escapeHtml(p.range)}</div>
+            </div>
+            <div class="returns-kpi-vals">
+              <div class="returns-kpi-main ${primaryCls}">${primaryLabel}</div>
+              <div class="returns-kpi-sub">${subText}</div>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
 
   document.getElementById('dashboard-returns-card').innerHTML = `
     <div class="card-header-row">
@@ -4558,6 +5820,7 @@ function renderDashboardView() {
       </div>
       <button id="btn-manage-benchmarks" type="button" class="btn btn-secondary btn-sm">＋ 管理追蹤基準</button>
     </div>
+    ${kpiStripHtml}
     ${periods
       .map((p) => {
         const filteredBenches = benchmarks.filter(
@@ -4565,7 +5828,7 @@ function renderDashboardView() {
         );
         return `
           <div class="period-compare-group">
-            <div class="period-compare-head"><span>${p.title}</span></div>
+            <div class="period-compare-head"><span>${p.title}</span><span class="period-compare-date">${escapeHtml(p.range)}</span></div>
             ${showTwRow ? renderBar('台股帳戶', returnsData.tw[p.key], 'tw') : ''}
             ${showUsRow ? renderBar('美股帳戶', returnsData.us[p.key], 'us') : ''}
             ${filteredBenches.map((b) => renderBar(b.顯示名稱 || b.代號, toNum(b[p.benchCol]), 'bench')).join('')}
@@ -4573,6 +5836,7 @@ function renderDashboardView() {
         `;
       })
       .join('')}
+    ${buildCustomReturnPanelHtml(state.dashboard.navHistory || [], state.dashboardMarket, benchmarks)}
   `;
 
   // 3. Percento 全資產配置圓餅圖（股票部位 vs 現金存款 vs 負債槓桿）+ 前五大部位
@@ -5858,6 +7122,7 @@ function renderHoldingSublotHtml(h) {
           預估賣出成本：手續費 ${mMoney(formatCurrencyUsd(h._estSellFeeUsd || 0, 2))} ＋ 監管規費 ${mMoney(formatCurrencyUsd(h._estSellTaxUsd || 0, 2))}
         </div>
       `)}
+      ${buildHoldingMaQuickHtml(h.代號)}
     </div>
   `;
 }
@@ -6462,6 +7727,7 @@ function renderStrategyFilterAndFocusPanel() {
                   <div class="strategy-holding-meta">
                     數量：${sharesText} ｜ 均價：${avgCostText} ｜ 現價：${escapeHtml(priceText)}
                   </div>
+                  ${buildHoldingMaQuickHtml(h.代號)}
                 </div>
                 <div class="strategy-holding-metrics">
                   <span class="strategy-holding-price">市值 ${mMoney(formatCurrencyTwd(h._marketValueTwd || 0))}</span>
@@ -6639,11 +7905,28 @@ async function saveSortOrderModal() {
 }
 
 function renderStrategyView() {
+  const subTab = state.strategySubTab === 'ma' ? 'ma' : 'holdings';
+  const btnHold = document.getElementById('strat-subtab-holdings');
+  const btnMa = document.getElementById('strat-subtab-ma');
+  const paneHold = document.getElementById('strategy-subpane-holdings');
+  const paneMa = document.getElementById('strategy-subpane-ma');
+  if (btnHold) {
+    btnHold.classList.toggle('active', subTab === 'holdings');
+    if (typeof btnHold.setAttribute === 'function') btnHold.setAttribute('aria-selected', subTab === 'holdings' ? 'true' : 'false');
+  }
+  if (btnMa) {
+    btnMa.classList.toggle('active', subTab === 'ma');
+    if (typeof btnMa.setAttribute === 'function') btnMa.setAttribute('aria-selected', subTab === 'ma' ? 'true' : 'false');
+  }
+  if (paneHold) paneHold.classList.toggle('hidden', subTab !== 'holdings');
+  if (paneMa) paneMa.classList.toggle('hidden', subTab !== 'ma');
+
   const strategies = sortStrategies(state.dashboard.strategies || []);
   const holdings = state.dashboard.holdings || [];
   const accounts = getUserAccountsList();
 
   renderStrategyFilterAndFocusPanel();
+  renderMaRadarAndRulesView();
 
   const stratSelect = document.getElementById('calc-strategy-select');
   const selectedNorm = String(state.selectedStrategyName ?? '').trim();
@@ -9739,6 +11022,96 @@ function bindEvents() {
       return;
     }
 
+    // 模組一：自訂報酬區間查詢
+    const toggleCrBtn = e.target.closest('[data-toggle-custom-return]');
+    if (toggleCrBtn) {
+      state.customReturn.open = !state.customReturn.open;
+      saveCustomReturnPrefs();
+      renderDashboardView();
+      return;
+    }
+    const presetCrBtn = e.target.closest('[data-custom-return-preset]');
+    if (presetCrBtn) {
+      const presetKey = presetCrBtn.dataset.customReturnPreset;
+      const sortedNav = getSortedValidNavRows(state.dashboard.navHistory || []);
+      const minD = sortedNav.length > 0 ? sortedNav[0]._date : '';
+      const maxD = sortedNav.length > 0 ? sortedNav[sortedNav.length - 1]._date : '';
+      const nextDates = getPresetDatesForRange(presetKey, minD, maxD);
+      state.customReturn.preset = presetKey;
+      state.customReturn.open = true;
+      state.customReturn.startDate = nextDates.startDate;
+      state.customReturn.endDate = nextDates.endDate;
+      saveCustomReturnPrefs();
+      renderDashboardView();
+      return;
+    }
+
+    // 模組三：均線雷達、子頁籤與 APP 內提醒中心
+    const stratSubtabBtn = e.target.closest('[data-strategy-subtab]');
+    if (stratSubtabBtn) {
+      setStrategySubTab(stratSubtabBtn.dataset.strategySubtab);
+      return;
+    }
+    const openAlertsEl = e.target.closest('[data-open-ma-alerts]');
+    if (openAlertsEl) {
+      openMaAlertsModal();
+      return;
+    }
+    const dismissBannerBtn = e.target.closest('[data-dismiss-ma-banner]');
+    if (dismissBannerBtn) {
+      state.maAlertBannerCollapsed = true;
+      updateMaAlertIndicators();
+      return;
+    }
+    const markReadBtn = e.target.closest('[data-mark-ma-read]');
+    if (markReadBtn) {
+      markMaAlertRead(markReadBtn.dataset.markMaRead);
+      return;
+    }
+    const jumpMaBtn = e.target.closest('[data-jump-ma-symbol]');
+    if (jumpMaBtn) {
+      jumpToMaRadarSymbol(jumpMaBtn.dataset.jumpMaSymbol);
+      return;
+    }
+    const maFilterBtn = e.target.closest('[data-ma-filter]');
+    if (maFilterBtn) {
+      state.maFilter = maFilterBtn.dataset.maFilter;
+      state.maHighlightSymbol = '';
+      renderMaRadarAndRulesView();
+      return;
+    }
+    const refreshMaSymBtn = e.target.closest('[data-refresh-ma-symbol]');
+    if (refreshMaSymBtn) {
+      const sym = String(refreshMaSymBtn.dataset.refreshMaSymbol || '').trim();
+      if (sym) triggerRefreshMovingAverages([sym]);
+      return;
+    }
+    const addMaRuleSymBtn = e.target.closest('[data-add-ma-rule-symbol]');
+    if (addMaRuleSymBtn) {
+      openMaRuleModal('', { symbol: addMaRuleSymBtn.dataset.addMaRuleSymbol });
+      return;
+    }
+    const presetMaBtn = e.target.closest('[data-apply-ma-preset]');
+    if (presetMaBtn) {
+      applyMaRulePreset(presetMaBtn.dataset.applyMaPreset);
+      return;
+    }
+    const toggleMaRuleBtn = e.target.closest('[data-toggle-ma-rule]');
+    if (toggleMaRuleBtn) {
+      toggleMaRuleEnabled(toggleMaRuleBtn.dataset.toggleMaRule);
+      return;
+    }
+    const editMaRuleBtn = e.target.closest('[data-edit-ma-rule]');
+    if (editMaRuleBtn) {
+      openMaRuleModal(editMaRuleBtn.dataset.editMaRule);
+      return;
+    }
+    const delMaRuleBtn = e.target.closest('[data-delete-ma-rule]');
+    if (delMaRuleBtn) {
+      deleteMaRuleById(delMaRuleBtn.dataset.deleteMaRule);
+      return;
+    }
+
     const toggleViewBtn = e.target.closest('[data-toggle-holdings-view]');
     if (toggleViewBtn) {
       state.portfolioViewMode = state.portfolioViewMode === 'compact' ? 'group' : 'compact';
@@ -10473,6 +11846,59 @@ function bindEvents() {
   if (strategyFilterSelect) {
     strategyFilterSelect.addEventListener('change', (e) => {
       setStrategyPageFilter(e.target.value);
+    });
+  }
+
+  // 自訂報酬區間日期輸入監聽
+  const dashReturnsCard = document.getElementById('dashboard-returns-card');
+  if (dashReturnsCard) {
+    dashReturnsCard.addEventListener('change', (e) => {
+      if (e.target.id === 'custom-return-start' || e.target.id === 'custom-return-end') {
+        const sEl = document.getElementById('custom-return-start');
+        const eEl = document.getElementById('custom-return-end');
+        let sVal = sEl ? sEl.value : state.customReturn.startDate;
+        let eVal = eEl ? eEl.value : state.customReturn.endDate;
+        if (sVal && eVal && sVal > eVal) {
+          const tmp = sVal; sVal = eVal; eVal = tmp;
+        }
+        state.customReturn.startDate = sVal;
+        state.customReturn.endDate = eVal;
+        state.customReturn.preset = 'custom';
+        state.customReturn.open = true;
+        saveCustomReturnPrefs();
+        renderDashboardView();
+      }
+    });
+  }
+
+  // 均線提醒中心與規則表單事件
+  const bellBtn = document.getElementById('btn-ma-alerts-bell');
+  if (bellBtn) bellBtn.addEventListener('click', openMaAlertsModal);
+  const markAllReadBtn = document.getElementById('btn-mark-all-ma-read');
+  if (markAllReadBtn) markAllReadBtn.addEventListener('click', markAllMaAlertsRead);
+  const goMaRadarBtn = document.getElementById('btn-go-ma-radar');
+  if (goMaRadarBtn) {
+    goMaRadarBtn.addEventListener('click', () => {
+      closeModal('modal-ma-alerts');
+      setStrategySubTab('ma');
+      switchTab('strategy');
+    });
+  }
+  const btnRefreshMa = document.getElementById('btn-refresh-ma');
+  if (btnRefreshMa) btnRefreshMa.addEventListener('click', () => triggerRefreshMovingAverages([]));
+  const btnAddMaRule = document.getElementById('btn-add-ma-rule');
+  if (btnAddMaRule) btnAddMaRule.addEventListener('click', () => openMaRuleModal(''));
+  const maScopeSel = document.getElementById('ma-rule-scope');
+  if (maScopeSel) maScopeSel.addEventListener('change', toggleMaRuleFormFields);
+  const maCondSel = document.getElementById('ma-rule-condition');
+  if (maCondSel) maCondSel.addEventListener('change', toggleMaRuleFormFields);
+  const formMaRule = document.getElementById('form-ma-rule');
+  if (formMaRule) formMaRule.addEventListener('submit', saveMaRuleFromForm);
+  const btnDelMaRuleModal = document.getElementById('btn-delete-ma-rule-modal');
+  if (btnDelMaRuleModal) {
+    btnDelMaRuleModal.addEventListener('click', () => {
+      const id = document.getElementById('ma-rule-id').value;
+      if (id) deleteMaRuleById(id);
     });
   }
 

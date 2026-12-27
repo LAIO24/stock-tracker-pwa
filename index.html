@@ -52,6 +52,13 @@
             <line x1="1" y1="1" x2="23" y2="23"></line>
           </svg>
         </button>
+        <button id="btn-ma-alerts-bell" type="button" class="icon-btn bell-btn" title="均線規則提醒中心" aria-label="均線規則提醒中心">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+          </svg>
+          <span id="ma-bell-badge" class="bell-badge hidden">0</span>
+        </button>
         <div class="festive-picker-anchor">
           <button id="btn-festive-menu" type="button" class="icon-btn festive-header-btn" title="節慶與季節特效主題" aria-label="切換節慶與季節特效" aria-haspopup="menu" aria-expanded="false">
             <span id="festive-header-emoji" class="festive-header-emoji" aria-hidden="true">❄️</span>
@@ -96,6 +103,8 @@
           <button id="btn-sync-now-inline" type="button" class="btn btn-secondary btn-xs">立即同步</button>
         </div>
       </div>
+
+      <div id="dashboard-ma-alert-banner" class="ma-alert-banner hidden" role="status" aria-live="polite"></div>
 
       <div class="dashboard-filter-bar">
         <div id="dashboard-broker-pills" class="pill-scroll-row" role="tablist" aria-label="帳戶篩選"></div>
@@ -228,6 +237,17 @@
 
     <!-- ==================== 分頁三：策略檢查表與智慧單試算 ==================== -->
     <section id="view-strategy" class="tab-view" aria-label="策略檢查表與智慧單試算">
+      <div class="strategy-top-switcher section-block">
+        <div id="strategy-subtabs" class="segmented-row strategy-top-tabs" role="tablist" aria-label="策略檢視切換">
+          <button id="strat-subtab-holdings" type="button" class="seg-btn active" data-strategy-subtab="holdings" role="tab" aria-selected="true">策略與持股</button>
+          <button id="strat-subtab-ma" type="button" class="seg-btn" data-strategy-subtab="ma" role="tab" aria-selected="false">
+            📈 均線雷達與規則
+            <span id="strategy-ma-tab-badge" class="tab-pill-badge hidden">0</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="strategy-subpane-holdings">
       <div id="strategy-filter-section" class="card section-block">
         <div class="card-header-row">
           <div>
@@ -399,6 +419,40 @@
             </div>
           </div>
           <div id="strategy-rules-list" class="strategy-rules-list"></div>
+        </div>
+      </div>
+      </div>
+
+      <div id="strategy-subpane-ma" class="hidden" aria-label="均線雷達與規則">
+        <div class="card section-block">
+          <div class="card-header-row" id="ma-radar-toolbar">
+            <div>
+              <h2 class="card-title">📈 均線雷達看板</h2>
+              <p id="ma-radar-meta" class="card-subtitle">口徑：未還原收盤價（近 2 年日 K）｜尚未更新</p>
+            </div>
+            <div class="strategy-header-actions">
+              <button id="btn-refresh-ma" type="button" class="btn btn-primary btn-sm">🔄 立即更新均線</button>
+            </div>
+          </div>
+          <div id="ma-radar-filter-pills" class="strategy-filter-bar" role="tablist" aria-label="均線雷達篩選"></div>
+          <div id="ma-radar-list" class="ma-radar-list"></div>
+        </div>
+
+        <div class="card section-block">
+          <div class="card-header-row">
+            <div>
+              <h2 class="card-title">均線策略規則管理</h2>
+              <p class="card-subtitle">綁定既有策略或指定監控標的，收盤後自動判斷觸發提醒</p>
+            </div>
+            <button id="btn-add-ma-rule" type="button" class="btn btn-primary btn-sm">+ 新增均線規則</button>
+          </div>
+          <div class="ma-preset-bar">
+            <span class="ma-preset-label">⚡ 一鍵套用範本：</span>
+            <select id="ma-preset-target-select" class="input-control input-control-sm" aria-label="範本套用策略"></select>
+            <button type="button" class="btn btn-secondary btn-sm" data-apply-ma-preset="right_growth">右側成長股均線防守</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-apply-ma-preset="left_annual_bias">左側年線負乖離階梯</button>
+          </div>
+          <div id="ma-rules-list" class="ma-rules-list"></div>
         </div>
       </div>
     </section>
@@ -1859,6 +1913,124 @@
         <button type="button" class="btn btn-secondary" data-close-modal="modal-sort-order">取消</button>
         <button id="btn-save-sort-order" type="button" class="btn btn-primary">儲存順序</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal：均線提醒中心 ==================== -->
+  <div id="modal-ma-alerts" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-ma-alerts-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-ma-alerts-title" class="modal-title">🔔 均線規則提醒中心</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-ma-alerts" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="ma-alerts-modal-body" class="ma-alerts-modal-body"></div>
+      </div>
+      <div class="modal-footer modal-footer-split">
+        <button id="btn-mark-all-ma-read" type="button" class="btn btn-secondary btn-sm">全部標記已讀</button>
+        <div class="modal-footer-right">
+          <button id="btn-go-ma-radar" type="button" class="btn btn-primary btn-sm">前往均線雷達</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-ma-alerts">關閉</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal：新增 / 編輯均線策略規則 ==================== -->
+  <div id="modal-ma-rule" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-ma-rule-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="modal-ma-rule-title" class="modal-title">新增均線策略規則</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-ma-rule" aria-label="關閉">✕</button>
+      </div>
+      <form id="form-ma-rule" class="modal-body">
+        <input id="ma-rule-id" type="hidden" />
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="ma-rule-scope">套用範圍</label>
+            <select id="ma-rule-scope" class="input-control">
+              <option value="strategy">套用至策略</option>
+              <option value="symbol">指定股票代號</option>
+            </select>
+          </div>
+          <div id="ma-rule-target-strategy-wrap" class="form-group">
+            <label for="ma-rule-target-strategy">目標策略</label>
+            <select id="ma-rule-target-strategy" class="input-control"></select>
+          </div>
+          <div id="ma-rule-target-symbol-wrap" class="form-group hidden">
+            <label for="ma-rule-target-symbol">目標代號</label>
+            <input id="ma-rule-target-symbol" type="text" class="input-control" placeholder="例如：0050 / NVDA" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="ma-rule-name">規則名稱 *</label>
+          <input id="ma-rule-name" type="text" class="input-control" required placeholder="例如：跌破 20MA 警示" />
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="ma-rule-condition">條件類型</label>
+            <select id="ma-rule-condition" class="input-control">
+              <option value="price_below_ma">收盤跌破均線</option>
+              <option value="price_above_ma">收盤站上均線</option>
+              <option value="bias_below">負乖離 &lt;= 門檻%</option>
+              <option value="bias_above">正乖離 &gt;= 門檻%</option>
+              <option value="ma_cross_up">均線黃金交叉</option>
+              <option value="ma_cross_down">均線死亡交叉</option>
+              <option value="ma_slope_down">均線下彎</option>
+              <option value="ma_slope_up">均線上彎</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="ma-rule-main-ma">主均線</label>
+            <select id="ma-rule-main-ma" class="input-control">
+              <option value="5">MA5</option>
+              <option value="10">MA10</option>
+              <option value="20" selected>MA20</option>
+              <option value="60">MA60</option>
+              <option value="120">MA120</option>
+              <option value="240">MA240</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div id="ma-rule-sub-ma-wrap" class="form-group hidden">
+            <label for="ma-rule-sub-ma">次均線（交叉對照）</label>
+            <select id="ma-rule-sub-ma" class="input-control">
+              <option value="10">MA10</option>
+              <option value="20" selected>MA20</option>
+              <option value="60">MA60</option>
+              <option value="240">MA240</option>
+            </select>
+          </div>
+          <div id="ma-rule-threshold-wrap" class="form-group hidden">
+            <label for="ma-rule-threshold">乖離門檻 %</label>
+            <input id="ma-rule-threshold" type="number" step="0.1" class="input-control" placeholder="例如：-10 或 20" />
+          </div>
+          <div class="form-group">
+            <label for="ma-rule-level">警示等級</label>
+            <select id="ma-rule-level" class="input-control">
+              <option value="danger">🔴 風險／出場</option>
+              <option value="warn" selected>🟡 注意／過熱</option>
+              <option value="opportunity">🟢 進場／加碼</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="ma-rule-note">行動備註</label>
+          <input id="ma-rule-note" type="text" class="input-control" placeholder="例如：考慮減碼一半 / 加碼第 1 階" />
+        </div>
+        <label class="inline-checkbox-row" for="ma-rule-enabled">
+          <input id="ma-rule-enabled" type="checkbox" checked />
+          <span>啟用此規則</span>
+        </label>
+        <div class="modal-footer modal-footer-split" style="padding:12px 0 0;border-top:none;background:none;">
+          <button id="btn-delete-ma-rule-modal" type="button" class="btn btn-danger btn-sm hidden">刪除此規則</button>
+          <div class="modal-footer-right" style="margin-left:auto;">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-ma-rule">取消</button>
+            <button type="submit" class="btn btn-primary">儲存規則</button>
+          </div>
+        </div>
+      </form>
     </div>
   </div>
 

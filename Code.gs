@@ -29,6 +29,8 @@ const SHEET_NAMES = {
   CASHFLOWS: '8_資金收支流水',
   JOURNALS: '9_心得覆盤紀錄',
   PLEDGES: '10_質押借款紀錄',
+  MA_CACHE: '9_均線技術快取',
+  MA_RULES: '10_均線策略規則',
 };
 
 const SHEET_ALIAS_MAP = {
@@ -52,6 +54,10 @@ const SHEET_ALIAS_MAP = {
   journals: SHEET_NAMES.JOURNALS,
   '10_質押借款紀錄': SHEET_NAMES.PLEDGES,
   pledges: SHEET_NAMES.PLEDGES,
+  '9_均線技術快取': SHEET_NAMES.MA_CACHE,
+  maCache: SHEET_NAMES.MA_CACHE,
+  '10_均線策略規則': SHEET_NAMES.MA_RULES,
+  maRules: SHEET_NAMES.MA_RULES,
 };
 
 // 十個分頁標準表頭
@@ -102,6 +108,15 @@ const HEADERS = {
   ],
   [SHEET_NAMES.PLEDGES]: [
     'ID', '券商', '質押借款金額', '質押利率%', '擔保品明細JSON', '資金入交割戶', '借款日期', '備註',
+  ],
+  [SHEET_NAMES.MA_CACHE]: [
+    '代號', '市場', '最新收盤日', '最新收盤價', '前一日收盤價',
+    'MA5', 'MA10', 'MA20', 'MA60', 'MA120', 'MA240',
+    'MA斜率JSON', 'MA交叉JSON', '均線排列狀態', '更新時間',
+  ],
+  [SHEET_NAMES.MA_RULES]: [
+    '規則ID', '套用範圍', '目標對象', '規則名稱', '條件類型',
+    '主均線', '次均線', '門檻數值', '警示等級', '行動備註', '啟用', '建立時間',
   ],
 };
 
@@ -261,6 +276,8 @@ function setupSheets() {
     SHEET_NAMES.CASHFLOWS,
     SHEET_NAMES.JOURNALS,
     SHEET_NAMES.PLEDGES,
+    SHEET_NAMES.MA_CACHE,
+    SHEET_NAMES.MA_RULES,
   ];
 
   const migrationLogs = [];
@@ -286,6 +303,8 @@ function setupSheets() {
   setupCashflowsFormatting_(ss.getSheetByName(SHEET_NAMES.CASHFLOWS));
   setupJournalsFormatting_(ss.getSheetByName(SHEET_NAMES.JOURNALS));
   setupPledgesFormatting_(ss.getSheetByName(SHEET_NAMES.PLEDGES));
+  setupMaCacheFormatting_(ss.getSheetByName(SHEET_NAMES.MA_CACHE));
+  setupMaRulesFormatting_(ss.getSheetByName(SHEET_NAMES.MA_RULES));
 
   // 自動移除完全空白的預設工作表（工作表1 / Sheet1）
   ['工作表1', 'Sheet1'].forEach((defaultName) => {
@@ -299,7 +318,7 @@ function setupSheets() {
   Logger.log('✅ setupSheets 安全建表與升級完成：' + (migrationLogs.length ? migrationLogs.join(' | ') : '所有欄位皆已最新'));
   return {
     ok: true,
-    message: '試算表安全建表/欄位升級完成（10 個分頁已就緒，現有資料完整保留）',
+    message: '試算表安全建表/欄位升級完成（12 個分頁已就緒，現有資料完整保留）',
     migrationLogs,
   };
 }
@@ -1898,6 +1917,20 @@ function runSyncPricesAndNAV_(options) {
       logs,
     };
 
+    // 步驟 9：同步更新 9_均線技術快取（2 年日 K 未還原收盤價均線，安全限時避免逾時）
+    let maSummary = null;
+    try {
+      maSummary = updateAllMovingAverages({ skipLock: true, maxRuntimeMs: 180000 });
+      if (maSummary && maSummary.updatedCount) {
+        logs.push(`[OK] 均線技術快取更新完成：${maSummary.updatedCount}/${maSummary.totalTargets}${maSummary.partial ? '（分批保留進度）' : ''}`);
+      }
+    } catch (maErr) {
+      logs.push(`[WARN] 均線快取更新失敗（不影響淨值寫入）: ${maErr.message}`);
+    }
+    summary.maCache = maSummary
+      ? { updatedCount: maSummary.updatedCount, totalTargets: maSummary.totalTargets, partial: Boolean(maSummary.partial) }
+      : null;
+
     props.setProperties({
       [PROP_KEYS.LAST_QUOTE_DATE]: quoteDate,
       [PROP_KEYS.LAST_SYNC_AT]: lastSyncAt,
@@ -3283,6 +3316,8 @@ function getDashboardData_(options) {
     cashflows,
     journals: sortJournalsDesc_(readSheetObjects_(ss.getSheetByName(SHEET_NAMES.JOURNALS))),
     pledges,
+    maCache: readMaCacheMap_(ss),
+    maRules: readMaRulesList_(ss),
     stockLookup: sectorBundle.stockLookup,
     sectors: sectorBundle.sectors,
     meta: {
@@ -3528,6 +3563,16 @@ function doPost(e) {
       result = handleDeleteNavSnapshot_(ss, body);
     } else if (opLower === 'savesortorder') {
       result = handleSaveSortOrder_(ss, body);
+    } else if (opLower === 'refreshmovingaverages') {
+      result = updateAllMovingAverages({
+        symbols: Array.isArray(body.symbols) ? body.symbols : [],
+        skipLock: true,
+        maxRuntimeMs: 240000,
+      });
+    } else if (opLower === 'savemarule') {
+      result = handleSaveMaRule_(ss, body);
+    } else if (opLower === 'deletemarule') {
+      result = handleDeleteMaRule_(ss, body);
     } else {
       const sheetName = SHEET_ALIAS_MAP[String(body.sheet || '').trim()];
       const editableSheets = [
@@ -5630,6 +5675,453 @@ function handleSaveSortOrder_(ss, body) {
     target: isAccounts ? 'accounts' : 'strategies',
     updatedCount,
     orderList: cleanOrder,
+  };
+}
+
+// ============================================================================
+// 均線技術快取（9_均線技術快取）與均線策略規則（10_均線策略規則）引擎
+// ============================================================================
+
+const MA_PERIODS_ = [5, 10, 20, 60, 120, 240];
+const MA_CROSS_PAIRS_ = [[5, 10], [5, 20], [10, 20], [20, 60], [60, 240]];
+
+function setupMaCacheFormatting_(sheet) {
+  if (!sheet) return;
+  const colMap = getHeaderMap_(sheet);
+  const maxRows = Math.max(sheet.getMaxRows(), 200);
+  setColFormatIfPresent_(sheet, colMap, '代號', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '市場', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '最新收盤日', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '最新收盤價', maxRows, '#,##0.##');
+  setColFormatIfPresent_(sheet, colMap, '前一日收盤價', maxRows, '#,##0.##');
+  MA_PERIODS_.forEach((p) => {
+    setColFormatIfPresent_(sheet, colMap, `MA${p}`, maxRows, '#,##0.##');
+  });
+  setColFormatIfPresent_(sheet, colMap, '均線排列狀態', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '更新時間', maxRows, '@');
+}
+
+function setupMaRulesFormatting_(sheet) {
+  if (!sheet) return;
+  const colMap = getHeaderMap_(sheet);
+  const maxRows = Math.max(sheet.getMaxRows(), 200);
+  setColFormatIfPresent_(sheet, colMap, '規則ID', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '套用範圍', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '目標對象', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '條件類型', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '警示等級', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '建立時間', maxRows, '@');
+}
+
+function calcSimpleMaAt_(closes, endIdx, period) {
+  if (!Array.isArray(closes) || endIdx < period - 1 || endIdx >= closes.length) return null;
+  let sum = 0;
+  for (let i = endIdx - period + 1; i <= endIdx; i++) {
+    const v = closes[i];
+    if (!Number.isFinite(v) || v <= 0) return null;
+    sum += v;
+  }
+  return sum / period;
+}
+
+/**
+ * 純計算函式：由排序後的 { date, close } 未還原收盤點陣列計算 6 條均線、斜率、交叉與排列狀態
+ */
+function computeMovingAveragesFromCloses_(symbol, market, validPoints) {
+  const isUS = isUSMarket_(market);
+  const cleanSym = normalizeSymbol_(symbol, isUS ? 'US' : 'TW').toUpperCase();
+  const points = (validPoints || [])
+    .filter((p) => p && Number.isFinite(Number(p.close)) && Number(p.close) > 0)
+    .map((p) => ({ date: String(p.date || '').trim(), close: Number(p.close) }));
+
+  if (points.length === 0) return null;
+
+  const closes = points.map((p) => p.close);
+  const lastIdx = closes.length - 1;
+  const prevIdx = closes.length - 2;
+  const latestClose = roundTo_(closes[lastIdx], 2);
+  const prevClose = prevIdx >= 0 ? roundTo_(closes[prevIdx], 2) : null;
+  const latestDate = points[lastIdx].date || '';
+
+  const maToday = {};
+  const maPrev = {};
+  const slopes = {};
+
+  MA_PERIODS_.forEach((p) => {
+    const tVal = calcSimpleMaAt_(closes, lastIdx, p);
+    const pVal = prevIdx >= 0 ? calcSimpleMaAt_(closes, prevIdx, p) : null;
+    maToday[p] = tVal !== null ? roundTo_(tVal, 2) : null;
+    maPrev[p] = pVal !== null ? roundTo_(pVal, 2) : null;
+    if (tVal !== null && pVal !== null && pVal > 0) {
+      const pct = ((tVal - pVal) / pVal) * 100;
+      slopes[String(p)] = pct > 0.05 ? 'up' : (pct < -0.05 ? 'down' : 'flat');
+    } else {
+      slopes[String(p)] = null;
+    }
+  });
+
+  const crosses = {};
+  MA_CROSS_PAIRS_.forEach(([shortP, longP]) => {
+    const tS = calcSimpleMaAt_(closes, lastIdx, shortP);
+    const tL = calcSimpleMaAt_(closes, lastIdx, longP);
+    const pS = prevIdx >= 0 ? calcSimpleMaAt_(closes, prevIdx, shortP) : null;
+    const pL = prevIdx >= 0 ? calcSimpleMaAt_(closes, prevIdx, longP) : null;
+    const key = `${shortP}_${longP}`;
+    if (tS !== null && tL !== null && pS !== null && pL !== null) {
+      if (pS <= pL && tS > tL) crosses[key] = 'golden';
+      else if (pS >= pL && tS < tL) crosses[key] = 'dead';
+      else crosses[key] = null;
+    } else {
+      crosses[key] = null;
+    }
+  });
+
+  MA_PERIODS_.forEach((p) => {
+    const tM = calcSimpleMaAt_(closes, lastIdx, p);
+    const pM = prevIdx >= 0 ? calcSimpleMaAt_(closes, prevIdx, p) : null;
+    const key = `price_${p}`;
+    if (tM !== null && pM !== null && prevIdx >= 0) {
+      const cPrev = closes[prevIdx];
+      const cToday = closes[lastIdx];
+      if (cPrev <= pM && cToday > tM) crosses[key] = 'above';
+      else if (cPrev >= pM && cToday < tM) crosses[key] = 'below';
+      else crosses[key] = null;
+    } else {
+      crosses[key] = null;
+    }
+  });
+
+  let alignment = 'neutral';
+  if (maToday[5] !== null && maToday[10] !== null && maToday[20] !== null && maToday[60] !== null) {
+    if (maToday[5] > maToday[10] && maToday[10] > maToday[20] && maToday[20] > maToday[60] && closes[lastIdx] >= maToday[20]) {
+      alignment = 'bull';
+    } else if (maToday[5] < maToday[10] && maToday[10] < maToday[20] && maToday[20] < maToday[60]) {
+      alignment = 'bear';
+    }
+  }
+
+  return {
+    代號: cleanSym,
+    市場: isUS ? 'US' : 'TW',
+    最新收盤日: latestDate,
+    最新收盤價: latestClose,
+    前一日收盤價: prevClose !== null ? prevClose : '',
+    MA5: maToday[5] !== null ? maToday[5] : '',
+    MA10: maToday[10] !== null ? maToday[10] : '',
+    MA20: maToday[20] !== null ? maToday[20] : '',
+    MA60: maToday[60] !== null ? maToday[60] : '',
+    MA120: maToday[120] !== null ? maToday[120] : '',
+    MA240: maToday[240] !== null ? maToday[240] : '',
+    MA斜率JSON: JSON.stringify(slopes),
+    MA交叉JSON: JSON.stringify(crosses),
+    均線排列狀態: alignment,
+    更新時間: getNowDateTimeString_(),
+    slopes,
+    crosses,
+  };
+}
+
+function fetchSymbolMovingAverages_(symbol, market) {
+  const isUS = isUSMarket_(market);
+  const sym = normalizeSymbol_(symbol, isUS ? 'US' : 'TW').toUpperCase();
+  if (!sym) return null;
+
+  const candidates = isUS ? [toYahooUsSymbol_(sym)] : [`${sym}.TW`, `${sym}.TWO`];
+  const tz = isUS ? US_TIMEZONE : TIMEZONE;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const yahooSym = candidates[i];
+    if (!yahooSym) continue;
+    const json = fetchJsonWithRetry(buildYahooChartUrl_(yahooSym, '2y', '1d'));
+    const result = json && json.chart && json.chart.result && json.chart.result[0];
+    if (!result) continue;
+
+    const timestamps = Array.isArray(result.timestamp) ? result.timestamp : [];
+    const closesRaw = (result.indicators && result.indicators.quote && result.indicators.quote[0] && result.indicators.quote[0].close) || [];
+    const byDate = new Map();
+    for (let k = 0; k < closesRaw.length; k++) {
+      const c = parseNumber_(closesRaw[k]);
+      if (!isValidPositiveNumber_(c)) continue;
+      const ts = Number(timestamps[k]);
+      const dateStr = Number.isFinite(ts) && ts > 0
+        ? Utilities.formatDate(new Date(ts * 1000), tz, 'yyyy-MM-dd')
+        : '';
+      if (dateStr) {
+        byDate.set(dateStr, c);
+      }
+    }
+    const validPoints = Array.from(byDate.entries())
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([date, close]) => ({ date, close }));
+
+    if (validPoints.length === 0) continue;
+    const computed = computeMovingAveragesFromCloses_(sym, isUS ? 'US' : 'TW', validPoints);
+    if (computed) return computed;
+  }
+
+  return null;
+}
+
+function readMaCacheMap_(ss) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.MA_CACHE);
+  if (!sheet) return {};
+  const rows = readSheetObjects_(sheet, ['代號', '市場', '最新收盤日', '更新時間']);
+  const map = {};
+  rows.forEach((r) => {
+    const sym = String(r['代號'] !== undefined && r['代號'] !== null ? r['代號'] : '').trim().toUpperCase();
+    if (!sym) return;
+    const slopes = safeJsonParse_(r['MA斜率JSON'], {});
+    const crosses = safeJsonParse_(r['MA交叉JSON'], {});
+    map[sym] = Object.assign({}, r, {
+      代號: sym,
+      市場: String(r['市場'] || 'TW').trim().toUpperCase(),
+      最新收盤日: String(r['最新收盤日'] || '').trim(),
+      最新收盤價: parseNumber_(r['最新收盤價']),
+      前一日收盤價: parseNumber_(r['前一日收盤價']),
+      MA5: parseNumber_(r['MA5']),
+      MA10: parseNumber_(r['MA10']),
+      MA20: parseNumber_(r['MA20']),
+      MA60: parseNumber_(r['MA60']),
+      MA120: parseNumber_(r['MA120']),
+      MA240: parseNumber_(r['MA240']),
+      slopes: (slopes && typeof slopes === 'object') ? slopes : {},
+      crosses: (crosses && typeof crosses === 'object') ? crosses : {},
+      均線排列狀態: String(r['均線排列狀態'] || 'neutral').trim(),
+      更新時間: String(r['更新時間'] || '').trim(),
+    });
+  });
+  return map;
+}
+
+function readMaRulesList_(ss) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.MA_RULES);
+  if (!sheet) return [];
+  return readSheetObjects_(sheet, ['規則ID', '套用範圍', '目標對象', '規則名稱', '條件類型', '警示等級', '行動備註', '建立時間'])
+    .map((r) => ({
+      _rowIndex: r._rowIndex,
+      規則ID: String(r['規則ID'] !== undefined && r['規則ID'] !== null ? r['規則ID'] : '').trim(),
+      套用範圍: String(r['套用範圍'] || 'strategy').trim().toLowerCase(),
+      目標對象: String(r['目標對象'] !== undefined && r['目標對象'] !== null ? r['目標對象'] : '').trim(),
+      規則名稱: String(r['規則名稱'] || '').trim(),
+      條件類型: String(r['條件類型'] || 'price_below_ma').trim(),
+      主均線: Number(r['主均線']) || 20,
+      次均線: r['次均線'] !== '' && r['次均線'] !== null && r['次均線'] !== undefined ? Number(r['次均線']) : '',
+      門檻數值: r['門檻數值'] !== '' && r['門檻數值'] !== null && r['門檻數值'] !== undefined ? Number(r['門檻數值']) : '',
+      警示等級: String(r['警示等級'] || 'warn').trim().toLowerCase(),
+      行動備註: String(r['行動備註'] || '').trim(),
+      啟用: r['啟用'] === '' || r['啟用'] === undefined || r['啟用'] === null ? true : isTruthyFlag_(r['啟用']),
+      建立時間: String(r['建立時間'] || '').trim(),
+    }))
+    .filter((r) => r['規則ID'] !== '' || r['規則名稱'] !== '');
+}
+
+function upsertMaCacheRows_(sheet, records) {
+  if (!sheet || !Array.isArray(records) || records.length === 0) return 0;
+  ensureSheetColumnsSafely_(sheet, HEADERS[SHEET_NAMES.MA_CACHE]);
+  const headers = getSheetHeaders_(sheet);
+  const existing = readSheetObjects_(sheet, ['代號', '最新收盤日']);
+  const indexBySym = {};
+  existing.forEach((row, idx) => {
+    const k = String(row['代號'] || '').trim().toUpperCase();
+    if (k) indexBySym[k] = idx;
+  });
+
+  records.forEach((rec) => {
+    const sym = String(rec['代號'] || '').trim().toUpperCase();
+    if (!sym) return;
+    if (indexBySym[sym] !== undefined) {
+      existing[indexBySym[sym]] = Object.assign({}, existing[indexBySym[sym]], rec, { 代號: sym });
+    } else {
+      indexBySym[sym] = existing.length;
+      existing.push(Object.assign({}, rec, { 代號: sym }));
+    }
+  });
+
+  const matrix = existing.map((obj) => headers.map((h) => (obj[h] !== undefined && obj[h] !== null ? obj[h] : '')));
+  if (matrix.length > 0) {
+    const colMap = getHeaderMap_(sheet);
+    setColFormatIfPresent_(sheet, colMap, '代號', matrix.length + 1, '@');
+    setColFormatIfPresent_(sheet, colMap, '最新收盤日', matrix.length + 1, '@');
+    setColFormatIfPresent_(sheet, colMap, '更新時間', matrix.length + 1, '@');
+    sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
+  }
+  return records.length;
+}
+
+function updateAllMovingAverages(options) {
+  const opts = options || {};
+  const needLock = !opts.skipLock;
+  const lock = needLock ? LockService.getScriptLock() : null;
+  if (lock && !lock.tryLock(25000)) {
+    throw new Error('系統忙碌中，請稍後重試更新均線快取。');
+  }
+
+  try {
+    const startedAt = Date.now();
+    const maxRuntimeMs = Number(opts.maxRuntimeMs) || 240000;
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const cacheSheet = ss.getSheetByName(SHEET_NAMES.MA_CACHE) || ss.insertSheet(SHEET_NAMES.MA_CACHE);
+    ensureSheetColumnsSafely_(cacheSheet, HEADERS[SHEET_NAMES.MA_CACHE]);
+    setupMaCacheFormatting_(cacheSheet);
+
+    const holdingsSheet = ss.getSheetByName(SHEET_NAMES.HOLDINGS);
+    const holdings = holdingsSheet ? readSheetObjects_(holdingsSheet, ['代號']) : [];
+    const rules = readMaRulesList_(ss);
+    const holdingMarketMap = {};
+    holdings.forEach((h) => {
+      const sym = String(h['代號'] || '').trim().toUpperCase();
+      if (!sym) return;
+      holdingMarketMap[sym] = isUSMarket_(h['市場']) ? 'US' : 'TW';
+    });
+
+    const targetMap = new Map();
+    if (Array.isArray(opts.symbols) && opts.symbols.length > 0) {
+      opts.symbols.forEach((raw) => {
+        const rawStr = String(raw !== undefined && raw !== null ? raw : '').trim().toUpperCase();
+        if (!rawStr) return;
+        const mkt = holdingMarketMap[rawStr] || (/^\d{4,6}[A-Z]?$/.test(rawStr) ? 'TW' : 'US');
+        const cleanSym = normalizeSymbol_(rawStr, mkt).toUpperCase();
+        if (cleanSym && !targetMap.has(cleanSym)) {
+          targetMap.set(cleanSym, mkt);
+        }
+      });
+    } else {
+      holdings.forEach((h) => {
+        const tradeType = String(h['交易類型'] || '現股').trim();
+        if (tradeType === '期貨' || tradeType === '選擇權') return;
+        const mkt = isUSMarket_(h['市場']) ? 'US' : 'TW';
+        const sym = normalizeSymbol_(h['代號'], mkt).toUpperCase();
+        if (sym && !targetMap.has(sym)) targetMap.set(sym, mkt);
+      });
+      rules.forEach((r) => {
+        if (r['套用範圍'] !== 'symbol') return;
+        const rawSym = String(r['目標對象'] || '').trim().toUpperCase();
+        if (!rawSym) return;
+        const mkt = holdingMarketMap[rawSym] || (/^\d{4,6}[A-Z]?$/.test(rawSym) ? 'TW' : 'US');
+        const sym = normalizeSymbol_(rawSym, mkt).toUpperCase();
+        if (sym && !targetMap.has(sym)) targetMap.set(sym, mkt);
+      });
+    }
+
+    const targets = Array.from(targetMap.entries());
+    const updatedRecords = [];
+    const failedSymbols = [];
+    let partial = false;
+
+    for (let i = 0; i < targets.length; i++) {
+      if (i > 0 && (Date.now() - startedAt) >= maxRuntimeMs) {
+        partial = true;
+        break;
+      }
+      const [sym, mkt] = targets[i];
+      try {
+        const rec = fetchSymbolMovingAverages_(sym, mkt);
+        if (rec) {
+          updatedRecords.push(rec);
+        } else {
+          failedSymbols.push(sym);
+        }
+      } catch (err) {
+        failedSymbols.push(sym);
+        Logger.log(`[WARN] fetchSymbolMovingAverages_ ${sym} (${mkt}) 失敗: ${err.message}`);
+      }
+      if (i < targets.length - 1 && typeof Utilities.sleep === 'function') {
+        Utilities.sleep(150);
+      }
+    }
+
+    if (updatedRecords.length > 0) {
+      upsertMaCacheRows_(cacheSheet, updatedRecords);
+    }
+
+    SpreadsheetApp.flush();
+    clearDashboardCache_();
+    return {
+      ok: true,
+      updatedCount: updatedRecords.length,
+      totalTargets: targets.length,
+      partial,
+      failedSymbols,
+      maCache: readMaCacheMap_(ss),
+    };
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+function handleSaveMaRule_(ss, body) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.MA_RULES) || ss.insertSheet(SHEET_NAMES.MA_RULES);
+  ensureSheetColumnsSafely_(sheet, HEADERS[SHEET_NAMES.MA_RULES]);
+  setupMaRulesFormatting_(sheet);
+  const headers = getSheetHeaders_(sheet);
+  const raw = (body && body.data) ? body.data : (body || {});
+
+  const scope = String(raw['套用範圍'] || raw.scope || 'strategy').trim().toLowerCase() === 'symbol' ? 'symbol' : 'strategy';
+  const rawTarget = String(raw['目標對象'] !== undefined ? raw['目標對象'] : (raw.target || '')).trim();
+  const target = scope === 'symbol' ? normalizeSymbol_(rawTarget, /^\d{4,6}[A-Z]?$/i.test(rawTarget) ? 'TW' : 'US').toUpperCase() : rawTarget;
+  const ruleName = String(raw['規則名稱'] || raw.name || '').trim();
+  if (!target) throw new Error('請指定規則的目標對象（策略或股票代號）');
+  if (!ruleName) throw new Error('請輸入規則名稱');
+
+  const reqId = String(raw['規則ID'] !== undefined ? raw['規則ID'] : (body.id !== undefined ? body.id : '')).trim();
+  const existing = readSheetObjects_(sheet, ['規則ID', '套用範圍', '目標對象']);
+  const hit = reqId
+    ? existing.find((r) => String(r['規則ID'] || '').trim() === reqId)
+    : null;
+
+  const ruleId = hit
+    ? String(hit['規則ID']).trim()
+    : (reqId || ('MAR-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase()));
+
+  const recordObj = {
+    規則ID: ruleId,
+    套用範圍: scope,
+    目標對象: target,
+    規則名稱: ruleName,
+    條件類型: String(raw['條件類型'] || raw.condition || 'price_below_ma').trim(),
+    主均線: Number(raw['主均線'] !== undefined ? raw['主均線'] : (raw.mainMa || 20)) || 20,
+    次均線: raw['次均線'] !== undefined && raw['次均線'] !== '' && raw['次均線'] !== null
+      ? Number(raw['次均線'])
+      : (raw.subMa !== undefined && raw.subMa !== '' && raw.subMa !== null ? Number(raw.subMa) : ''),
+    門檻數值: raw['門檻數值'] !== undefined && raw['門檻數值'] !== '' && raw['門檻數值'] !== null
+      ? Number(raw['門檻數值'])
+      : (raw.threshold !== undefined && raw.threshold !== '' && raw.threshold !== null ? Number(raw.threshold) : ''),
+    警示等級: String(raw['警示等級'] || raw.level || 'warn').trim().toLowerCase(),
+    行動備註: String(raw['行動備註'] !== undefined ? raw['行動備註'] : (raw.note || '')).trim(),
+    啟用: raw['啟用'] !== undefined ? isTruthyFlag_(raw['啟用']) : (raw.enabled !== undefined ? isTruthyFlag_(raw.enabled) : true),
+    建立時間: hit && hit['建立時間'] ? String(hit['建立時間']).trim() : getNowDateTimeString_(),
+  };
+
+  const targetRow = hit ? hit._rowIndex : (existing.length > 0 ? existing[existing.length - 1]._rowIndex + 1 : 2);
+  const colMap = getHeaderMap_(sheet);
+  if (colMap['規則ID'] !== undefined) sheet.getRange(targetRow, colMap['規則ID'] + 1).setNumberFormat('@');
+  if (colMap['套用範圍'] !== undefined) sheet.getRange(targetRow, colMap['套用範圍'] + 1).setNumberFormat('@');
+  if (colMap['目標對象'] !== undefined) sheet.getRange(targetRow, colMap['目標對象'] + 1).setNumberFormat('@');
+  const rowValues = headers.map((h) => (recordObj[h] !== undefined && recordObj[h] !== null ? recordObj[h] : ''));
+  sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
+
+  return {
+    rule: recordObj,
+    maRules: readMaRulesList_(ss),
+  };
+}
+
+function handleDeleteMaRule_(ss, body) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.MA_RULES);
+  if (!sheet) return { deleted: false, maRules: [] };
+  const targetId = String(body.id !== undefined ? body.id : (body.ruleId !== undefined ? body.ruleId : '')).trim();
+  if (!targetId) throw new Error('缺少要刪除的規則ID');
+
+  const existing = readSheetObjects_(sheet, ['規則ID']);
+  const hit = existing.find((r) => String(r['規則ID'] || '').trim() === targetId);
+  if (!hit) {
+    throw new Error('找不到該均線規則：' + targetId);
+  }
+  sheet.deleteRow(hit._rowIndex);
+  return {
+    deleted: true,
+    deletedRuleId: targetId,
+    maRules: readMaRulesList_(ss),
   };
 }
 
