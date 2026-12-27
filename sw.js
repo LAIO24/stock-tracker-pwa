@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stp-shell-v18';
+const CACHE_NAME = 'stp-shell-v19';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -9,7 +9,20 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        APP_SHELL.map((url) =>
+          fetch(url, { cache: 'reload', credentials: 'same-origin' })
+            .then((resp) => {
+              if (resp && resp.ok && !resp.redirected) {
+                return cache.put(url, resp);
+              }
+              return undefined;
+            })
+            .catch(() => undefined)
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -52,21 +65,21 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.redirected && request.mode === 'navigate') {
-            return Response.redirect(response.url, 302);
-          }
-          if (response && response.ok && !response.redirected) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached || (request.mode === 'navigate' ? caches.match('/') : undefined));
-
-      return cached || networkFetch;
-    })
+    fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' })
+      .then((response) => {
+        if (response && response.redirected && request.mode === 'navigate') {
+          return Response.redirect(response.url, 302);
+        }
+        if (response && response.ok && !response.redirected) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() =>
+        caches.match(request).then(
+          (cached) => cached || (request.mode === 'navigate' ? caches.match('/') : undefined)
+        )
+      )
   );
 });
