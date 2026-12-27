@@ -1821,14 +1821,25 @@ function handleDemoMutation(payload) {
     }
   } else if (sheet === '4_策略與智慧單規則' || sheet === 'strategies') {
     const list = db.dashboard.strategies;
+    const normalizedData = {
+      ...data,
+      策略名稱: String(data.策略名稱 ?? '').trim(),
+      ID: data.ID !== undefined && data.ID !== null ? String(data.ID).trim() : '',
+    };
     if (operation === 'create') {
-      list.push({ ...data, _rowIndex: list.length + 2 });
+      list.push({ ...normalizedData, _rowIndex: list.length + 2 });
     } else if (operation === 'update') {
-      const idx = list.findIndex((s) => s.策略名稱 === id || (rowIndex && s._rowIndex === Number(rowIndex)));
+      const idx = list.findIndex((s) =>
+        (rowIndex && s._rowIndex === Number(rowIndex)) ||
+        stratNameEq(s.策略名稱, id)
+      );
       if (idx === -1) throw new Error('找不到該策略規則');
-      list[idx] = { ...list[idx], ...data };
+      list[idx] = { ...list[idx], ...normalizedData };
     } else if (operation === 'delete') {
-      db.dashboard.strategies = list.filter((s) => s.策略名稱 !== id && (!rowIndex || s._rowIndex !== Number(rowIndex)));
+      db.dashboard.strategies = list.filter((s) =>
+        !(rowIndex && s._rowIndex === Number(rowIndex)) &&
+        !stratNameEq(s.策略名稱, id)
+      );
     }
   }
 
@@ -1856,10 +1867,70 @@ function handleDemoMutation(payload) {
 
 // ============================ SWR 資料載入 ============================
 
+function stratNameEq(a, b) {
+  return String(a ?? '').trim() === String(b ?? '').trim();
+}
+
+function findStrategyRecord(meta = {}) {
+  const strategies = (state.dashboard && state.dashboard.strategies) || [];
+  const targetId = meta.id !== undefined && meta.id !== null ? String(meta.id).trim() : '';
+  const targetName = meta.name !== undefined && meta.name !== null ? String(meta.name).trim() : '';
+  const targetRow = meta.rowIndex !== undefined && meta.rowIndex !== '' && meta.rowIndex !== null
+    ? Number(meta.rowIndex)
+    : null;
+  const targetIdx = meta.index !== undefined && meta.index !== '' && meta.index !== null
+    ? Number(meta.index)
+    : null;
+
+  if (targetId) {
+    const byId = strategies.find((s) => String(s.ID ?? '').trim() === targetId);
+    if (byId) return byId;
+  }
+  if (Number.isInteger(targetRow) && targetRow >= 2) {
+    const byRow = strategies.find((s) => Number(s._rowIndex) === targetRow);
+    if (byRow) return byRow;
+  }
+  if (targetName) {
+    const byName = strategies.find((s) => stratNameEq(s.策略名稱, targetName));
+    if (byName) return byName;
+  }
+  if (Number.isInteger(targetIdx) && targetIdx >= 0 && targetIdx < strategies.length) {
+    return strategies[targetIdx];
+  }
+  return null;
+}
+
+function normalizeDashboardData(data) {
+  if (!data || typeof data !== 'object') return data;
+  if (Array.isArray(data.strategies)) {
+    data.strategies = data.strategies.map((s) => ({
+      ...s,
+      ID: s && s.ID !== undefined && s.ID !== null ? String(s.ID).trim() : '',
+      策略名稱: s && s.策略名稱 !== undefined && s.策略名稱 !== null ? String(s.策略名稱).trim() : '',
+      備註: s && s.備註 !== undefined && s.備註 !== null ? String(s.備註) : '',
+    }));
+  }
+  if (Array.isArray(data.holdings)) {
+    data.holdings = data.holdings.map((h) => ({
+      ...h,
+      代號: h && h.代號 !== undefined && h.代號 !== null ? String(h.代號).trim() : '',
+      名稱: h && h.名稱 !== undefined && h.名稱 !== null ? String(h.名稱) : '',
+      採用策略: h && h.採用策略 !== undefined && h.採用策略 !== null ? String(h.採用策略).trim() : '',
+    }));
+  }
+  if (Array.isArray(data.transactions)) {
+    data.transactions = data.transactions.map((t) => ({
+      ...t,
+      策略: t && t.策略 !== undefined && t.策略 !== null ? String(t.策略).trim() : '',
+    }));
+  }
+  return data;
+}
+
 function applyDashboardPayload(data, syncedAtIso = new Date().toISOString()) {
   if (!data) return;
-  state.dashboard = data;
-  localStorage.setItem(STORAGE_KEYS.CACHE_DASHBOARD, JSON.stringify({ cachedAt: syncedAtIso, data }));
+  state.dashboard = normalizeDashboardData(data);
+  localStorage.setItem(STORAGE_KEYS.CACHE_DASHBOARD, JSON.stringify({ cachedAt: syncedAtIso, data: state.dashboard }));
   if (data.sectors) {
     state.sectors = data.sectors;
     state.sectorsLoadedOnce = true;
@@ -1899,7 +1970,7 @@ function restoreSectorsFromLocalCache() {
 async function loadDashboardSWR(forceNetwork = true) {
   if (isDemoMode()) {
     const demo = getDemoDB();
-    state.dashboard = demo.dashboard;
+    state.dashboard = normalizeDashboardData(demo.dashboard);
     if (demo.sectors) {
       state.sectors = demo.sectors;
       state.sectorsLoadedOnce = true;
@@ -1916,7 +1987,7 @@ async function loadDashboardSWR(forceNetwork = true) {
     try {
       const cached = JSON.parse(cachedRaw);
       if (cached && cached.data) {
-        state.dashboard = cached.data;
+        state.dashboard = normalizeDashboardData(cached.data);
         if (cached.data.sectors) {
           state.sectors = cached.data.sectors;
           state.sectorsLoadedOnce = true;
@@ -5962,18 +6033,21 @@ function renderStrategyView() {
   const accounts = getUserAccountsList();
 
   const stratSelect = document.getElementById('calc-strategy-select');
-  if (!state.selectedStrategyName || !strategies.some((s) => s.策略名稱 === state.selectedStrategyName)) {
-    state.selectedStrategyName = strategies[0] ? strategies[0].策略名稱 : '';
+  const selectedNorm = String(state.selectedStrategyName ?? '').trim();
+  if (!selectedNorm || !strategies.some((s) => stratNameEq(s.策略名稱, selectedNorm))) {
+    state.selectedStrategyName = strategies[0] ? String(strategies[0].策略名稱 ?? '').trim() : '';
     state.checklistChecked = {};
     syncCalculatorInputsFromStrategy(strategies[0]);
+  } else {
+    state.selectedStrategyName = selectedNorm;
   }
 
   stratSelect.innerHTML = strategies.length
     ? strategies
-        .map(
-          (s) =>
-            `<option value="${escapeHtml(s.策略名稱)}" ${s.策略名稱 === state.selectedStrategyName ? 'selected' : ''}>${escapeHtml(s.策略名稱)}</option>`
-        )
+        .map((s) => {
+          const sName = String(s.策略名稱 ?? '').trim();
+          return `<option value="${escapeHtml(sName)}" ${stratNameEq(sName, state.selectedStrategyName) ? 'selected' : ''}>${escapeHtml(sName)}</option>`;
+        })
         .join('')
     : '<option value="">請先新增策略</option>';
 
@@ -6170,7 +6244,7 @@ function syncCalculatorInputsFromStrategy(strat) {
 
 function renderStrategyCalculatorUI() {
   const strategies = state.dashboard.strategies || [];
-  const currentStrat = strategies.find((s) => s.策略名稱 === state.selectedStrategyName) || strategies[0];
+  const currentStrat = strategies.find((s) => stratNameEq(s.策略名稱, state.selectedStrategyName)) || strategies[0];
   const sType = currentStrat ? String(currentStrat.策略類型 || 'none').trim().toLowerCase() : 'none';
 
   const noticeEl = document.getElementById('calc-strategy-type-notice');
@@ -6348,7 +6422,7 @@ function renderStrategyCalculatorUI() {
 
 function buildSmartOrderSummaryText() {
   const strategies = state.dashboard.strategies || [];
-  const currentStrat = strategies.find((s) => s.策略名稱 === state.selectedStrategyName) || strategies[0];
+  const currentStrat = strategies.find((s) => stratNameEq(s.策略名稱, state.selectedStrategyName)) || strategies[0];
   const sType = currentStrat ? String(currentStrat.策略類型 || 'none').trim().toLowerCase() : 'none';
   const price = toNum(document.getElementById('calc-price').value);
   const unit = document.getElementById('calc-market').value === 'US' ? 'USD' : '元';
@@ -6375,7 +6449,7 @@ function buildSmartOrderSummaryText() {
 
 function buildSmartOrderParamsPayload() {
   const strategies = state.dashboard.strategies || [];
-  const currentStrat = strategies.find((s) => s.策略名稱 === state.selectedStrategyName) || strategies[0];
+  const currentStrat = strategies.find((s) => stratNameEq(s.策略名稱, state.selectedStrategyName)) || strategies[0];
   const sType = currentStrat ? String(currentStrat.策略類型 || 'none').trim().toLowerCase() : 'none';
 
   if (sType === 'grid') {
@@ -6412,22 +6486,28 @@ function renderStrategyRulesList() {
   const typeLabelMap = { none: '無策略', dividend: '長線存股', grid: '存股網格', swing: '波段策略' };
 
   container.innerHTML = strategies
-    .map((s) => {
-      const sType = String(s.策略類型 || 'none').trim().toLowerCase();
+    .map((s, idx) => {
+      const sName = String(s.策略名稱 ?? '').trim();
+      const sId = String(s.ID ?? '').trim();
+      const sRow = s._rowIndex !== undefined && s._rowIndex !== null ? String(s._rowIndex) : '';
+      const sType = String(s.策略類型 ?? 'none').trim().toLowerCase();
       const checks = parseChecklistItems(s.買進前檢查項目JSON);
       const tiers = parseTrailingTiers(s.階梯移動停利JSON);
       return `
         <div class="strategy-rule-card">
           <div class="strategy-rule-head">
-            <span class="strategy-rule-name">${escapeHtml(s.策略名稱)}</span>
-            <button type="button" class="btn btn-secondary btn-sm" data-edit-strategy="${escapeHtml(s.策略名稱)}">編輯</button>
+            <span class="strategy-rule-name">${escapeHtml(sName || '（未命名策略）')}</span>
+            <div class="strategy-rule-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-edit-strategy="${escapeHtml(sName)}" data-strategy-id="${escapeHtml(sId)}" data-strategy-row-index="${escapeHtml(sRow)}" data-strategy-index="${idx}">編輯</button>
+              <button type="button" class="btn btn-danger btn-sm" data-delete-strategy="${escapeHtml(sName)}" data-strategy-id="${escapeHtml(sId)}" data-strategy-row-index="${escapeHtml(sRow)}" data-strategy-index="${idx}">刪除</button>
+            </div>
           </div>
           <div class="strategy-rule-params">
             <span class="badge badge-spot">${escapeHtml(typeLabelMap[sType] || sType)}</span>
-            ${sType === 'grid' && s['網格間距%'] ? `<span class="badge badge-margin">網格 ${s['網格間距%']}%</span>` : ''}
+            ${sType === 'grid' && s['網格間距%'] ? `<span class="badge badge-margin">網格 ${escapeHtml(s['網格間距%'])}%</span>` : ''}
             ${sType === 'grid' ? '<span class="badge badge-neutral">順勢沿用 / 反轉重設</span>' : ''}
-            ${sType === 'swing' && s['防守停損%'] ? `<span class="badge badge-margin">停損 ${s['防守停損%']}%</span>` : ''}
-            ${sType === 'swing' && s['保本啟動獲利%'] ? `<span class="badge badge-neutral">保本 +${s['保本啟動獲利%']}%</span>` : ''}
+            ${sType === 'swing' && s['防守停損%'] ? `<span class="badge badge-margin">停損 ${escapeHtml(s['防守停損%'])}%</span>` : ''}
+            ${sType === 'swing' && s['保本啟動獲利%'] ? `<span class="badge badge-neutral">保本 +${escapeHtml(s['保本啟動獲利%'])}%</span>` : ''}
             ${sType === 'swing' && tiers.length ? `<span class="badge badge-neutral">移動停利 ${tiers.length} 階</span>` : ''}
           </div>
           <div class="kpi-sub">檢查項目 ${checks.length} 項${s.備註 ? ` ・ ${escapeHtml(s.備註)}` : ''}</div>
@@ -7049,7 +7129,10 @@ function openHoldingModal(holdingId = '') {
   const stratSelect = document.getElementById('holding-strategy');
   const strategies = state.dashboard.strategies || [];
   stratSelect.innerHTML = strategies
-    .map((s) => `<option value="${escapeHtml(s.策略名稱)}">${escapeHtml(s.策略名稱)}</option>`)
+    .map((s) => {
+      const sName = String(s.策略名稱 ?? '').trim();
+      return `<option value="${escapeHtml(sName)}">${escapeHtml(sName)}</option>`;
+    })
     .join('') || '<option value="無策略">無策略</option>';
 
   const fundingGroup = document.getElementById('holding-funding-mode-group');
@@ -7134,7 +7217,11 @@ function openHoldingModal(holdingId = '') {
     const divLabelEl = document.getElementById('holding-dividend-label');
     if (divLabelEl) divLabelEl.textContent = `累計除權息金額 (${getBrokerCurrency(h.券商) === 'USD' ? 'US$' : 'NT$'})`;
     state.holdingFeeManual = true;
-    stratSelect.value = h.採用策略 || (strategies[0] && strategies[0].策略名稱) || '';
+    const hStratName = String(h.採用策略 ?? '').trim();
+    if (hStratName && !strategies.some((s) => stratNameEq(s.策略名稱, hStratName))) {
+      stratSelect.innerHTML += `<option value="${escapeHtml(hStratName)}">${escapeHtml(hStratName)}</option>`;
+    }
+    stratSelect.value = hStratName || (strategies[0] ? String(strategies[0].策略名稱 ?? '').trim() : '');
     document.getElementById('holding-smart-note').value = h.智慧單設定紀錄 || '';
     if (fundingGroup) fundingGroup.classList.add('hidden');
     if (shortcutBar) shortcutBar.classList.add('hidden');
@@ -8285,35 +8372,79 @@ function toggleStrategyModalFields() {
   document.getElementById('strategy-swing-fields').classList.toggle('hidden', t !== 'swing');
 }
 
-function openStrategyModal(strategyName = '') {
+function openStrategyModal(strategyName = '', meta = {}) {
   const form = document.getElementById('form-strategy');
   form.reset();
   const delBtn = document.getElementById('btn-delete-strategy');
 
-  if (!strategyName) {
+  const normName = String(strategyName ?? '').trim();
+  const hasRow = meta && meta.rowIndex !== undefined && meta.rowIndex !== '' && meta.rowIndex !== null;
+  const hasIdx = meta && meta.index !== undefined && meta.index !== '' && meta.index !== null;
+  const hasId = meta && meta.id !== undefined && String(meta.id).trim() !== '';
+  const isCreate = !normName && !hasRow && !hasIdx && !hasId;
+
+  if (isCreate) {
     document.getElementById('modal-strategy-title').textContent = '新增策略規則';
     document.getElementById('strategy-original-name').value = '';
     document.getElementById('strategy-row-index').value = '';
     document.getElementById('strategy-type').value = 'swing';
     delBtn.classList.add('hidden');
   } else {
-    const s = (state.dashboard.strategies || []).find((item) => item.策略名稱 === strategyName);
-    if (!s) return;
-    document.getElementById('modal-strategy-title').textContent = `編輯策略：${s.策略名稱}`;
-    document.getElementById('strategy-original-name').value = s.策略名稱 || '';
-    document.getElementById('strategy-row-index').value = s._rowIndex || '';
-    document.getElementById('strategy-name').value = s.策略名稱 || '';
-    document.getElementById('strategy-type').value = s.策略類型 || 'none';
+    const s = findStrategyRecord({ id: meta.id, name: normName, rowIndex: meta.rowIndex, index: meta.index });
+    if (!s) {
+      showToast(`找不到策略「${normName || meta.id || ''}」的資料，請重新整理後再試`, 'warn');
+      return;
+    }
+    const sName = String(s.策略名稱 ?? '').trim();
+    document.getElementById('modal-strategy-title').textContent = `編輯策略：${sName}`;
+    document.getElementById('strategy-original-name').value = sName;
+    document.getElementById('strategy-row-index').value = s._rowIndex !== undefined && s._rowIndex !== null ? String(s._rowIndex) : '';
+    document.getElementById('strategy-name').value = sName;
+    document.getElementById('strategy-type').value = String(s.策略類型 ?? 'none').trim() || 'none';
     document.getElementById('strategy-grid-pct').value = s['網格間距%'] ?? '';
     document.getElementById('strategy-stoploss-pct').value = s['防守停損%'] ?? '';
     document.getElementById('strategy-breakeven-pct').value = s['保本啟動獲利%'] ?? '';
     document.getElementById('strategy-trailing-lines').value = formatTrailingTiersToLines(s.階梯移動停利JSON);
     document.getElementById('strategy-checklist-lines').value = parseChecklistItems(s.買進前檢查項目JSON).join('\n');
-    document.getElementById('strategy-note').value = s.備註 || '';
+    document.getElementById('strategy-note').value = String(s.備註 ?? '');
     delBtn.classList.remove('hidden');
   }
   toggleStrategyModalFields();
   openModal('modal-strategy');
+}
+
+async function deleteStrategyRecord(meta = {}) {
+  const s = findStrategyRecord(meta);
+  const targetName = s ? String(s.策略名稱 ?? '').trim() : String(meta.name ?? '').trim();
+  const targetRow = s && s._rowIndex !== undefined && s._rowIndex !== null
+    ? Number(s._rowIndex)
+    : (meta.rowIndex !== undefined && meta.rowIndex !== '' && meta.rowIndex !== null ? Number(meta.rowIndex) : undefined);
+
+  if (!s && !targetName && !targetRow) {
+    showToast('找不到要刪除的策略資料，請重新整理後再試', 'warn');
+    return false;
+  }
+  const label = targetName || `第 ${targetRow} 列`;
+  if (!confirm(`確定要刪除策略「${label}」嗎？`)) return false;
+
+  try {
+    await apiPost({
+      sheet: '4_策略與智慧單規則',
+      operation: 'delete',
+      id: targetName !== '' ? targetName : undefined,
+      rowIndex: targetRow && Number.isInteger(targetRow) ? targetRow : undefined,
+    });
+    if (stratNameEq(state.selectedStrategyName, targetName)) {
+      state.selectedStrategyName = '';
+    }
+    closeModal('modal-strategy');
+    await loadDashboardSWR(true);
+    showToast(`已刪除策略「${label}」`, 'ok');
+    return true;
+  } catch (err) {
+    showToast(`刪除失敗：${err.message}`, 'err');
+    return false;
+  }
 }
 
 function setCashflowTypeUI(cfType) {
@@ -8633,12 +8764,13 @@ function jumpToStrategyWithHolding(holdingId) {
   if (!h) return;
 
   state.selectedCalcHoldingId = h.ID;
-  if (h.採用策略 && (state.dashboard.strategies || []).some((s) => s.策略名稱 === h.採用策略)) {
-    state.selectedStrategyName = h.採用策略;
+  const hStrat = String(h.採用策略 ?? '').trim();
+  if (hStrat && (state.dashboard.strategies || []).some((s) => stratNameEq(s.策略名稱, hStrat))) {
+    state.selectedStrategyName = hStrat;
   }
   state.checklistChecked = {};
 
-  const strat = (state.dashboard.strategies || []).find((s) => s.策略名稱 === state.selectedStrategyName);
+  const strat = (state.dashboard.strategies || []).find((s) => stratNameEq(s.策略名稱, state.selectedStrategyName));
   syncCalculatorInputsFromStrategy(strat);
 
   const custom = safeJsonParse(h.智慧單參數JSON, {});
@@ -9561,9 +9693,9 @@ function bindEvents() {
 
   // 策略頁互動
   document.getElementById('calc-strategy-select').addEventListener('change', (e) => {
-    state.selectedStrategyName = e.target.value;
+    state.selectedStrategyName = String(e.target.value ?? '').trim();
     state.checklistChecked = {};
-    const strat = (state.dashboard.strategies || []).find((s) => s.策略名稱 === state.selectedStrategyName);
+    const strat = (state.dashboard.strategies || []).find((s) => stratNameEq(s.策略名稱, state.selectedStrategyName));
     syncCalculatorInputsFromStrategy(strat);
     renderStrategyCalculatorUI();
   });
@@ -9690,7 +9822,23 @@ function bindEvents() {
 
   document.getElementById('strategy-rules-list').addEventListener('click', (e) => {
     const editBtn = e.target.closest('[data-edit-strategy]');
-    if (editBtn) openStrategyModal(editBtn.dataset.editStrategy);
+    if (editBtn) {
+      openStrategyModal(editBtn.dataset.editStrategy, {
+        id: editBtn.dataset.strategyId,
+        rowIndex: editBtn.dataset.strategyRowIndex,
+        index: editBtn.dataset.strategyIndex,
+      });
+      return;
+    }
+    const delBtn = e.target.closest('[data-delete-strategy]');
+    if (delBtn) {
+      deleteStrategyRecord({
+        id: delBtn.dataset.strategyId,
+        name: delBtn.dataset.deleteStrategy,
+        rowIndex: delBtn.dataset.strategyRowIndex,
+        index: delBtn.dataset.strategyIndex,
+      });
+    }
   });
 
   document.getElementById('strategy-type').addEventListener('change', toggleStrategyModalFields);
@@ -10270,7 +10418,7 @@ function bindEvents() {
       : [];
 
     const data = {
-      策略名稱: document.getElementById('strategy-name').value.trim(),
+      策略名稱: String(document.getElementById('strategy-name').value ?? '').trim(),
       策略類型: sType,
       初始基數設定: '',
       '網格間距%': sType === 'grid' ? (toNum(document.getElementById('strategy-grid-pct').value) ?? '') : '',
@@ -10279,43 +10427,31 @@ function bindEvents() {
       '保本啟動獲利%': sType === 'swing' ? (toNum(document.getElementById('strategy-breakeven-pct').value) ?? '') : '',
       階梯移動停利JSON: sType === 'swing' ? JSON.stringify(tiers) : '',
       買進前檢查項目JSON: JSON.stringify(checklistLines),
-      備註: document.getElementById('strategy-note').value.trim(),
+      備註: String(document.getElementById('strategy-note').value ?? '').trim(),
     };
+    const isUpdate = origName !== '' || rowIndex !== '';
 
     try {
       await apiPost({
         sheet: '4_策略與智慧單規則',
-        operation: origName ? 'update' : 'create',
-        id: origName || undefined,
+        operation: isUpdate ? 'update' : 'create',
+        id: origName !== '' ? origName : undefined,
         rowIndex: rowIndex ? Number(rowIndex) : undefined,
         data,
       });
       state.selectedStrategyName = data.策略名稱;
       closeModal('modal-strategy');
       await loadDashboardSWR(true);
-      showToast(origName ? '策略規則已更新' : '已新增策略規則', 'ok');
+      showToast(isUpdate ? '策略規則已更新' : '已新增策略規則', 'ok');
     } catch (err) {
       showToast(`儲存失敗：${err.message}`, 'err');
     }
   });
 
   document.getElementById('btn-delete-strategy').addEventListener('click', async () => {
-    const origName = document.getElementById('strategy-original-name').value.trim();
-    const rowIndex = document.getElementById('strategy-row-index').value.trim();
-    if (!origName || !confirm(`確定要刪除策略「${origName}」嗎？`)) return;
-    try {
-      await apiPost({
-        sheet: '4_策略與智慧單規則',
-        operation: 'delete',
-        id: origName,
-        rowIndex: rowIndex ? Number(rowIndex) : undefined,
-      });
-      closeModal('modal-strategy');
-      await loadDashboardSWR(true);
-      showToast('已刪除策略規則', 'ok');
-    } catch (err) {
-      showToast(`刪除失敗：${err.message}`, 'err');
-    }
+    const origName = String(document.getElementById('strategy-original-name').value ?? '').trim();
+    const rowIndex = String(document.getElementById('strategy-row-index').value ?? '').trim();
+    await deleteStrategyRecord({ name: origName, rowIndex });
   });
 
   // Modal 12：補登 / 編輯歷史資產快照
@@ -11980,7 +12116,7 @@ function computePortfolioXrayData(allMetrics = null) {
     const isUS = Boolean(h._isUS);
     const isDeriv = Boolean(h._isDeriv);
     const tradeType = String(h.交易類型 || '現股').trim();
-    const rawStrat = String(h.採用策略 || '').trim();
+    const rawStrat = String(h.採用策略 ?? '').trim();
     const isUntagged = !rawStrat || rawStrat === '無策略' || rawStrat === '未分類';
     const stratName = isUntagged ? '未分類' : rawStrat;
 
@@ -12365,7 +12501,7 @@ function computePortfolioXrayData(allMetrics = null) {
 
   const strategyActualMap = {};
   (state.dashboard.strategies || []).forEach((s) => {
-    const n = String(s.策略名稱 || '').trim();
+    const n = String(s.策略名稱 ?? '').trim();
     if (n && n !== '無策略' && n !== '未分類' && !strategyActualMap[n]) strategyActualMap[n] = 0;
   });
   strategyItems.forEach((st) => {

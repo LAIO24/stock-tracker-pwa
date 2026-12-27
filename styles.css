@@ -1553,6 +1553,14 @@ textarea {
 .strategy-rule-name {
   font-size: 14.5px;
   font-weight: 700;
+  word-break: break-word;
+}
+
+.strategy-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .strategy-rule-params {

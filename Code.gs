@@ -378,6 +378,7 @@ function setupHoldingsFormatting_(sheet) {
   const maxRows = Math.max(sheet.getMaxRows(), 200);
   setColFormatIfPresent_(sheet, colMap, 'ID', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '代號', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '採用策略', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '股數', maxRows, '#,##0.######');
   setColFormatIfPresent_(sheet, colMap, '成本均價', maxRows, '#,##0.####');
   setColFormatIfPresent_(sheet, colMap, '現價', maxRows, '#,##0.####');
@@ -482,7 +483,12 @@ function setupNavFormatting_(sheet) {
  * 公開通用策略範本（僅在 4_策略與智慧單規則 完全空白時寫入，絕不寫死個人私房參數）
  */
 function setupDefaultStrategiesIfEmpty_(sheet) {
-  const existing = readSheetObjects_(sheet);
+  const colMap = getHeaderMap_(sheet);
+  const maxRows = Math.max(sheet.getMaxRows(), 100);
+  setColFormatIfPresent_(sheet, colMap, 'ID', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '策略名稱', maxRows, '@');
+
+  const existing = readSheetObjects_(sheet, ['策略名稱', 'ID']);
   if (existing.length > 0) return;
 
   const headers = getSheetHeaders_(sheet);
@@ -605,6 +611,7 @@ function setupTransactionsFormatting_(sheet) {
   setColFormatIfPresent_(sheet, colMap, 'ID', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '日期', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '代號', maxRows, '@');
+  setColFormatIfPresent_(sheet, colMap, '策略', maxRows, '@');
   setColFormatIfPresent_(sheet, colMap, '股數', maxRows, '#,##0.######');
   setColFormatIfPresent_(sheet, colMap, '成交價', maxRows, '#,##0.####');
   setColFormatIfPresent_(sheet, colMap, '手續費與稅', maxRows, '#,##0.##');
@@ -3234,11 +3241,13 @@ function getDashboardData_(options) {
     || '';
 
   const funds = readSheetObjects_(fundsSheet);
-  const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS)).map((h) => {
+  const holdings = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.HOLDINGS), ['代號', '採用策略']).map((h) => {
     const brokerCcy = getBrokerCurrency_(funds, h['券商']);
     const buyFee = getHoldingBuyFeeInCcy_(h, brokerCcy);
     const dividendTotal = getHoldingDividend_(h);
     return Object.assign({}, h, {
+      代號: String(h['代號'] !== undefined && h['代號'] !== null ? h['代號'] : '').trim(),
+      採用策略: String(h['採用策略'] !== undefined && h['採用策略'] !== null ? h['採用策略'] : '').trim(),
       買進手續費: buyFee,
       buyFee,
       累計除權息金額: dividendTotal,
@@ -3246,7 +3255,7 @@ function getDashboardData_(options) {
       _accountCurrency: brokerCcy,
     });
   });
-  const transactions = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.TRANSACTIONS));
+  const transactions = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.TRANSACTIONS), ['代號', '策略']);
   const cashflows = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.CASHFLOWS));
   const pledges = readSheetObjects_(ss.getSheetByName(SHEET_NAMES.PLEDGES));
   const brokerAccounts = computeAllBrokerAccountSnapshotsFromData_(funds, holdings, transactions, cashflows, pledges, usdTwdRounded);
@@ -3256,7 +3265,12 @@ function getDashboardData_(options) {
     funds,
     brokerAccounts,
     navHistory: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.NAV_HISTORY)),
-    strategies: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.STRATEGIES)),
+    strategies: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.STRATEGIES), ['策略名稱', 'ID']).map((s) =>
+      Object.assign({}, s, {
+        策略名稱: String(s['策略名稱'] !== undefined && s['策略名稱'] !== null ? s['策略名稱'] : '').trim(),
+        ID: s['ID'] !== undefined && s['ID'] !== null ? String(s['ID']).trim() : '',
+      })
+    ),
     transactions,
     benchmarks: readSheetObjects_(ss.getSheetByName(SHEET_NAMES.BENCHMARKS)),
     cashflows,
@@ -5458,14 +5472,25 @@ function setColFormatIfPresent_(sheet, colMap, headerName, maxRows, fmt) {
   sheet.getRange(2, colMap[headerName] + 1, maxRows - 1, 1).setNumberFormat(fmt);
 }
 
-function readSheetObjects_(sheet) {
+function readSheetObjects_(sheet, textCols) {
   if (!sheet) return [];
   const headers = getSheetHeaders_(sheet);
   if (headers.length === 0) return [];
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
 
-  const raw = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+  const range = sheet.getRange(2, 1, lastRow - 1, headers.length);
+  const raw = range.getValues();
+  const forceTextSet = Array.isArray(textCols) && textCols.length > 0 ? new Set(textCols) : null;
+  let displayRaw = null;
+  if (forceTextSet && typeof range.getDisplayValues === 'function') {
+    try {
+      displayRaw = range.getDisplayValues();
+    } catch (_) {
+      displayRaw = null;
+    }
+  }
+
   const result = [];
   for (let i = 0; i < raw.length; i++) {
     const row = raw[i];
@@ -5477,7 +5502,17 @@ function readSheetObjects_(sheet) {
       }
     }
     if (hasContent) {
-      result.push(rowArrayToObject_(headers, row, i + 2));
+      const obj = rowArrayToObject_(headers, row, i + 2);
+      if (forceTextSet) {
+        const dispRow = displayRaw && displayRaw[i];
+        forceTextSet.forEach((colName) => {
+          if (obj[colName] === undefined) return;
+          const dVal = dispRow ? dispRow[headers.indexOf(colName)] : undefined;
+          const chosen = (dVal !== undefined && dVal !== null && dVal !== '') ? dVal : obj[colName];
+          obj[colName] = chosen === null || chosen === undefined ? '' : String(chosen).trim();
+        });
+      }
+      result.push(obj);
     }
   }
   return result;
@@ -5654,7 +5689,8 @@ function getSheetPrimaryKeyField_(sheetName) {
 }
 
 function resolveTargetRowIndex_(sheet, sheetName, body) {
-  const rows = readSheetObjects_(sheet);
+  const textCols = sheetName === SHEET_NAMES.STRATEGIES ? ['策略名稱', 'ID'] : null;
+  const rows = readSheetObjects_(sheet, textCols);
   const explicitRow = Number(body.rowIndex);
   if (Number.isInteger(explicitRow) && explicitRow >= 2) {
     const hit = rows.find((r) => r._rowIndex === explicitRow);
@@ -5662,12 +5698,12 @@ function resolveTargetRowIndex_(sheet, sheetName, body) {
   }
 
   const keyField = getSheetPrimaryKeyField_(sheetName);
-  const lookupKey = body.id !== undefined
+  const lookupKey = body.id !== undefined && body.id !== null
     ? String(body.id).trim()
-    : (body.data && body.data[keyField] !== undefined ? String(body.data[keyField]).trim() : '');
+    : (body.data && body.data[keyField] !== undefined && body.data[keyField] !== null ? String(body.data[keyField]).trim() : '');
 
   if (!lookupKey) return null;
-  const found = rows.find((r) => String(r[keyField] || '').trim() === lookupKey);
+  const found = rows.find((r) => String(r[keyField] !== undefined && r[keyField] !== null ? r[keyField] : '').trim() === lookupKey);
   return found ? found._rowIndex : null;
 }
 
@@ -5679,7 +5715,10 @@ function normalizeWriteData_(sheetName, rawData, isCreate) {
       data['ID'] = 'H-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
     }
     if (data['代號'] !== undefined) {
-      data['代號'] = String(data['代號']).trim().toUpperCase();
+      data['代號'] = String(data['代號'] ?? '').trim().toUpperCase();
+    }
+    if (data['採用策略'] !== undefined) {
+      data['採用策略'] = String(data['採用策略'] ?? '').trim();
     }
     if (data['智慧單參數JSON'] !== undefined && typeof data['智慧單參數JSON'] !== 'string') {
       data['智慧單參數JSON'] = JSON.stringify(data['智慧單參數JSON']);
@@ -5757,6 +5796,12 @@ function normalizeWriteData_(sheetName, rawData, isCreate) {
   }
 
   if (sheetName === SHEET_NAMES.STRATEGIES) {
+    if (data['ID'] !== undefined) {
+      data['ID'] = String(data['ID'] !== null ? data['ID'] : '').trim();
+    }
+    if (data['策略名稱'] !== undefined) {
+      data['策略名稱'] = String(data['策略名稱'] !== null ? data['策略名稱'] : '').trim();
+    }
     if (data['買進前檢查項目JSON'] !== undefined && typeof data['買進前檢查項目JSON'] !== 'string') {
       data['買進前檢查項目JSON'] = JSON.stringify(data['買進前檢查項目JSON']);
     }
@@ -5767,7 +5812,7 @@ function normalizeWriteData_(sheetName, rawData, isCreate) {
 
   if (sheetName === SHEET_NAMES.SECTORS) {
     if (data['代號'] !== undefined) {
-      data['代號'] = String(data['代號']).trim().toUpperCase();
+      data['代號'] = String(data['代號'] ?? '').trim().toUpperCase();
     }
     if (data['細項分類'] !== undefined && Array.isArray(data['細項分類'])) {
       data['細項分類'] = data['細項分類'].map((s) => String(s).trim()).filter(Boolean).join(', ');
@@ -5780,6 +5825,9 @@ function normalizeWriteData_(sheetName, rawData, isCreate) {
   if (sheetName === SHEET_NAMES.TRANSACTIONS) {
     if (isCreate && !String(data['ID'] || '').trim()) {
       data['ID'] = 'T-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
+    }
+    if (data['策略'] !== undefined) {
+      data['策略'] = String(data['策略'] !== null ? data['策略'] : '').trim();
     }
   }
 
@@ -5809,6 +5857,9 @@ function applyTextFormatsBeforeWrite_(sheet, sheetName, rowIndex) {
   const colMap = getHeaderMap_(sheet);
   if (colMap['ID'] !== undefined) sheet.getRange(rowIndex, colMap['ID'] + 1).setNumberFormat('@');
   if (colMap['代號'] !== undefined) sheet.getRange(rowIndex, colMap['代號'] + 1).setNumberFormat('@');
+  if (colMap['策略名稱'] !== undefined) sheet.getRange(rowIndex, colMap['策略名稱'] + 1).setNumberFormat('@');
+  if (colMap['採用策略'] !== undefined) sheet.getRange(rowIndex, colMap['採用策略'] + 1).setNumberFormat('@');
+  if (colMap['策略'] !== undefined) sheet.getRange(rowIndex, colMap['策略'] + 1).setNumberFormat('@');
   if (colMap['日期'] !== undefined) sheet.getRange(rowIndex, colMap['日期'] + 1).setNumberFormat('@');
   if (colMap['借款日期'] !== undefined) sheet.getRange(rowIndex, colMap['借款日期'] + 1).setNumberFormat('@');
   if (colMap['最後更新日'] !== undefined) sheet.getRange(rowIndex, colMap['最後更新日'] + 1).setNumberFormat('@');
