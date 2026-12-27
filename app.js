@@ -34,6 +34,7 @@ const STORAGE_KEYS = {
   XRAY_REBALANCE_CONFIG: 'stp_xray_rebalance_cfg_v1',
   XRAY_AI_REPORT: 'stp_xray_ai_report_v1',
   XRAY_AI_PRIVACY_ONLY_PCT: 'stp_xray_ai_privacy_only_pct_v1',
+  FESTIVE_THEME: 'stp_festive_theme_v1',
 };
 
 const THEME_META = {
@@ -13477,6 +13478,1128 @@ function bindPortfolioXrayEvents() {
   }
 }
 
+// ============================ ✨ 多主題節慶與季節特效引擎 ============================
+
+const FESTIVE_MODES = [
+  { key: 'auto', emoji: '🤖', label: '自動依節日', shortSub: '智慧偵測' },
+  { key: 'christmas', emoji: '❄️', label: '聖誕節', shortSub: '12/15–12/28' },
+  { key: 'newyear', emoji: '🎆', label: '跨年煙火', shortSub: '12/29–1/3' },
+  { key: 'lunar', emoji: '🧧', label: '農曆新年', shortSub: '農曆 12/25–1/15' },
+  { key: 'sakura', emoji: '🌸', label: '春日櫻花', shortSub: '3/15–4/20' },
+  { key: 'midautumn', emoji: '🌕', label: '中秋月圓', shortSub: '農曆 8/10–8/18' },
+  { key: 'halloween', emoji: '🎃', label: '萬聖節', shortSub: '10/24–11/1' },
+  { key: 'off', emoji: '🚫', label: '關閉特效', shortSub: '極致省電' },
+];
+
+const FESTIVE_META_MAP = FESTIVE_MODES.reduce((acc, m) => {
+  acc[m.key] = m;
+  return acc;
+}, {});
+
+function getChineseLunarMonthDay(date = new Date()) {
+  try {
+    const fmt = new Intl.DateTimeFormat('zh-TW-u-ca-chinese', { month: 'numeric', day: 'numeric' });
+    const parts = fmt.formatToParts(date);
+    const mPart = parts.find((p) => p.type === 'month');
+    const dPart = parts.find((p) => p.type === 'day');
+    if (!mPart || !dPart) return null;
+
+    const rawM = String(mPart.value || '').trim();
+    const isLeap = /閏|bis/i.test(rawM);
+    let month = NaN;
+    if (rawM.includes('正')) month = 1;
+    else if (rawM.includes('冬')) month = 11;
+    else if (rawM.includes('臘')) month = 12;
+    else month = parseInt(rawM.replace(/[^\d]/g, ''), 10);
+
+    const day = parseInt(String(dPart.value || '').replace(/[^\d]/g, ''), 10);
+    if (!Number.isFinite(month) || !Number.isFinite(day)) return null;
+    return { month, day, isLeap };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * 智慧節日判斷（免寫死年份；若國曆與農曆重疊，以農曆大節日優先）
+ */
+function detectAutoFestiveTheme(date = new Date()) {
+  const lunar = getChineseLunarMonthDay(date);
+  if (lunar && !lunar.isLeap) {
+    // 農曆 12/25 ～ 正月 15 → 農曆新年
+    if ((lunar.month === 12 && lunar.day >= 25) || (lunar.month === 1 && lunar.day <= 15)) {
+      return 'lunar';
+    }
+    // 農曆 8/10 ～ 8/18 → 中秋月圓
+    if (lunar.month === 8 && lunar.day >= 10 && lunar.day <= 18) {
+      return 'midautumn';
+    }
+  }
+
+  const m = date.getMonth() + 1;
+  const d = date.getDate();
+
+  // 國曆 12/15 ～ 12/28 → 聖誕節
+  if (m === 12 && d >= 15 && d <= 28) return 'christmas';
+  // 國曆 12/29 ～ 1/3 → 跨年煙火
+  if ((m === 12 && d >= 29) || (m === 1 && d <= 3)) return 'newyear';
+  // 國曆 3/15 ～ 4/20 → 春日櫻花
+  if ((m === 3 && d >= 15) || (m === 4 && d <= 20)) return 'sakura';
+  // 國曆 10/24 ～ 11/1 → 萬聖節
+  if ((m === 10 && d >= 24) || (m === 11 && d === 1)) return 'halloween';
+
+  return null;
+}
+
+// 6 種純內嵌 SVG 飛越彩蛋（全部預設朝右 +X；若由右向左飛會自動套用 scaleX(-1) 保持朝向一致）
+const FESTIVE_FLYBY_SVGS = {
+  christmas() {
+    return `
+      <svg width="218" height="70" viewBox="0 0 230 74" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- 淡金星塵拖尾 -->
+        <g class="festive-twinkle">
+          <path d="M12 42L14 37L16 42L21 44L16 46L14 51L12 46L7 44Z" fill="#FBBF24" stroke="#B45309" stroke-width="0.8"/>
+          <circle cx="24" cy="30" r="2.2" fill="#FDE047" stroke="#D97706" stroke-width="0.7"/>
+          <circle cx="6" cy="32" r="1.6" fill="#FBBF24"/>
+          <circle cx="28" cy="54" r="1.8" fill="#FCD34D" stroke="#B45309" stroke-width="0.6"/>
+        </g>
+        <!-- 禮物袋與禮物盒 -->
+        <rect x="34" y="25" width="16" height="16" rx="2.5" fill="#16A34A" stroke="#14532D" stroke-width="1.4"/>
+        <path d="M42 25V41M34 33H50" stroke="#FDE047" stroke-width="2"/>
+        <rect x="46" y="20" width="14" height="14" rx="2.5" fill="#0284C7" stroke="#0C4A6E" stroke-width="1.3"/>
+        <path d="M53 20V34M46 27H60" stroke="#F8FAFC" stroke-width="1.8"/>
+        <rect x="56" y="28" width="13" height="13" rx="2" fill="#F59E0B" stroke="#92400E" stroke-width="1.3"/>
+        <path d="M62.5 28V41M56 34.5H69" stroke="#DC2626" stroke-width="1.8"/>
+        <!-- 聖誕老公公 -->
+        <circle cx="77" cy="24" r="7.5" fill="#FDE68A" stroke="#92400E" stroke-width="1.2"/>
+        <path d="M71 25C71 31 83 31 83 25Z" fill="#FFFFFF" stroke="#94A3B8" stroke-width="0.9"/>
+        <circle cx="80.5" cy="22.5" r="1.2" fill="#1E293B"/>
+        <path d="M70 19C72 11 81 10 85 17L70 19Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="1.2"/>
+        <circle cx="70" cy="15" r="2.6" fill="#FFFFFF" stroke="#94A3B8" stroke-width="0.8"/>
+        <rect x="70" y="17.5" width="14" height="3.2" rx="1.6" fill="#FFFFFF" stroke="#94A3B8" stroke-width="0.7"/>
+        <path d="M69 31C72 28 82 28 86 33L85 43H68Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="1.3"/>
+        <!-- 紅色金邊雪橇 -->
+        <path d="M30 40H92C97 40 100 35 103 32C105 38 101 52 90 52H36C31 52 28 47 30 40Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="1.6"/>
+        <path d="M34 44H93" stroke="#FBBF24" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M26 57H96C104 57 109 53 111 48" stroke="#D97706" stroke-width="3" stroke-linecap="round"/>
+        <path d="M44 52V57M78 52V57" stroke="#D97706" stroke-width="2.4"/>
+        <!-- 韁繩 -->
+        <path d="M98 37L142 36L192 34" stroke="#B45309" stroke-width="1.4" stroke-dasharray="3 2"/>
+        <!-- 後方馴鹿 -->
+        <g transform="translate(116, 17)">
+          <ellipse cx="22" cy="24" rx="13" ry="7.5" fill="#B45309" stroke="#78350F" stroke-width="1.3"/>
+          <path d="M13 30L9 41M18 31L16 42M27 30L31 41M31 29L37 39" stroke="#78350F" stroke-width="2.2" stroke-linecap="round"/>
+          <path d="M30 21L35 12" stroke="#B45309" stroke-width="6" stroke-linecap="round"/>
+          <ellipse cx="38" cy="12" rx="6" ry="4.5" fill="#B45309" stroke="#78350F" stroke-width="1.2"/>
+          <path d="M35 8L32 2M32 5L29 4M37 8L38 2" stroke="#78350F" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="40.5" cy="11" r="1.1" fill="#0F172A"/>
+          <circle cx="44" cy="12.5" r="1.8" fill="#451A03"/>
+          <path d="M9 22L5 19" stroke="#78350F" stroke-width="2" stroke-linecap="round"/>
+        </g>
+        <!-- 前導紅鼻魯道夫 -->
+        <g transform="translate(166, 13)">
+          <ellipse cx="22" cy="24" rx="13.5" ry="7.8" fill="#92400E" stroke="#451A03" stroke-width="1.3"/>
+          <path d="M13 30L8 41M19 31L17 42M28 30L32 41M32 29L39 38" stroke="#451A03" stroke-width="2.3" stroke-linecap="round"/>
+          <path d="M30 21L36 12" stroke="#92400E" stroke-width="6.2" stroke-linecap="round"/>
+          <ellipse cx="39" cy="12" rx="6.2" ry="4.6" fill="#92400E" stroke="#451A03" stroke-width="1.2"/>
+          <path d="M36 8L33 1M33 4L29 3M38 8L40 1" stroke="#451A03" stroke-width="1.6" stroke-linecap="round"/>
+          <circle cx="41.5" cy="10.8" r="1.1" fill="#0F172A"/>
+          <!-- 發光紅鼻子 -->
+          <circle cx="46" cy="12.5" r="4.8" fill="rgba(239,68,68,0.34)"/>
+          <circle cx="46" cy="12.5" r="2.6" fill="#EF4444" stroke="#991B1B" stroke-width="0.9"/>
+          <path d="M9 22L5 19" stroke="#451A03" stroke-width="2" stroke-linecap="round"/>
+        </g>
+      </svg>
+    `;
+  },
+  newyear() {
+    return `
+      <svg width="176" height="54" viewBox="0 0 180 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="nyTailGrad" x1="4" y1="28" x2="144" y2="28" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#F59E0B" stop-opacity="0"/>
+            <stop offset="55%" stop-color="#F97316" stop-opacity="0.58"/>
+            <stop offset="100%" stop-color="#FDE047" stop-opacity="0.95"/>
+          </linearGradient>
+        </defs>
+        <!-- 金橘拖尾 -->
+        <path d="M6 28C48 22 98 18 144 21V35C98 38 48 34 6 28Z" fill="url(#nyTailGrad)"/>
+        <path d="M26 28L142 25M38 31L142 30" stroke="#FEF08A" stroke-width="1.6" stroke-linecap="round" opacity="0.85"/>
+        <!-- 星塵 -->
+        <g class="festive-twinkle">
+          <path d="M46 16L48 12L50 16L54 18L50 20L48 24L46 20L42 18Z" fill="#FB923C" stroke="#C2410C" stroke-width="0.7"/>
+          <path d="M88 40L90 36L92 40L96 42L92 44L90 48L88 44L84 42Z" fill="#FBBF24" stroke="#B45309" stroke-width="0.7"/>
+          <circle cx="70" cy="14" r="2.2" fill="#F43F5E"/>
+          <circle cx="110" cy="13" r="2" fill="#38BDF8"/>
+          <circle cx="118" cy="43" r="2.2" fill="#FBBF24"/>
+        </g>
+        <!-- 金色流星主體 -->
+        <circle cx="151" cy="28" r="18" fill="rgba(245,158,11,0.24)"/>
+        <path d="M151 9L156 21L169 22L159 31L162 44L151 37L140 44L143 31L133 22L146 21Z" fill="#FDE047" stroke="#B45309" stroke-width="1.8" stroke-linejoin="round"/>
+        <circle cx="151" cy="28" r="5" fill="#FFFBEB"/>
+      </svg>
+    `;
+  },
+  lunar() {
+    return `
+      <svg width="126" height="92" viewBox="0 0 130 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- 金色光點 -->
+        <g class="festive-twinkle">
+          <path d="M14 28L16 23L18 28L23 30L18 32L16 37L14 32L9 30Z" fill="#FBBF24" stroke="#B45309" stroke-width="0.7"/>
+          <path d="M112 22L114 18L116 22L120 24L116 26L114 30L112 26L108 24Z" fill="#FDE047" stroke="#B45309" stroke-width="0.7"/>
+        </g>
+        <!-- 祥雲底座 -->
+        <path d="M22 79C14 79 11 70 18 66C19 59 29 57 35 61C41 54 57 54 64 60C72 55 86 57 90 64C98 62 108 67 107 75C106 81 99 84 91 84H28C24 84 22 81 22 79Z" fill="#FEF3C7" stroke="#D97706" stroke-width="2"/>
+        <path d="M30 75C35 71 42 71 46 75M70 76C75 72 83 72 87 76" stroke="#F59E0B" stroke-width="1.6" stroke-linecap="round"/>
+        <!-- Q 版財神爺身軀（紅袍金領） -->
+        <path d="M42 66C44 50 52 44 65 44C78 44 86 50 88 66Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="1.8"/>
+        <path d="M55 46L65 55L75 46" stroke="#FBBF24" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- 臉部與笑容 -->
+        <circle cx="65" cy="35" r="13.5" fill="#FDE68A" stroke="#92400E" stroke-width="1.5"/>
+        <circle cx="59.5" cy="35" r="2.2" fill="#FDA4AF" opacity="0.75"/>
+        <circle cx="71.5" cy="35" r="2.2" fill="#FDA4AF" opacity="0.75"/>
+        <path d="M58 31.5C59 30 61.5 30 62.5 31.5M68 31.5C69 30 71.5 30 72.5 31.5" stroke="#451A03" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M60 39C62.5 42 68 42 70.5 39" stroke="#7F1D1D" stroke-width="1.6" stroke-linecap="round"/>
+        <!-- 鬍鬚 -->
+        <path d="M57 42C55 47 61 49 65 48C69 49 75 47 73 42" fill="#1F2937" opacity="0.88"/>
+        <!-- 官帽與翅翼 -->
+        <path d="M47 24C48 15 56 10 65 10C74 10 82 15 83 24Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="1.6"/>
+        <rect x="46" y="21" width="38" height="5" rx="2.5" fill="#FBBF24" stroke="#B45309" stroke-width="1.3"/>
+        <circle cx="65" cy="17" r="3" fill="#FDE047" stroke="#B45309" stroke-width="1"/>
+        <!-- 兩側帽翅 -->
+        <path d="M46 21C35 16 28 19 29 24C30 28 39 27 46 24Z" fill="#F59E0B" stroke="#92400E" stroke-width="1.3"/>
+        <path d="M84 21C95 16 102 19 101 24C100 28 91 27 84 24Z" fill="#F59E0B" stroke="#92400E" stroke-width="1.3"/>
+        <!-- 手捧大金元寶 -->
+        <path d="M56 54C56 48 76 48 76 54L84 56C82 65 74 68 66 68C58 68 50 65 48 56Z" fill="#FACC15" stroke="#B45309" stroke-width="1.8" stroke-linejoin="round"/>
+        <ellipse cx="66" cy="54" rx="10" ry="4.5" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.2"/>
+      </svg>
+    `;
+  },
+  sakura() {
+    return `
+      <svg width="152" height="72" viewBox="0 0 156 76" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- 飄落小櫻花瓣 -->
+        <path d="M16 42C20 38 25 40 24 45C22 49 17 48 16 42Z" fill="#F472B6" stroke="#BE185D" stroke-width="0.9"/>
+        <path d="M36 22C40 19 45 21 43 26C41 29 37 28 36 22Z" fill="#F9A8D4" stroke="#DB2777" stroke-width="0.9"/>
+        <!-- 後方小燕子 -->
+        <g transform="translate(22, 32)">
+          <path d="M10 22L2 16L13 18L4 27L16 22Z" fill="#1E3A5F"/>
+          <path d="M14 19C26 14 42 13 54 17C46 23 30 25 14 19Z" fill="#1E3A5F" stroke="#0F172A" stroke-width="1.1"/>
+          <path d="M26 19C35 18 44 18 51 18C45 22 34 23 26 19Z" fill="#FFF7ED"/>
+          <path d="M24 16C18 4 8 2 14 10C18 14 28 17 36 16Z" fill="#2563EB" stroke="#1E3A5F" stroke-width="1.1"/>
+          <path d="M32 20C28 29 22 33 25 26C28 22 34 21 40 20Z" fill="#1E3A5F"/>
+          <path d="M53 16L60 17L54 19Z" fill="#F59E0B"/>
+          <circle cx="51" cy="16.5" r="1.1" fill="#FFFFFF"/>
+        </g>
+        <!-- 前導小燕子 -->
+        <g transform="translate(76, 8)">
+          <path d="M12 24L2 17L16 20L5 30L19 25Z" fill="#1E3A5F"/>
+          <path d="M17 22C31 15 49 14 64 19C54 26 35 28 17 22Z" fill="#1E3A5F" stroke="#0F172A" stroke-width="1.2"/>
+          <path d="M31 22C42 20 53 20 60 20C53 25 40 26 31 22Z" fill="#FFF7ED"/>
+          <path d="M29 18C22 3 10 1 18 11C22 16 33 19 44 18Z" fill="#3B82F6" stroke="#1E3A5F" stroke-width="1.2"/>
+          <path d="M38 23C34 34 26 38 30 30C33 25 40 24 47 23Z" fill="#1E3A5F"/>
+          <path d="M62 18L70 19.5L63 21.5Z" fill="#F59E0B"/>
+          <circle cx="60" cy="18.5" r="1.2" fill="#FFFFFF"/>
+        </g>
+      </svg>
+    `;
+  },
+  midautumn() {
+    return `
+      <svg width="154" height="82" viewBox="0 0 156 84" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="maMoonGrad" cx="42%" cy="38%" r="60%">
+            <stop offset="0%" stop-color="#FEF9C3"/>
+            <stop offset="65%" stop-color="#FACC15"/>
+            <stop offset="100%" stop-color="#D97706"/>
+          </radialGradient>
+        </defs>
+        <!-- 金色圓月 -->
+        <circle cx="52" cy="40" r="30" fill="rgba(250,204,21,0.22)"/>
+        <circle cx="52" cy="40" r="24" fill="url(#maMoonGrad)" stroke="#B45309" stroke-width="1.6"/>
+        <!-- 淡雲 -->
+        <path d="M16 56C12 56 10 51 15 49C17 45 25 45 28 48C33 46 41 48 41 53C41 56 37 58 33 58H18Z" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2" opacity="0.9"/>
+        <!-- 奔躍玉兔剪影（朝右躍起） -->
+        <g transform="translate(68, 16)">
+          <!-- 尾巴 -->
+          <circle cx="9" cy="30" r="4.2" fill="#78350F" stroke="#FDE047" stroke-width="1.2"/>
+          <!-- 後腿蹬起 -->
+          <path d="M13 33C8 40 4 45 2 47C7 48 15 43 21 37Z" fill="#78350F" stroke="#FDE047" stroke-width="1.2" stroke-linejoin="round"/>
+          <!-- 身體弧線 -->
+          <path d="M12 28C22 18 42 15 54 22C50 32 34 38 16 34Z" fill="#78350F" stroke="#FDE047" stroke-width="1.3" stroke-linejoin="round"/>
+          <!-- 前腳伸展 -->
+          <path d="M47 26C56 26 65 24 70 21C67 27 59 31 48 31Z" fill="#78350F" stroke="#FDE047" stroke-width="1.2" stroke-linejoin="round"/>
+          <!-- 頭部 -->
+          <ellipse cx="56" cy="18" rx="8.5" ry="6.5" fill="#78350F" stroke="#FDE047" stroke-width="1.3"/>
+          <!-- 長耳朵向後飄 -->
+          <path d="M51 13C43 5 34 2 31 5C34 9 43 13 49 15Z" fill="#78350F" stroke="#FDE047" stroke-width="1.2"/>
+          <path d="M54 12C48 3 41 0 38 2C41 7 47 11 52 14Z" fill="#78350F" stroke="#FDE047" stroke-width="1.2"/>
+          <circle cx="59.5" cy="17" r="1.2" fill="#FEF08A"/>
+        </g>
+        <!-- 星塵 -->
+        <g class="festive-twinkle">
+          <path d="M142 18L144 14L146 18L150 20L146 22L144 26L142 22L138 20Z" fill="#FDE047" stroke="#B45309" stroke-width="0.7"/>
+          <circle cx="132" cy="54" r="2" fill="#FBBF24"/>
+        </g>
+      </svg>
+    `;
+  },
+  halloween() {
+    return `
+      <svg width="160" height="80" viewBox="0 0 164 84" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- 紫色星塵拖尾 -->
+        <g class="festive-twinkle">
+          <path d="M12 48L14 43L16 48L21 50L16 52L14 57L12 52L7 50Z" fill="#A855F7" stroke="#581C87" stroke-width="0.8"/>
+          <path d="M30 32L32 28L34 32L38 34L34 36L32 40L30 36L26 34Z" fill="#C084FC" stroke="#6B21A8" stroke-width="0.7"/>
+          <circle cx="22" cy="64" r="2.2" fill="#E879F9"/>
+          <circle cx="42" cy="66" r="1.8" fill="#A855F7"/>
+        </g>
+        <!-- 掃帚刷尾與木柄 -->
+        <path d="M34 50L56 44L58 58L32 62C34 57 35 54 34 50Z" fill="#D97706" stroke="#78350F" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M38 54L54 50M37 58L55 54" stroke="#92400E" stroke-width="1.2"/>
+        <path d="M55 51L152 40" stroke="#78350F" stroke-width="4" stroke-linecap="round"/>
+        <rect x="53" y="45" width="6" height="12" rx="2" fill="#F59E0B" stroke="#78350F" stroke-width="1.2"/>
+        <!-- Q 版小女巫披風與身體 -->
+        <path d="M62 48C68 38 80 34 94 36L106 49L82 54Z" fill="#5B21B6" stroke="#2E1065" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M90 36L105 45L114 43" stroke="#7C3AED" stroke-width="4.5" stroke-linecap="round"/>
+        <!-- 可愛臉蛋與長髮 -->
+        <path d="M84 26C77 29 74 37 78 42L94 39Z" fill="#F97316" stroke="#9A3412" stroke-width="1.2"/>
+        <circle cx="96" cy="30" r="9.5" fill="#FDE68A" stroke="#78350F" stroke-width="1.4"/>
+        <circle cx="99.5" cy="29.5" r="1.3" fill="#1E1B4B"/>
+        <path d="M97 33.5C99 35 101 34.5 102 33" stroke="#7C2D12" stroke-width="1.3" stroke-linecap="round"/>
+        <!-- 尖頂紫女巫帽 -->
+        <ellipse cx="95" cy="22" rx="16" ry="4" fill="#4C1D95" stroke="#1E1B4B" stroke-width="1.4"/>
+        <path d="M84 21L93 4L106 21Z" fill="#5B21B6" stroke="#1E1B4B" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M86 18H104" stroke="#F59E0B" stroke-width="2.6"/>
+        <rect x="94" y="16" width="5" height="4" rx="0.8" fill="#FDE047" stroke="#92400E" stroke-width="0.9"/>
+      </svg>
+    `;
+  },
+};
+
+const FestiveFX = (() => {
+  let canvas = null;
+  let ctx = null;
+  let flybyRoot = null;
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+
+  let savedMode = 'christmas'; // 'auto' | 'christmas' | 'newyear' | 'lunar' | 'sakura' | 'midautumn' | 'halloween' | 'off'
+  let activeTheme = null;      // null | 'christmas' | ...
+  let particles = [];
+  let fireworks = [];
+  let rafId = null;
+  let lastTs = 0;
+  let nextFireworkAt = 0;
+  let flybyTimer = null;
+  let flybyDirectionToggle = true;
+  let resizeTimer = null;
+
+  function isMobileViewport() {
+    return window.innerWidth <= 640;
+  }
+
+  function getParticleCap(theme) {
+    const mobile = isMobileViewport();
+    if (theme === 'midautumn') return mobile ? 22 : 30;
+    if (theme === 'newyear') return mobile ? 36 : 48;
+    if (theme === 'lunar') return mobile ? 34 : 46;
+    if (theme === 'halloween') return mobile ? 36 : 48;
+    return mobile ? 46 : 64;
+  }
+
+  function resizeCanvas() {
+    if (!canvas || !ctx) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function clearCanvas() {
+    if (!ctx) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
+
+  function makeParticle(theme, randomY = false) {
+    const w = width || window.innerWidth || 390;
+    const h = height || window.innerHeight || 800;
+
+    if (theme === 'christmas') {
+      const isFlake = Math.random() < 0.38;
+      return {
+        kind: isFlake ? 'flake' : 'dot',
+        x: Math.random() * w,
+        y: randomY ? Math.random() * h : -14 - Math.random() * 40,
+        r: isFlake ? (4.5 + Math.random() * 4.2) : (2.2 + Math.random() * 3.2),
+        vy: 0.45 + Math.random() * 0.95,
+        vx: -0.25 + Math.random() * 0.5,
+        phase: Math.random() * Math.PI * 2,
+        swayAmp: 0.4 + Math.random() * 0.9,
+        swaySpeed: 0.012 + Math.random() * 0.02,
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 0.02,
+        alpha: 0.55 + Math.random() * 0.35,
+        color: Math.random() < 0.55 ? '#F0F9FF' : '#BAE6FD',
+      };
+    }
+
+    if (theme === 'newyear') {
+      const colors = ['#F59E0B', '#FB923C', '#F43F5E', '#38BDF8', '#A78BFA', '#10B981'];
+      return {
+        kind: 'confetti',
+        x: Math.random() * w,
+        y: randomY ? Math.random() * h : -12 - Math.random() * 50,
+        w: 4.5 + Math.random() * 4,
+        h: 2.6 + Math.random() * 2.8,
+        vy: 0.55 + Math.random() * 0.9,
+        vx: -0.45 + Math.random() * 0.9,
+        phase: Math.random() * Math.PI * 2,
+        flip: Math.random() * Math.PI * 2,
+        flipSpeed: 0.04 + Math.random() * 0.06,
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 0.05,
+        alpha: 0.48 + Math.random() * 0.32,
+        color: colors[Math.floor(Math.random() * colors.length)],
+      };
+    }
+
+    if (theme === 'lunar') {
+      const roll = Math.random();
+      const kind = roll < 0.36 ? 'ingot' : roll < 0.68 ? 'redpacket' : 'spark';
+      return {
+        kind,
+        x: Math.random() * w,
+        y: randomY ? Math.random() * h : -20 - Math.random() * 50,
+        size: kind === 'spark' ? (2.2 + Math.random() * 2.4) : (7.5 + Math.random() * 4.5),
+        vy: 0.5 + Math.random() * 0.85,
+        vx: -0.3 + Math.random() * 0.6,
+        phase: Math.random() * Math.PI * 2,
+        flip: Math.random() * Math.PI * 2,
+        flipSpeed: 0.025 + Math.random() * 0.04,
+        rot: (Math.random() - 0.5) * 0.5,
+        rotSpeed: (Math.random() - 0.5) * 0.015,
+        alpha: 0.65 + Math.random() * 0.28,
+      };
+    }
+
+    if (theme === 'sakura') {
+      return {
+        kind: 'petal',
+        x: Math.random() * (w + 120) - 60,
+        y: randomY ? Math.random() * h : -16 - Math.random() * 40,
+        size: 5.5 + Math.random() * 4.5,
+        vy: 0.6 + Math.random() * 0.9,
+        vx: 0.45 + Math.random() * 0.85,
+        phase: Math.random() * Math.PI * 2,
+        flip: Math.random() * Math.PI * 2,
+        flipSpeed: 0.03 + Math.random() * 0.045,
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 0.035,
+        alpha: 0.62 + Math.random() * 0.3,
+        color: Math.random() < 0.5 ? '#F9A8D4' : '#F472B6',
+      };
+    }
+
+    if (theme === 'midautumn') {
+      return {
+        kind: 'lantern',
+        x: Math.random() * w,
+        y: randomY ? Math.random() * h : (h + 24 + Math.random() * 60),
+        size: 8.5 + Math.random() * 5.5,
+        vy: -(0.38 + Math.random() * 0.55), // 由底向上升空
+        vx: (Math.random() - 0.5) * 0.28,
+        phase: Math.random() * Math.PI * 2,
+        flickerPhase: Math.random() * Math.PI * 2,
+        alpha: 0.52 + Math.random() * 0.32,
+      };
+    }
+
+    // halloween
+    const isBat = Math.random() < 0.35;
+    const leafColors = ['#EA580C', '#DC2626', '#D97706', '#C2410C'];
+    return {
+      kind: isBat ? 'bat' : 'leaf',
+      x: Math.random() * (w + 80) - 40,
+      y: randomY ? Math.random() * h : -18 - Math.random() * 40,
+      size: isBat ? (7 + Math.random() * 4.5) : (6.5 + Math.random() * 4.5),
+      vy: isBat ? (0.42 + Math.random() * 0.65) : (0.65 + Math.random() * 0.95),
+      vx: isBat ? (0.55 + Math.random() * 0.95) : (0.35 + Math.random() * 0.75),
+      phase: Math.random() * Math.PI * 2,
+      flap: Math.random() * Math.PI * 2,
+      rot: Math.random() * Math.PI * 2,
+      rotSpeed: (Math.random() - 0.5) * 0.04,
+      alpha: 0.62 + Math.random() * 0.3,
+      color: leafColors[Math.floor(Math.random() * leafColors.length)],
+    };
+  }
+
+  function spawnFireworkBurst() {
+    const cx = width * (0.14 + Math.random() * 0.72);
+    const cy = height * (0.07 + Math.random() * 0.22); // 嚴格限定螢幕上方 30%
+    const palettes = [
+      ['#F59E0B', '#FBBF24', '#FDE047'],
+      ['#FB923C', '#F43F5E', '#FBBF24'],
+      ['#38BDF8', '#A78BFA', '#F59E0B'],
+      ['#EC4899', '#F97316', '#FDE047'],
+    ];
+    const pal = palettes[Math.floor(Math.random() * palettes.length)];
+    const count = isMobileViewport() ? 18 : 26;
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
+      const speed = 0.9 + Math.random() * 2.1;
+      fireworks.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 1,
+        decay: 0.014 + Math.random() * 0.012,
+        r: 1.8 + Math.random() * 1.6,
+        color: pal[i % pal.length],
+      });
+    }
+    // 防止煙火粒子過多影響行動裝置流暢度
+    const maxSparks = isMobileViewport() ? 55 : 95;
+    if (fireworks.length > maxSparks) {
+      fireworks.splice(0, fireworks.length - maxSparks);
+    }
+  }
+
+  function drawSixPointSnowflake(c, r, alpha) {
+    c.save();
+    c.globalAlpha = alpha;
+    c.strokeStyle = '#38BDF8';
+    c.lineWidth = 1.25;
+    c.shadowColor = 'rgba(2, 132, 199, 0.45)';
+    c.shadowBlur = 4;
+    for (let i = 0; i < 3; i++) {
+      c.beginPath();
+      c.moveTo(-r, 0);
+      c.lineTo(r, 0);
+      c.stroke();
+      // 小分叉
+      c.beginPath();
+      c.moveTo(r * 0.55, 0);
+      c.lineTo(r * 0.78, r * 0.24);
+      c.moveTo(r * 0.55, 0);
+      c.lineTo(r * 0.78, -r * 0.24);
+      c.moveTo(-r * 0.55, 0);
+      c.lineTo(-r * 0.78, r * 0.24);
+      c.moveTo(-r * 0.55, 0);
+      c.lineTo(-r * 0.78, -r * 0.24);
+      c.stroke();
+      c.rotate(Math.PI / 3);
+    }
+    c.fillStyle = '#FFFFFF';
+    c.beginPath();
+    c.arc(0, 0, r * 0.2, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+
+  function drawMiniIngot(c, s) {
+    c.beginPath();
+    c.moveTo(-s, -s * 0.1);
+    c.quadraticCurveTo(0, s * 0.9, s, -s * 0.1);
+    c.lineTo(s * 0.65, -s * 0.35);
+    c.lineTo(-s * 0.65, -s * 0.35);
+    c.closePath();
+    c.fillStyle = '#FACC15';
+    c.fill();
+    c.strokeStyle = '#B45309';
+    c.lineWidth = 1.1;
+    c.stroke();
+    c.beginPath();
+    c.ellipse(0, -s * 0.32, s * 0.48, s * 0.28, 0, 0, Math.PI * 2);
+    c.fillStyle = '#FEF08A';
+    c.fill();
+    c.strokeStyle = '#CA8A04';
+    c.lineWidth = 0.8;
+    c.stroke();
+  }
+
+  function drawRedEnvelope(c, s) {
+    const rw = s * 1.15;
+    const rh = s * 1.45;
+    c.fillStyle = '#DC2626';
+    c.strokeStyle = '#991B1B';
+    c.lineWidth = 1;
+    c.beginPath();
+    c.rect(-rw / 2, -rh / 2, rw, rh);
+    c.fill();
+    c.stroke();
+    c.beginPath();
+    c.moveTo(-rw / 2, -rh * 0.18);
+    c.quadraticCurveTo(0, rh * 0.14, rw / 2, -rh * 0.18);
+    c.strokeStyle = '#FACC15';
+    c.lineWidth = 1.2;
+    c.stroke();
+    c.beginPath();
+    c.arc(0, -rh * 0.04, s * 0.22, 0, Math.PI * 2);
+    c.fillStyle = '#FACC15';
+    c.fill();
+  }
+
+  function drawSakuraPetal(c, s, color) {
+    c.beginPath();
+    c.moveTo(0, -s);
+    c.bezierCurveTo(s * 0.85, -s * 0.7, s * 0.9, s * 0.55, 0, s);
+    c.bezierCurveTo(-s * 0.9, s * 0.55, -s * 0.85, -s * 0.7, 0, -s);
+    c.fillStyle = color;
+    c.fill();
+    c.strokeStyle = 'rgba(190, 24, 93, 0.42)';
+    c.lineWidth = 0.85;
+    c.stroke();
+  }
+
+  function drawSkyLantern(c, s, flicker) {
+    const lw = s * 1.25;
+    const lh = s * 1.65;
+    // 暖橘外暈
+    const glow = c.createRadialGradient(0, lh * 0.25, 1, 0, lh * 0.1, s * 1.6);
+    glow.addColorStop(0, `rgba(251, 191, 36, ${0.42 + flicker * 0.18})`);
+    glow.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    c.fillStyle = glow;
+    c.beginPath();
+    c.arc(0, lh * 0.1, s * 1.6, 0, Math.PI * 2);
+    c.fill();
+
+    // 天燈本體
+    c.beginPath();
+    c.moveTo(-lw * 0.36, lh * 0.5);
+    c.quadraticCurveTo(-lw * 0.65, -lh * 0.15, -lw * 0.3, -lh * 0.5);
+    c.quadraticCurveTo(0, -lh * 0.62, lw * 0.3, -lh * 0.5);
+    c.quadraticCurveTo(lw * 0.65, -lh * 0.15, lw * 0.36, lh * 0.5);
+    c.closePath();
+    const bodyGrad = c.createLinearGradient(0, -lh * 0.5, 0, lh * 0.5);
+    bodyGrad.addColorStop(0, '#EA580C');
+    bodyGrad.addColorStop(0.55, '#FB923C');
+    bodyGrad.addColorStop(1, '#FDE047');
+    c.fillStyle = bodyGrad;
+    c.fill();
+    c.strokeStyle = 'rgba(154, 52, 18, 0.55)';
+    c.lineWidth = 1;
+    c.stroke();
+
+    // 燈底火光
+    c.beginPath();
+    c.arc(0, lh * 0.38, s * (0.2 + flicker * 0.07), 0, Math.PI * 2);
+    c.fillStyle = '#FEF9C3';
+    c.fill();
+  }
+
+  function drawMapleLeaf(c, s, color) {
+    c.beginPath();
+    c.moveTo(0, -s);
+    c.lineTo(s * 0.28, -s * 0.35);
+    c.lineTo(s * 0.95, -s * 0.4);
+    c.lineTo(s * 0.45, s * 0.1);
+    c.lineTo(s * 0.72, s * 0.65);
+    c.lineTo(0, s * 0.35);
+    c.lineTo(-s * 0.72, s * 0.65);
+    c.lineTo(-s * 0.45, s * 0.1);
+    c.lineTo(-s * 0.95, -s * 0.4);
+    c.lineTo(-s * 0.28, -s * 0.35);
+    c.closePath();
+    c.fillStyle = color;
+    c.fill();
+    c.strokeStyle = 'rgba(124, 45, 18, 0.48)';
+    c.lineWidth = 0.85;
+    c.stroke();
+  }
+
+  function drawMiniBat(c, s, flap) {
+    const wingY = Math.sin(flap) * s * 0.45;
+    c.beginPath();
+    c.moveTo(0, -s * 0.22);
+    c.quadraticCurveTo(s * 0.55, -s * 0.65 + wingY, s * 1.15, -s * 0.08 + wingY);
+    c.quadraticCurveTo(s * 0.65, s * 0.18 + wingY * 0.4, s * 0.3, s * 0.28);
+    c.lineTo(0, s * 0.4);
+    c.lineTo(-s * 0.3, s * 0.28);
+    c.quadraticCurveTo(-s * 0.65, s * 0.18 + wingY * 0.4, -s * 1.15, -s * 0.08 + wingY);
+    c.quadraticCurveTo(-s * 0.55, -s * 0.65 + wingY, 0, -s * 0.22);
+    c.closePath();
+    c.fillStyle = '#312E81';
+    c.fill();
+    c.strokeStyle = 'rgba(168, 85, 247, 0.55)';
+    c.lineWidth = 0.85;
+    c.stroke();
+  }
+
+  function stepFrame(ts) {
+    if (!activeTheme || document.hidden) {
+      rafId = null;
+      return;
+    }
+
+    const dt = lastTs ? Math.min(34, ts - lastTs) / 16.667 : 1;
+    lastTs = ts;
+
+    clearCanvas();
+
+    // 1. 跨年煙火定期在上方 30% 綻放
+    if (activeTheme === 'newyear') {
+      if (ts >= nextFireworkAt) {
+        spawnFireworkBurst();
+        nextFireworkAt = ts + 1400 + Math.random() * 1700;
+      }
+      for (let i = fireworks.length - 1; i >= 0; i--) {
+        const fw = fireworks[i];
+        fw.x += fw.vx * dt;
+        fw.y += fw.vy * dt;
+        fw.vy += 0.025 * dt;
+        fw.vx *= 0.985;
+        fw.life -= fw.decay * dt;
+        if (fw.life <= 0) {
+          fireworks.splice(i, 1);
+          continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fw.life * 0.64);
+        ctx.fillStyle = fw.color;
+        ctx.shadowColor = fw.color;
+        ctx.shadowBlur = 5;
+        ctx.beginPath();
+        ctx.arc(fw.x, fw.y, fw.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 2. 更新與繪製主題粒子
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      p.phase += (p.swaySpeed || 0.02) * dt;
+
+      if (activeTheme === 'christmas') {
+        p.x += (p.vx + Math.sin(p.phase) * p.swayAmp) * dt;
+        p.y += p.vy * dt;
+        p.rot += p.rotSpeed * dt;
+        if (p.y > height + 20) Object.assign(p, makeParticle('christmas', false));
+        if (p.x < -20) p.x = width + 18;
+        if (p.x > width + 20) p.x = -18;
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        if (p.kind === 'flake') {
+          drawSixPointSnowflake(ctx, p.r, p.alpha);
+        } else {
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = p.color;
+          ctx.strokeStyle = 'rgba(2, 132, 199, 0.5)';
+          ctx.lineWidth = 0.9;
+          ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
+          ctx.shadowBlur = 5;
+          ctx.beginPath();
+          ctx.arc(0, 0, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (activeTheme === 'newyear') {
+        p.x += (p.vx + Math.sin(p.phase) * 0.4) * dt;
+        p.y += p.vy * dt;
+        p.flip += p.flipSpeed * dt;
+        p.rot += p.rotSpeed * dt;
+        if (p.y > height + 20) Object.assign(p, makeParticle('newyear', false));
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.scale(Math.cos(p.flip), 1);
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.restore();
+      } else if (activeTheme === 'lunar') {
+        p.x += (p.vx + Math.sin(p.phase) * 0.45) * dt;
+        p.y += p.vy * dt;
+        p.flip += p.flipSpeed * dt;
+        p.rot += p.rotSpeed * dt;
+        if (p.y > height + 26) Object.assign(p, makeParticle('lunar', false));
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.globalAlpha = p.alpha;
+        if (p.kind === 'spark') {
+          ctx.fillStyle = '#F59E0B';
+          ctx.shadowColor = 'rgba(217, 119, 6, 0.5)';
+          ctx.shadowBlur = 4;
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const sx = 0.25 + Math.abs(Math.cos(p.flip)) * 0.75;
+          ctx.scale(sx, 1);
+          if (p.kind === 'ingot') drawMiniIngot(ctx, p.size);
+          else drawRedEnvelope(ctx, p.size);
+        }
+        ctx.restore();
+      } else if (activeTheme === 'sakura') {
+        p.x += (p.vx + Math.sin(p.phase) * 0.55) * dt;
+        p.y += p.vy * dt;
+        p.flip += p.flipSpeed * dt;
+        p.rot += p.rotSpeed * dt;
+        if (p.y > height + 22 || p.x > width + 30) {
+          const next = makeParticle('sakura', false);
+          if (Math.random() < 0.35) {
+            next.x = -16;
+            next.y = Math.random() * height * 0.75;
+          }
+          Object.assign(p, next);
+        }
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.scale(Math.cos(p.flip) * 0.8 + 0.2, Math.sin(p.flip * 0.7) * 0.35 + 0.65);
+        ctx.globalAlpha = p.alpha;
+        drawSakuraPetal(ctx, p.size, p.color);
+        ctx.restore();
+      } else if (activeTheme === 'midautumn') {
+        p.x += (p.vx + Math.sin(p.phase) * 0.3) * dt;
+        p.y += p.vy * dt;
+        p.flickerPhase += 0.12 * dt;
+        if (p.y < -36) Object.assign(p, makeParticle('midautumn', false));
+
+        const topFade = p.y < height * 0.22 ? Math.max(0, p.y / (height * 0.22)) : 1;
+        const flicker = 0.5 + 0.5 * Math.sin(p.flickerPhase);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(Math.sin(p.phase) * 0.08);
+        ctx.globalAlpha = p.alpha * topFade;
+        drawSkyLantern(ctx, p.size, flicker);
+        ctx.restore();
+      } else if (activeTheme === 'halloween') {
+        p.x += (p.vx + Math.sin(p.phase) * 0.45) * dt;
+        p.y += p.vy * dt;
+        p.flap += 0.16 * dt;
+        p.rot += p.rotSpeed * dt;
+        if (p.y > height + 24 || p.x > width + 32) {
+          const next = makeParticle('halloween', false);
+          if (Math.random() < 0.35) {
+            next.x = -20;
+            next.y = Math.random() * height * 0.7;
+          }
+          Object.assign(p, next);
+        }
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.globalAlpha = p.alpha;
+        if (p.kind === 'bat') {
+          drawMiniBat(ctx, p.size, p.flap);
+        } else {
+          ctx.rotate(p.rot);
+          drawMapleLeaf(ctx, p.size, p.color);
+        }
+        ctx.restore();
+      }
+    }
+
+    rafId = window.requestAnimationFrame(stepFrame);
+  }
+
+  function clearFlyby() {
+    if (flybyTimer) {
+      clearTimeout(flybyTimer);
+      flybyTimer = null;
+    }
+    if (flybyRoot) flybyRoot.innerHTML = '';
+  }
+
+  function triggerFlybyOnce() {
+    if (!activeTheme || !flybyRoot || document.hidden) return;
+    const svgBuilder = FESTIVE_FLYBY_SVGS[activeTheme];
+    if (!svgBuilder) return;
+
+    flybyRoot.innerHTML = '';
+    const isL2R = flybyDirectionToggle;
+    flybyDirectionToggle = !flybyDirectionToggle;
+
+    const topVh = (8 + Math.random() * 27).toFixed(1); // 螢幕上方 8%～35%
+    const durationSec = isMobileViewport() ? (7.2 + Math.random() * 2.2) : (9.2 + Math.random() * 2.8);
+
+    const actor = document.createElement('div');
+    actor.className = `festive-flyby-actor ${isL2R ? 'dir-l2r' : 'dir-r2l'}`;
+    actor.style.top = `${topVh}vh`;
+    actor.style.setProperty('--fly-duration', `${durationSec.toFixed(2)}s`);
+    actor.innerHTML = `
+      <div class="festive-flyby-bob">
+        <div class="festive-flyby-flip ${isL2R ? '' : 'is-flipped'}">
+          ${svgBuilder()}
+        </div>
+      </div>
+    `;
+    actor.addEventListener('animationend', () => {
+      if (actor.parentNode) actor.remove();
+    }, { once: true });
+
+    flybyRoot.appendChild(actor);
+  }
+
+  function scheduleNextFlyby(isPreview = false) {
+    if (flybyTimer) {
+      clearTimeout(flybyTimer);
+      flybyTimer = null;
+    }
+    if (!activeTheme || document.hidden) return;
+
+    // 切換主題後 2 秒內（約 1.3s）先飛越一次供預覽；之後每 18～28 秒隨機飛越一次
+    const delayMs = isPreview ? 1300 : (18000 + Math.random() * 10000);
+    flybyTimer = setTimeout(() => {
+      triggerFlybyOnce();
+      scheduleNextFlyby(false);
+    }, delayMs);
+  }
+
+  function stopLoopAndClear() {
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    lastTs = 0;
+    fireworks = [];
+    clearFlyby();
+    clearCanvas();
+  }
+
+  function startTheme(theme, withPreviewFlyby = true) {
+    stopLoopAndClear();
+    activeTheme = theme || null;
+    if (!activeTheme || document.hidden) return;
+
+    resizeCanvas();
+    const cap = getParticleCap(activeTheme);
+    particles = [];
+    for (let i = 0; i < cap; i++) {
+      particles.push(makeParticle(activeTheme, true));
+    }
+    nextFireworkAt = performance.now() + 250;
+    rafId = window.requestAnimationFrame(stepFrame);
+    scheduleNextFlyby(withPreviewFlyby);
+  }
+
+  function resolveEffectiveTheme(mode) {
+    if (mode === 'off') return null;
+    if (mode === 'auto') return detectAutoFestiveTheme(new Date());
+    if (FESTIVE_FLYBY_SVGS[mode]) return mode;
+    return null;
+  }
+
+  function getAutoStatusText() {
+    const detected = detectAutoFestiveTheme(new Date());
+    if (detected && FESTIVE_META_MAP[detected]) {
+      return `今日偵測：${FESTIVE_META_MAP[detected].emoji} ${FESTIVE_META_MAP[detected].label}`;
+    }
+    return '今日非節慶期間（靜音待機）';
+  }
+
+  function syncFestiveUI() {
+    const headerBtn = document.getElementById('btn-festive-menu');
+    const headerEmoji = document.getElementById('festive-header-emoji');
+    const popHint = document.getElementById('festive-popover-auto-hint');
+    const popList = document.getElementById('festive-popover-list');
+    const settingsGrid = document.getElementById('festive-settings-grid');
+    const settingsAutoBadge = document.getElementById('festive-settings-auto-badge');
+
+    const effective = resolveEffectiveTheme(savedMode);
+    const autoText = getAutoStatusText();
+
+    if (headerEmoji && headerBtn) {
+      let displayEmoji = '✨';
+      if (savedMode === 'off') {
+        displayEmoji = '✨';
+      } else if (effective && FESTIVE_META_MAP[effective]) {
+        displayEmoji = FESTIVE_META_MAP[effective].emoji;
+      } else {
+        displayEmoji = '✨';
+      }
+      headerEmoji.textContent = displayEmoji;
+      headerBtn.classList.toggle('is-off', savedMode === 'off');
+      headerBtn.classList.toggle('is-active', Boolean(effective));
+      const modeLabel = (FESTIVE_META_MAP[savedMode] && FESTIVE_META_MAP[savedMode].label) || '節慶特效';
+      headerBtn.title = savedMode === 'auto'
+        ? `節慶特效：自動依節日（${autoText}）`
+        : `節慶特效：${modeLabel}`;
+    }
+
+    if (popHint) popHint.textContent = autoText;
+    if (settingsAutoBadge) settingsAutoBadge.textContent = autoText;
+
+    if (popList) {
+      popList.innerHTML = FESTIVE_MODES.map((m) => {
+        const isSelected = savedMode === m.key;
+        const metaTxt = m.key === 'auto'
+          ? (detectAutoFestiveTheme(new Date()) ? `${FESTIVE_META_MAP[detectAutoFestiveTheme(new Date())].emoji} 生效中` : '待機')
+          : m.shortSub;
+        return `
+          <button type="button" class="festive-option-btn ${isSelected ? 'active' : ''}" data-festive-select="${m.key}" role="menuitemradio" aria-checked="${isSelected ? 'true' : 'false'}">
+            <span class="festive-option-left">
+              <span>${m.emoji}</span>
+              <span>${escapeHtml(m.label)}</span>
+            </span>
+            <span class="festive-option-meta">${isSelected ? '✓ ' : ''}${escapeHtml(metaTxt)}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    if (settingsGrid) {
+      settingsGrid.innerHTML = FESTIVE_MODES.map((m) => {
+        const isSelected = savedMode === m.key;
+        return `
+          <button type="button" class="festive-setting-card ${isSelected ? 'active' : ''}" data-festive-select="${m.key}">
+            <span class="festive-setting-emoji">${m.emoji}</span>
+            <span>${escapeHtml(m.label)}</span>
+            <span class="festive-setting-sub">${escapeHtml(m.shortSub)}</span>
+          </button>
+        `;
+      }).join('');
+    }
+  }
+
+  function setMode(mode, opts = {}) {
+    const valid = FESTIVE_META_MAP[mode] ? mode : 'christmas';
+    savedMode = valid;
+    try {
+      localStorage.setItem(STORAGE_KEYS.FESTIVE_THEME, valid);
+    } catch (_) {}
+
+    const effective = resolveEffectiveTheme(valid);
+    startTheme(effective, true);
+    syncFestiveUI();
+
+    if (opts.notify) {
+      if (valid === 'off') {
+        showToast('🚫 已關閉節慶特效（進入極致省電模式）', 'ok');
+      } else if (valid === 'auto') {
+        showToast(`🤖 已切換為自動依節日（${getAutoStatusText()}）`, 'ok');
+      } else {
+        const meta = FESTIVE_META_MAP[valid];
+        showToast(`${meta.emoji} 已切換為「${meta.label}」特效（2 秒內飛越彩蛋預覽）`, 'ok');
+      }
+    }
+  }
+
+  function closePopover() {
+    const pop = document.getElementById('festive-popover');
+    const btn = document.getElementById('btn-festive-menu');
+    if (pop) pop.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function togglePopover() {
+    const pop = document.getElementById('festive-popover');
+    const btn = document.getElementById('btn-festive-menu');
+    if (!pop || !btn) return;
+    const willOpen = pop.classList.contains('hidden');
+    if (willOpen) syncFestiveUI();
+    pop.classList.toggle('hidden', !willOpen);
+    btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  }
+
+  function init() {
+    canvas = document.getElementById('festive-canvas');
+    flybyRoot = document.getElementById('festive-flyby');
+    if (!canvas || !flybyRoot) return;
+    ctx = canvas.getContext('2d');
+
+    const stored = localStorage.getItem(STORAGE_KEYS.FESTIVE_THEME);
+    savedMode = (stored && FESTIVE_META_MAP[stored]) ? stored : 'christmas';
+
+    const menuBtn = document.getElementById('btn-festive-menu');
+    const pop = document.getElementById('festive-popover');
+    const settingsGrid = document.getElementById('festive-settings-grid');
+
+    if (menuBtn) {
+      menuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        togglePopover();
+      });
+    }
+
+    if (pop) {
+      pop.addEventListener('click', (e) => {
+        const opt = e.target.closest('[data-festive-select]');
+        if (!opt) return;
+        setMode(opt.dataset.festiveSelect, { notify: true });
+        closePopover();
+      });
+    }
+
+    if (settingsGrid) {
+      settingsGrid.addEventListener('click', (e) => {
+        const opt = e.target.closest('[data-festive-select]');
+        if (!opt) return;
+        setMode(opt.dataset.festiveSelect, { notify: true });
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.festive-picker-anchor')) {
+        closePopover();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closePopover();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopLoopAndClear();
+      } else {
+        const eff = resolveEffectiveTheme(savedMode);
+        if (eff) startTheme(eff, false);
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (!activeTheme) return;
+        resizeCanvas();
+        const cap = getParticleCap(activeTheme);
+        if (particles.length > cap) {
+          particles.length = cap;
+        } else {
+          while (particles.length < cap) {
+            particles.push(makeParticle(activeTheme, true));
+          }
+        }
+      }, 150);
+    });
+
+    syncFestiveUI();
+    const initialEffective = resolveEffectiveTheme(savedMode);
+    if (initialEffective) {
+      startTheme(initialEffective, true);
+    }
+  }
+
+  return {
+    init,
+    setMode,
+    detectAutoFestiveTheme,
+    getChineseLunarMonthDay,
+    getState: () => ({ savedMode, activeTheme, particleCount: particles.length, isRunning: rafId !== null }),
+  };
+})();
+
+if (typeof window !== 'undefined') {
+  window.FestiveFX = FestiveFX;
+}
+
 // ============================ 啟動流程 & SW 註冊 ============================
 
 function registerServiceWorker() {
@@ -13494,6 +14617,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindEvents();
   bindScreenshotImportEvents();
   bindPortfolioXrayEvents();
+  FestiveFX.init();
   updatePrivacyToggleUI();
   updateHeaderMeta();
   loadDashboardSWR(true);

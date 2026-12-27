@@ -52,6 +52,18 @@
             <line x1="1" y1="1" x2="23" y2="23"></line>
           </svg>
         </button>
+        <div class="festive-picker-anchor">
+          <button id="btn-festive-menu" type="button" class="icon-btn festive-header-btn" title="節慶與季節特效主題" aria-label="切換節慶與季節特效" aria-haspopup="menu" aria-expanded="false">
+            <span id="festive-header-emoji" class="festive-header-emoji" aria-hidden="true">❄️</span>
+          </button>
+          <div id="festive-popover" class="festive-popover hidden" role="menu" aria-label="節慶特效選單">
+            <div class="festive-popover-head">
+              <span class="festive-popover-title">✨ 節慶與季節特效</span>
+              <span id="festive-popover-auto-hint" class="festive-popover-sub"></span>
+            </div>
+            <div id="festive-popover-list" class="festive-popover-list"></div>
+          </div>
+        </div>
         <button id="btn-quick-cashflow" type="button" class="btn btn-primary btn-sm" title="極簡資金收支記帳">
           ＋記帳
         </button>
@@ -553,6 +565,14 @@
               <span class="theme-swatch-name">深夜咖啡館</span>
             </button>
           </div>
+        </div>
+        <div class="form-group">
+          <div class="festive-settings-label-row">
+            <label>✨ 節慶與季節特效主題（即時套用）</label>
+            <span id="festive-settings-auto-badge" class="festive-auto-pill"></span>
+          </div>
+          <div id="festive-settings-grid" class="festive-settings-grid"></div>
+          <p class="form-hint">支援國曆與農曆自動判斷，切換背景分頁時自動暫停省電，所有粒子與飛越彩蛋皆完全穿透點擊。</p>
         </div>
         <div class="form-group">
           <label for="input-gas-url">Google Apps Script Web App URL</label>
@@ -1793,6 +1813,10 @@
       </form>
     </div>
   </div>
+
+  <!-- 多主題節慶與季節特效層（完全穿透點擊） -->
+  <canvas id="festive-canvas" aria-hidden="true"></canvas>
+  <div id="festive-flyby" aria-hidden="true"></div>
 
   <!-- Toast 通知容器 -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
