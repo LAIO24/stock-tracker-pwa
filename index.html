@@ -614,6 +614,8 @@
           </div>
         </div>
 
+        <div id="holding-currency-warn" class="status-banner is-warn hidden" style="margin-top:-2px;margin-bottom:10px;"></div>
+
         <div class="form-grid-2">
           <div class="form-group autocomplete-wrap">
             <label for="holding-symbol">代號 *（台股自動帶入）</label>
@@ -651,11 +653,11 @@
             <input id="holding-shares" type="number" step="any" min="0" class="input-control" required />
           </div>
           <div class="form-group">
-            <label for="holding-cost">成本均價 *</label>
+            <label id="holding-cost-label" for="holding-cost">成本均價 *</label>
             <input id="holding-cost" type="number" step="any" min="0" class="input-control" required />
           </div>
           <div class="form-group">
-            <label for="holding-price">現價</label>
+            <label id="holding-price-label" for="holding-price">現價</label>
             <input id="holding-price" type="number" step="any" min="0" class="input-control" placeholder="台股自動帶" />
           </div>
         </div>
@@ -788,7 +790,7 @@
         <div class="form-grid-2">
           <div class="form-group">
             <label for="fund-broker">帳戶 / 券商名稱 *</label>
-            <input id="fund-broker" type="text" class="input-control" required placeholder="例如：台股證券戶 / 銀行活存" />
+            <input id="fund-broker" type="text" class="input-control" required placeholder="例如：台股證券戶 / Firstrade" />
           </div>
           <div class="form-group">
             <label for="fund-account-type">帳戶類型 *</label>
@@ -801,19 +803,27 @@
           </div>
         </div>
 
+        <div class="form-group">
+          <label for="fund-currency">帳戶幣別 *</label>
+          <select id="fund-currency" class="input-control">
+            <option value="TWD">TWD 台幣</option>
+            <option value="USD">USD 美元（美國券商原幣管理）</option>
+          </select>
+        </div>
+
         <div id="fund-init-section">
           <div class="fund-init-subhint">固定期初設定（建帳時填入，平時買賣不會改變）</div>
           <div class="form-grid-3">
             <div class="form-group">
-              <label for="fund-initial-principal">初始本金 (TWD)<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
+              <label id="fund-initial-principal-label" for="fund-initial-principal">初始本金 (TWD)<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
               <input id="fund-initial-principal" type="number" step="any" min="0" class="input-control" placeholder="例如：1500000" />
             </div>
             <div class="form-group">
-              <label for="fund-initial-realized">初始已實現累積金額<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
+              <label id="fund-initial-realized-label" for="fund-initial-realized">初始已實現累積金額 (TWD)<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
               <input id="fund-initial-realized" type="number" step="any" class="input-control" placeholder="例如：50000" />
             </div>
             <div class="form-group">
-              <label for="fund-initial-cash">初始帳戶剩餘現金<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
+              <label id="fund-initial-cash-label" for="fund-initial-cash">初始帳戶剩餘現金 (TWD)<small class="fund-init-label-note">(建帳時填入，平時買賣不會改變)</small></label>
               <input id="fund-initial-cash" type="number" step="any" class="input-control" placeholder="目前交割戶餘額" />
             </div>
           </div>
@@ -858,9 +868,21 @@
           </div>
         </div>
 
+        <div id="fund-us-fee-section" class="fee-config-box hidden">
+          <div class="fee-config-head">
+            <span class="fee-config-title">美國券商手續費設定 (USD)</span>
+            <span class="fee-rate-badge">免證交稅 / 免 0.1425%</span>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="fund-us-flat-fee">預設美股單筆手續費 (US$，選填)</label>
+            <input id="fund-us-flat-fee" type="number" step="0.01" min="0" class="input-control num" value="0" placeholder="例如：0（Firstrade / Schwab 免手續費）" />
+            <div class="fee-formula-hint">留 0 代表免手續費；若為 IBKR / 複委託可填入每筆預設固定美元手續費，交易時仍可手動覆寫。</div>
+          </div>
+        </div>
+
         <div class="form-grid-3">
           <div class="form-group">
-            <label for="fund-loan-amount">額外信用貸款 (TWD)</label>
+            <label id="fund-loan-amount-label" for="fund-loan-amount">額外信用貸款 (TWD)</label>
             <input id="fund-loan-amount" type="number" step="any" min="0" class="input-control" value="0" />
           </div>
           <div class="form-group">
@@ -915,7 +937,7 @@
             <input id="sell-shares" type="number" step="any" min="0" class="input-control" required />
           </div>
           <div class="form-group">
-            <label for="sell-price">成交單價 *</label>
+            <label id="sell-price-label" for="sell-price">成交單價 *</label>
             <input id="sell-price" type="number" step="any" min="0" class="input-control" required />
           </div>
         </div>
@@ -940,7 +962,7 @@
             <span class="fee-config-title">交易稅 / 證交稅設定</span>
             <button id="btn-reset-sell-tax" type="button" class="btn-fee-reset">↺ 重設自動計算</button>
           </div>
-          <div class="tax-rate-pills">
+          <div id="sell-tax-pills-wrap" class="tax-rate-pills">
             <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.3">一般股 0.3%</button>
             <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.1">ETF/權證 0.1%</button>
             <button type="button" class="tax-rate-pill" data-sell-tax-rate="0.15">當沖 0.15%</button>
@@ -1172,8 +1194,8 @@
 
         <div class="form-grid-2">
           <div class="form-group">
-            <label for="cashflow-amount">金額 (TWD) *</label>
-            <input id="cashflow-amount" type="number" step="any" min="1" class="input-control" required placeholder="例如：15000" />
+            <label id="cashflow-amount-label" for="cashflow-amount">金額 (TWD) *</label>
+            <input id="cashflow-amount" type="number" step="any" min="0.01" class="input-control" required placeholder="例如：15000" />
           </div>
           <div class="form-group">
             <label for="cashflow-note">備註</label>
@@ -1430,7 +1452,7 @@
           <div id="screenshot-dropzone" class="screenshot-dropzone" role="button" tabindex="0">
             <div class="screenshot-dropzone-icon">🖼️</div>
             <div class="screenshot-dropzone-title">點擊選擇或拖曳券商截圖（支援多張）</div>
-            <div class="screenshot-dropzone-sub">支援買入／賣出成交回報、整頁庫存總覽；Canvas 自動壓縮至 1200px，辨識後立即釋放絕不存圖</div>
+            <div class="screenshot-dropzone-sub">支援台灣與美國券商（Firstrade / Schwab / IBKR / Webull）買賣成交與庫存截圖、小數股；辨識後立即釋放絕不存圖</div>
           </div>
           <div id="screenshot-files-list" class="screenshot-file-chips hidden"></div>
           <div class="screenshot-ai-actions">
@@ -1449,7 +1471,7 @@
             <div class="screenshot-manual-step" style="margin-top:10px;">
               <strong>步驟 2：</strong>將 AI 回傳的 JSON 陣列貼到下方後載入核對清單
             </div>
-            <textarea id="screenshot-manual-json" rows="4" class="input-control num" placeholder='例如：[{"actionType":"buy","code":"0050","name":"元大台灣50","tradeType":"現股","shares":2000,"price":192.5,"fee":285,"tax":0,"tradeDate":"2026-12-16"}]'></textarea>
+            <textarea id="screenshot-manual-json" rows="4" class="input-control num" placeholder='例如：[{"actionType":"buy","market":"US","currency":"USD","code":"VOO","name":"Vanguard S&P 500 ETF","tradeType":"現股","shares":2.5,"price":540.25,"fee":0,"tax":0,"tradeDate":"2026-12-16"}]'></textarea>
             <div style="margin-top:8px;display:flex;justify-content:flex-end;">
               <button id="btn-parse-manual-json" type="button" class="btn btn-primary btn-sm">🔍 解析 JSON 載入核對清單</button>
             </div>
@@ -1491,8 +1513,8 @@
         <input id="verify-cash-broker" type="hidden" />
         <div id="verify-cash-current-banner" class="status-banner is-info" style="margin-bottom:12px;"></div>
         <div class="form-group">
-          <label for="verify-cash-actual">請輸入券商／銀行實際餘額 (TWD) *</label>
-          <input id="verify-cash-actual" type="number" step="1" class="input-control num" placeholder="例如：512340" />
+          <label id="verify-cash-actual-label" for="verify-cash-actual">請輸入券商／銀行實際餘額 (TWD) *</label>
+          <input id="verify-cash-actual" type="number" step="any" class="input-control num" placeholder="例如：512340" />
           <p class="form-hint">此操作絕不會覆寫建帳時的「初始帳戶剩餘現金」，而是產生對帳調整紀錄（或轉為略過藍燈）。</p>
         </div>
         <div id="verify-cash-preview" class="status-banner hidden"></div>
@@ -1531,13 +1553,21 @@
           </div>
           <div class="form-grid-2">
             <div class="form-group">
-              <label for="dividend-cash-per-share">每股配息 (元)</label>
+              <label id="dividend-cash-per-share-label" for="dividend-cash-per-share">每股配息 (元)</label>
               <input id="dividend-cash-per-share" type="number" step="any" min="0" class="input-control num" placeholder="例如：2.5" />
             </div>
-            <div class="form-group">
+            <div id="dividend-tw-remit-wrap" class="form-group">
               <label for="dividend-remit-fee">匯費／補充保費</label>
               <input id="dividend-remit-fee" type="number" step="1" min="0" class="input-control num" value="10" />
             </div>
+            <div id="dividend-us-tax-wrap" class="form-group hidden">
+              <label for="dividend-us-tax-rate">美股股息預扣稅率 (%)</label>
+              <input id="dividend-us-tax-rate" type="number" step="0.1" min="0" max="100" class="input-control num" value="30" />
+            </div>
+          </div>
+          <div id="dividend-us-tax-pills" class="tax-rate-pills us-div-tax-pills hidden" style="margin-top:-2px;margin-bottom:10px;">
+            <button type="button" class="tax-rate-pill active" data-us-div-tax-rate="30">30% 一般美股</button>
+            <button type="button" class="tax-rate-pill" data-us-div-tax-rate="0">0% 免扣稅</button>
           </div>
           <div class="form-group" style="margin-bottom:0;">
             <label id="dividend-cash-net-label" for="dividend-cash-net">實領除權息金額 (NT$)</label>

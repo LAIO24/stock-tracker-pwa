@@ -3761,3 +3761,68 @@ textarea.input-control {
   font-size: 11px;
   color: var(--text-muted);
 }
+
+/* ==================== 美國券商 USD 原幣帳戶與雙幣顯示 ==================== */
+.badge-usd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: rgba(37, 99, 235, 0.22);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  vertical-align: middle;
+}
+
+:root[data-theme="daylight"] .badge-usd,
+:root[data-theme="cafe"] .badge-usd,
+:root[data-theme="matcha"] .badge-usd {
+  background: #dbeafe;
+  color: #1d4ed8;
+  border-color: #93c5fd;
+}
+
+.fx-rate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  white-space: nowrap;
+}
+
+:root[data-theme="daylight"] .fx-rate-pill,
+:root[data-theme="cafe"] .fx-rate-pill,
+:root[data-theme="matcha"] .fx-rate-pill {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.usd-sub-twd {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.us-div-tax-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.us-div-tax-pills .tax-rate-pill.active {
+  background: rgba(37, 99, 235, 0.22);
+  color: #60a5fa;
+  border-color: #3b82f6;
+}
