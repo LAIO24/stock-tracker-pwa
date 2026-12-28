@@ -6338,4 +6338,163 @@ textarea.input-control {
   }
 }
 
+/* ==================== 首頁：台股／美股帳戶資產淨值摘要卡 ==================== */
+.market-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+  margin-top: 12px;
+  margin-bottom: 12px;
+}
+
+.market-summary-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+}
+
+.market-summary-card:hover {
+  border-color: var(--border-strong);
+}
+
+.market-summary-card.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-bg), var(--shadow-card);
+}
+
+.market-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.market-summary-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.market-summary-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  flex-shrink: 0;
+}
+
+.market-summary-badge.is-usd {
+  background: rgba(52, 211, 153, 0.14);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.32);
+}
+
+.market-summary-nav-block {
+  min-width: 0;
+}
+
+.market-summary-nav-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.market-summary-nav-val {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.market-summary-fx-sub {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.market-summary-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.market-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.market-summary-row > span:first-child {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.market-summary-row > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  text-align: right;
+}
+
+@media (max-width: 420px) {
+  .market-summary-grid {
+    gap: 8px;
+  }
+
+  .market-summary-card {
+    padding: 10px 9px;
+    gap: 6px;
+  }
+
+  .market-summary-title {
+    font-size: 0.78rem;
+  }
+
+  .market-summary-nav-val {
+    font-size: 0.92rem;
+  }
+
+  .market-summary-fx-sub {
+    font-size: 0.68rem;
+  }
+
+  .market-summary-row {
+    font-size: 0.66rem;
+    gap: 3px;
+  }
+}
+
 

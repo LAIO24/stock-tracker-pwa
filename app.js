@@ -3921,6 +3921,21 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
   const usdPledgeLoanUsd = brokerSnaps
     .filter((b) => b.isInvestmentAccount && b.currency === 'USD')
     .reduce((s, b) => s + (b.nativePledgeLoanTotal || 0), 0);
+  const usdBankCashUsd = brokerSnaps
+    .filter((b) => b.isBankAccount && b.currency === 'USD')
+    .reduce((s, b) => s + (b.nativeSystemCash || 0), 0);
+  const usdLiabilityCashflowUsd = brokerSnaps
+    .filter((b) => b.isLiabilityAccount && b.currency === 'USD')
+    .reduce((s, b) => s + (b.nativeSystemCash || 0), 0);
+  const usdBrokerLoanUsd = brokerSnaps
+    .filter((b) => b.currency === 'USD')
+    .reduce((s, b) => s + (b.nativeLoanAmount || 0), 0);
+  const usPrincipalUsd = roundTo(
+    brokerSnaps
+      .filter((b) => b.currency === 'USD')
+      .reduce((s, b) => s + (b.nativeNetPrincipal || 0), 0),
+    2
+  );
   const bankCashTwd = brokerSnaps
     .filter((b) => b.isBankAccount)
     .reduce((s, b) => s + b.availableCashTwd, 0);
@@ -3936,10 +3951,15 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
   const usHoldingsEquityTwd = usHoldingsEquityUsd * usdTwd;
   const usNetUsd = roundTo(usHoldingsEquityUsd + usdInvestCashUsd - usdMarginDebtUsd - usdPledgeLoanUsd, 2);
   const usNetTwd = usNetUsd * usdTwd;
+  const usAccountCashUsd = roundTo(usdInvestCashUsd + usdBankCashUsd, 2);
+  const usAccountDebtUsd = roundTo(usdMarginDebtUsd + usdPledgeLoanUsd + usdBrokerLoanUsd, 2);
+  const usAccountNavUsd = roundTo(usNetUsd + usdBankCashUsd + usdLiabilityCashflowUsd - usdBrokerLoanUsd, 2);
+  const usAccountNavTwd = Math.round(usAccountNavUsd * usdTwd);
 
   // 證券與期權持倉總市值/權益（不含現金與借款）
-  const investEquityTwd =
-    twMarketValTwd + twShortDepositTwd + twShortPnlTwd + twDerivMarginTwd + twDerivPnlTwd + usHoldingsEquityTwd;
+  const twHoldingsEquityTwd =
+    twMarketValTwd + twShortDepositTwd + twShortPnlTwd + twDerivMarginTwd + twDerivPnlTwd;
+  const investEquityTwd = twHoldingsEquityTwd + usHoldingsEquityTwd;
 
   // 投資部位淨值 = 證券與期權持倉總市值 + 證券/期貨戶可用現金 - 融資總額 - 質押借款總額
   const investNavTwd =
@@ -3950,7 +3970,23 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     investNavTwd + bankCashTwd + liabilityCashflowTwd - totalBrokerLoan;
   const combinedNavTwd = totalNetWorthTwd;
 
+  const twInvestCashTwd = investAvailableCashTwd - (usdInvestCashUsd * usdTwd);
+  const twBankCashTwd = bankCashTwd - (usdBankCashUsd * usdTwd);
+  const twLiabilityCashflowTwd = liabilityCashflowTwd - (usdLiabilityCashflowUsd * usdTwd);
+  const twPledgeLoanTwd = totalPledgeLoanAll - (usdPledgeLoanUsd * usdTwd);
+  const twBrokerLoanTwd = totalBrokerLoan - (usdBrokerLoanUsd * usdTwd);
+  const twPrincipalTwd = brokerSnaps
+    .filter((b) => b.currency !== 'USD')
+    .reduce((s, b) => s + (b.principal || 0), 0);
+  const twAccountCashTwd = twInvestCashTwd + twBankCashTwd;
+  const twAccountDebtTwd = twMarginDebtTwd + twPledgeLoanTwd + twBrokerLoanTwd;
+
   const twNetTwd = investNavTwd - usNetTwd;
+  // 確保台股帳戶資產淨值 + 美股帳戶資產淨值(折合TWD) === 全資產淨值（含活存與一般貸款）
+  const twAccountNavTwd = totalNetWorthTwd - usAccountNavTwd;
+  const twUnrealizedPnlPct = twCostBaseTwd > 0
+    ? roundTo((twUnrealizedNetPnlTwd / twCostBaseTwd) * 100, 2)
+    : 0;
   const totalDebtAll = totalBrokerLoan + totalMarginDebtAll + totalPledgeLoanAll;
 
   const isSingleUsdBroker = brokerFilter !== 'ALL' && brokerSnaps.length === 1 && brokerSnaps[0].currency === 'USD';
@@ -4025,8 +4061,29 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     liabilityCashflowTwd,
     leverageDenominatorTwd,
     twNetTwd,
+    twHoldingsEquityTwd,
+    twInvestCashTwd,
+    twBankCashTwd,
+    twLiabilityCashflowTwd,
+    twBrokerLoanTwd,
+    twAccountCashTwd,
+    twAccountDebtTwd,
+    twPrincipalTwd,
+    twAccountNavTwd,
+    twUnrealizedNetPnlTwd,
+    twUnrealizedPnlPct,
     usNetUsd,
     usNetTwd,
+    usHoldingsEquityUsd,
+    usdBankCashUsd,
+    usdBrokerLoanUsd,
+    usAccountCashUsd,
+    usAccountDebtUsd,
+    usPrincipalUsd,
+    usAccountNavUsd,
+    usAccountNavTwd,
+    usUnrealizedPnlUsd: displayUnrealizedPnlUsd,
+    usUnrealizedPnlPct: displayUnrealizedPnlUsdPct,
     usCostAllUsd,
     displayNavTwd,
     displayUnrealizedPnlTwd,
@@ -5661,20 +5718,43 @@ function renderDashboardView() {
     `;
   } else if (state.dashboardMarket === 'US') {
     heroMainBlock = `
-      <div>
-        <div class="hero-label-row">
-          <span class="hero-label">${brokerPrefix}美股投資部位淨值 (USD / TWD)</span>
-          <button type="button" class="leverage-help-btn" data-formula-help="investNav" title="查看美股投資部位淨值計算公式" aria-label="投資部位淨值計算說明">?</button>
+      <div class="hero-nav-dual">
+        <div class="hero-nav-col">
+          <div class="hero-label-row">
+            <span class="hero-label">${brokerPrefix}美股帳戶資產淨值 (USD)</span>
+            <button type="button" class="leverage-help-btn" data-formula-help="investNav" title="查看美股投資部位淨值計算公式" aria-label="投資部位淨值計算說明">?</button>
+          </div>
+          <div class="hero-nav-primary num">${mMoney(formatCurrencyUsd(m.usAccountNavUsd, 2))}</div>
+          <div class="hero-nav-caption num">≈ ${mMoney(formatCurrencyTwd(m.usAccountNavTwd))}｜可用現金 ${mMoney(formatCurrencyUsd(m.usAccountCashUsd, 2))}${m.usAccountDebtUsd > 0 ? ` − 負債 ${mMoney(formatCurrencyUsd(m.usAccountDebtUsd, 2))}` : ''}</div>
         </div>
-        <div class="hero-value num">${mMoney(formatCurrencyUsd(m.usNetUsd, 2))} <span style="font-size:15px;font-weight:600;color:var(--text-secondary);">(${mMoney(formatCurrencyTwd(m.usNetTwd))})</span></div>
-        ${m.usdInvestCashUsd > 0 ? `<div class="hero-nav-caption num">含美元可用現金 ${mMoney(formatCurrencyUsd(m.usdInvestCashUsd, 2))}</div>` : ''}
+        <div class="hero-nav-col">
+          <div class="hero-label-row">
+            <span class="hero-label">${brokerPrefix}美股投資部位淨值</span>
+          </div>
+          <div class="hero-nav-secondary num">${mMoney(formatCurrencyUsd(m.usNetUsd, 2))}</div>
+          <div class="hero-nav-caption num">≈ ${mMoney(formatCurrencyTwd(m.usNetTwd))}</div>
+        </div>
       </div>
     `;
   } else {
     heroMainBlock = `
-      <div>
-        <div class="hero-label">${brokerPrefix}台股投資部位淨值 (TWD)</div>
-        <div class="hero-value num">${mMoney(formatCurrencyTwd(m.twNetTwd))}</div>
+      <div class="hero-nav-dual">
+        <div class="hero-nav-col">
+          <div class="hero-label-row">
+            <span class="hero-label">${brokerPrefix}台股帳戶資產淨值 (TWD)</span>
+            <button type="button" class="leverage-help-btn" data-formula-help="totalNav" title="查看全資產淨值計算公式" aria-label="全資產淨值計算說明">?</button>
+          </div>
+          <div class="hero-nav-primary num">${mMoney(formatCurrencyTwd(m.twAccountNavTwd))}</div>
+          <div class="hero-nav-caption num">${m.twBrokerLoanTwd > 0 ? `含銀行活存 ${mMoney(formatCompactTwd(m.twBankCashTwd))} − 貸款 ${mMoney(formatCompactTwd(m.twBrokerLoanTwd))}` : `含可用現金 ${mMoney(formatCompactTwd(m.twAccountCashTwd))}`}</div>
+        </div>
+        <div class="hero-nav-col">
+          <div class="hero-label-row">
+            <span class="hero-label">${brokerPrefix}台股投資部位淨值</span>
+            <button type="button" class="leverage-help-btn" data-formula-help="investNav" title="查看投資部位淨值計算公式" aria-label="投資部位淨值計算說明">?</button>
+          </div>
+          <div class="hero-nav-secondary num">${mMoney(formatCurrencyTwd(m.twNetTwd))}</div>
+          <div class="hero-nav-caption num">證券/期貨現金 ${mMoney(formatCompactTwd(m.twInvestCashTwd))}</div>
+        </div>
       </div>
     `;
   }
@@ -5735,11 +5815,57 @@ function renderDashboardView() {
       </div>
     </div>
 
+    <div class="market-summary-grid">
+      <button type="button" class="market-summary-card ${state.dashboardMarket === 'TW' ? 'is-active' : ''}" data-dash-market="TW">
+        <div class="market-summary-head">
+          <span class="market-summary-title">🇹🇼 台股帳戶</span>
+          <span class="market-summary-badge">TWD</span>
+        </div>
+        <div class="market-summary-nav-block">
+          <div class="market-summary-nav-label">資產淨值</div>
+          <div class="market-summary-nav-val num">${mMoney(formatCurrencyTwd(m.twAccountNavTwd))}</div>
+          <div class="market-summary-fx-sub num">${(m.twBankCashTwd !== 0 || m.twBrokerLoanTwd !== 0) ? `投資部位 ${mMoney(formatCompactTwd(m.twNetTwd))}` : `含現金 ${mMoney(formatCompactTwd(m.twAccountCashTwd))}`}</div>
+        </div>
+        <div class="market-summary-rows">
+          <div class="market-summary-row">
+            <span>市值 / 現金</span>
+            <span class="num">${mMoney(formatCompactTwd(m.twHoldingsEquityTwd))} / ${mMoney(formatCompactTwd(m.twAccountCashTwd))}</span>
+          </div>
+          <div class="market-summary-row">
+            <span>未實現損益</span>
+            <span class="num ${m.twUnrealizedNetPnlTwd > 0 ? 'text-up' : m.twUnrealizedNetPnlTwd < 0 ? 'text-down' : ''}">${mMoney(formatSignedCurrencyTwd(m.twUnrealizedNetPnlTwd))} (${formatSignedPct(m.twUnrealizedPnlPct)})</span>
+          </div>
+        </div>
+      </button>
+
+      <button type="button" class="market-summary-card ${state.dashboardMarket === 'US' ? 'is-active' : ''}" data-dash-market="US">
+        <div class="market-summary-head">
+          <span class="market-summary-title">🇺🇸 美股帳戶</span>
+          <span class="market-summary-badge is-usd">USD</span>
+        </div>
+        <div class="market-summary-nav-block">
+          <div class="market-summary-nav-label">資產淨值</div>
+          <div class="market-summary-nav-val num">${mMoney(formatCurrencyUsd(m.usAccountNavUsd, 2))}</div>
+          <div class="market-summary-fx-sub num">≈ ${mMoney(formatCurrencyTwd(m.usAccountNavTwd))}</div>
+        </div>
+        <div class="market-summary-rows">
+          <div class="market-summary-row">
+            <span>市值 / 現金</span>
+            <span class="num">${mMoney(formatCurrencyUsd(m.usHoldingsEquityUsd, 2))} / ${mMoney(formatCurrencyUsd(m.usAccountCashUsd, 2))}</span>
+          </div>
+          <div class="market-summary-row">
+            <span>未實現損益</span>
+            <span class="num ${m.usUnrealizedPnlUsd > 0 ? 'text-up' : m.usUnrealizedPnlUsd < 0 ? 'text-down' : ''}">${mMoney(formatSignedCurrencyUsd(m.usUnrealizedPnlUsd, 2))} (${formatSignedPct(m.usUnrealizedPnlPct)})</span>
+          </div>
+        </div>
+      </button>
+    </div>
+
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">台／美部位分開結算</div>
-        <div class="kpi-val num" style="font-size:14.5px;">台 ${mMoney(formatCompactTwd(m.twNetTwd))}</div>
-        <div class="kpi-sub num">美 ${mMoney(formatCurrencyUsd(m.usNetUsd, 2))} (${mMoney(formatCompactTwd(m.usNetTwd))})</div>
+        <div class="kpi-label">台／美資產淨值結算</div>
+        <div class="kpi-val num" style="font-size:14.5px;">台 ${mMoney(formatCompactTwd(m.twAccountNavTwd))}</div>
+        <div class="kpi-sub num">美 ${mMoney(formatCurrencyUsd(m.usAccountNavUsd, 2))} (${mMoney(formatCompactTwd(m.usAccountNavTwd))})</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">總持倉曝險市值</div>
