@@ -1195,7 +1195,7 @@ function backfillBenchmarkHistory(prefetchedResponses) {
   }
 
   const logs = [];
-  const responseMap = prefetchedResponses || {};
+  let responseMap = prefetchedResponses || {};
 
   // 若未傳入預先抓好的回應，立即透過 UrlFetchApp.fetchAll 並行抓取所有基準
   if (!prefetchedResponses) {
@@ -1214,7 +1214,7 @@ function backfillBenchmarkHistory(prefetchedResponses) {
         validateHttpsCertificates: false,
         headers: BROWSER_FETCH_HEADERS,
       });
-      reqMeta.push(url);
+      reqMeta.push(stripYahooCacheBuster_(url));
     });
 
     if (reqList.length > 0) {
@@ -1223,6 +1223,13 @@ function backfillBenchmarkHistory(prefetchedResponses) {
         responseMap[url] = resList[idx];
       });
     }
+  } else {
+    // 正規化傳入的 prefetchedResponses key，避免 &_t= 時間戳造成查表失誤
+    const normalizedMap = {};
+    Object.keys(prefetchedResponses).forEach((k) => {
+      normalizedMap[stripYahooCacheBuster_(k)] = prefetchedResponses[k];
+    });
+    responseMap = normalizedMap;
   }
 
   const outMatrix = [];
@@ -1238,8 +1245,8 @@ function backfillBenchmarkHistory(prefetchedResponses) {
       return;
     }
 
-    const url = buildYahooChartUrl_(symbol, '2y', '1d');
-    const res = responseMap[url];
+    const urlKey = stripYahooCacheBuster_(buildYahooChartUrl_(symbol, '2y', '1d'));
+    const res = responseMap[urlKey];
     const stats = parseYahooChartResponse_(res, symbol, market, logs);
     const merged = Object.assign({}, row);
 
@@ -1278,7 +1285,105 @@ function backfillBenchmarkHistory(prefetchedResponses) {
 }
 
 function buildYahooChartUrl_(symbol, range, interval) {
-  return `${API_ENDPOINTS.YAHOO_CHART_BASE}${encodeURIComponent(symbol)}?range=${range || '2y'}&interval=${interval || '1d'}`;
+  return `${API_ENDPOINTS.YAHOO_CHART_BASE}${encodeURIComponent(symbol)}?range=${range || '2y'}&interval=${interval || '1d'}&_t=${Date.now()}`;
+}
+
+function stripYahooCacheBuster_(url) {
+  return String(url || '').replace(/([?&])_t=\d+(&?)/, (m, sep, tail) => (tail ? sep : ''));
+}
+
+function isAfterTaipeiMarketClose_(nowDate) {
+  const d = nowDate instanceof Date ? nowDate : new Date();
+  const hhmm = Utilities.formatDate(d, TIMEZONE, 'HHmm');
+  const val = parseInt(hhmm, 10);
+  return Number.isFinite(val) && val >= 1335;
+}
+
+/**
+ * 比較台股官方收盤價（TWSE/TPEx）與 Yahoo Finance 報價，回傳較新且有效的一筆：
+ * - 收盤後（>= 13:35）：官方若有今日有效收盤價優先採用官方；否則取交易日較新者
+ * - 盤中（< 13:35）：取交易日 >= 官方的 Yahoo 即時報價，否則用官方
+ */
+function pickFreshestTwQuote_(officialQuote, yahooQuote, todayStr, afterClose) {
+  const hasOff = officialQuote && isValidPositiveNumber_(officialQuote.price);
+  const hasYah = yahooQuote && isValidPositiveNumber_(yahooQuote.price);
+  if (!hasOff && !hasYah) return null;
+  if (hasOff && !hasYah) return officialQuote;
+  if (!hasOff && hasYah) return yahooQuote;
+
+  const offDate = String(officialQuote.tradeDate || '').trim();
+  const yahDate = String(yahooQuote.tradeDate || '').trim();
+
+  if (afterClose) {
+    if (todayStr && offDate === todayStr) return officialQuote;
+    if (yahDate && (!offDate || yahDate > offDate)) return yahooQuote;
+    return officialQuote;
+  }
+
+  if (yahDate && (!offDate || yahDate >= offDate)) return yahooQuote;
+  return officialQuote;
+}
+
+/**
+ * 安全抓取 TWSE OpenAPI / RWD 與 TPEx OpenAPI 當日收盤價（獨立 try/catch，失敗不阻斷主流程）
+ * 若多個來源皆有回傳，同一代號保留 tradeDate 較新者
+ */
+function fetchOfficialTwCloseMapSafe_(logs) {
+  const quoteMap = {};
+  const dates = [];
+  const mergeIfNewer = (tempMap) => {
+    Object.keys(tempMap).forEach((code) => {
+      const next = tempMap[code];
+      if (!next || !isValidPositiveNumber_(next.price)) return;
+      const prev = quoteMap[code];
+      if (!prev || !isValidPositiveNumber_(prev.price)) {
+        quoteMap[code] = next;
+        return;
+      }
+      const nextD = String(next.tradeDate || '').trim();
+      const prevD = String(prev.tradeDate || '').trim();
+      if (nextD && (!prevD || nextD >= prevD)) {
+        quoteMap[code] = next;
+      }
+    });
+  };
+
+  try {
+    const openMap = {};
+    const twseOpenJson = fetchJsonWithRetry(`${API_ENDPOINTS.TWSE_STOCK_ALL}?_t=${Date.now()}`);
+    const openRes = parseTwseOpenApiQuotesJson_(twseOpenJson, openMap);
+    if (openRes.tradeDate) dates.push(openRes.tradeDate);
+    mergeIfNewer(openMap);
+  } catch (err) {
+    if (logs) logs.push(`[WARN] TWSE OpenAPI 收盤價查詢失敗: ${err.message}`);
+  }
+
+  try {
+    const rwdMap = {};
+    const twseRwdJson = fetchJsonWithRetry(`${API_ENDPOINTS.TWSE_RWD_STOCK_ALL}&_t=${Date.now()}`);
+    const rwdRes = parseTwseRwdQuotesJson_(twseRwdJson, rwdMap);
+    if (rwdRes.tradeDate) dates.push(rwdRes.tradeDate);
+    mergeIfNewer(rwdMap);
+  } catch (err) {
+    if (logs) logs.push(`[WARN] TWSE RWD 收盤價查詢失敗: ${err.message}`);
+  }
+
+  try {
+    const tpexMap = {};
+    const tpexJson = fetchJsonWithRetry(`${API_ENDPOINTS.TPEX_STOCK_ALL}?_t=${Date.now()}`);
+    const tpexRes = parseTpexOpenApiQuotesJson_(tpexJson, tpexMap);
+    if (tpexRes.tradeDate) dates.push(tpexRes.tradeDate);
+    mergeIfNewer(tpexMap);
+  } catch (err) {
+    if (logs) logs.push(`[WARN] TPEx OpenAPI 收盤價查詢失敗: ${err.message}`);
+  }
+
+  const validDates = dates.filter(Boolean).sort();
+  return {
+    quoteMap,
+    quoteDate: validDates.length > 0 ? validDates[validDates.length - 1] : '',
+    totalCount: Object.keys(quoteMap).length,
+  };
 }
 
 /**
@@ -1533,6 +1638,10 @@ function syncPortfolioFast_(options) {
       headers: BROWSER_FETCH_HEADERS,
     };
 
+    // 0. 並行/安全取得 TWSE & TPEx 官方收盤價作為雙保險（獨立 try/catch，失敗不阻斷）
+    const officialTw = fetchOfficialTwCloseMapSafe_(logs);
+    const afterClose = isAfterTaipeiMarketClose_();
+
     const requests = [];
     const fxUrl = buildYahooChartUrl_('TWD=X', '5d', '1d');
     const fxFallbackUrl = buildYahooChartUrl_('USDTWD=X', '5d', '1d');
@@ -1664,7 +1773,9 @@ function syncPortfolioFast_(options) {
         }
 
         const key = `${isUS ? 'US' : 'TW'}:${sym}`;
-        const q = quoteByKey[key];
+        const yahooQ = quoteByKey[key] || null;
+        const offQ = !isUS ? lookupTwQuote_(officialTw.quoteMap, sym) : null;
+        const q = !isUS ? pickFreshestTwQuote_(offQ, yahooQ, todayStr, afterClose) : yahooQ;
         if (q && isValidPositiveNumber_(q.price)) {
           values[i][idxPrice] = q.price;
           if (idxChg !== undefined) values[i][idxChg] = q.changePct;
@@ -1790,13 +1901,17 @@ function fetchYahooBenchmarkStats_(symbol, market, logs) {
  * 4. 重新計算投資部位淨值、全資產淨值、槓桿倍數與報酬率，更新 3_每日淨值紀錄
  * 5. 記錄「報價基準日」與「最後同步時間」，清除 ScriptCache
  */
-function updateDailyPricesAndNAV() {
-  return runSyncPricesAndNAV_({ skipLock: false });
+function updateDailyPricesAndNAV(options) {
+  const opts = options || {};
+  return runSyncPricesAndNAV_(Object.assign({ skipLock: false }, opts));
 }
 
 function runSyncPricesAndNAV_(options) {
   const opts = options || {};
   const skipLock = Boolean(opts.skipLock);
+  const skipMA = Boolean(opts.skipMA);
+  const skipSectors = Boolean(opts.skipSectors);
+  const forceRun = Boolean(opts.force);
   const lock = skipLock ? null : LockService.getScriptLock();
   if (lock && !lock.tryLock(30000)) {
     throw new Error('系統正在執行更新中，請稍後再試。');
@@ -1816,12 +1931,39 @@ function runSyncPricesAndNAV_(options) {
     const cashflowsSheet = ss.getSheetByName(SHEET_NAMES.CASHFLOWS);
     const pledgesSheet = ss.getSheetByName(SHEET_NAMES.PLEDGES);
 
-    if (!holdingsSheet || !fundsSheet || !navSheet || !sectorsSheet || !benchSheet) {
+    if (!holdingsSheet || !fundsSheet || !navSheet || !benchSheet || (!skipSectors && !sectorsSheet)) {
       throw new Error('缺少必要工作表，請先執行 setupSheets() 完成建表與升級。');
     }
 
-    // 步驟 1：抓取 TWSE + TPEx 全市場收盤報價（嚴禁靜默吞錯；總筆數 < 1000 直接拋錯，絕不覆蓋舊價或更新時間戳）
-    const twMarket = fetchAllTaiwanMarketQuotes_(logs);
+    // 步驟 1：抓取台股官方收盤價（快速模式使用獨立 try/catch 安全版；全量模式嚴格驗證 >1000 筆）
+    let twMarket = { quoteMap: {}, quoteDate: '', totalCount: 0, twseCount: 0, tpexCount: 0 };
+    if (skipSectors) {
+      twMarket = fetchOfficialTwCloseMapSafe_(logs);
+      if (twMarket.totalCount === 0) {
+        logs.push('[WARN] 官方 TWSE/TPEx 收盤價暫無資料，本次台股將改用 Yahoo Finance 報價補抓');
+      }
+    } else {
+      twMarket = fetchAllTaiwanMarketQuotes_(logs);
+      // 額外合併 TWSE OpenAPI，若 OpenAPI 日期較 RWD 新則優先採用
+      try {
+        const openExtraMap = {};
+        const openExtraJson = fetchJsonWithRetry(`${API_ENDPOINTS.TWSE_STOCK_ALL}?_t=${Date.now()}`);
+        const openExtraRes = parseTwseOpenApiQuotesJson_(openExtraJson, openExtraMap);
+        Object.keys(openExtraMap).forEach((code) => {
+          const next = openExtraMap[code];
+          const prev = twMarket.quoteMap[code];
+          if (!prev || (next.tradeDate && (!prev.tradeDate || next.tradeDate >= prev.tradeDate))) {
+            twMarket.quoteMap[code] = next;
+          }
+        });
+        if (openExtraRes.tradeDate && (!twMarket.quoteDate || openExtraRes.tradeDate > twMarket.quoteDate)) {
+          twMarket.quoteDate = openExtraRes.tradeDate;
+        }
+        twMarket.totalCount = Object.keys(twMarket.quoteMap).length;
+      } catch (openErr) {
+        logs.push(`[WARN] 合併 TWSE OpenAPI 略過: ${openErr.message}`);
+      }
+    }
     const twQuoteMap = twMarket.quoteMap;
     const detectedQuoteDate = twMarket.quoteDate;
 
@@ -1861,11 +2003,16 @@ function runSyncPricesAndNAV_(options) {
       prefetchedBenchMap[u] = responses[2 + idx];
     });
 
-    // 步驟 3：批次更新 5_類股與成分股（只更新台股與近21日紀錄）
-    const sectorsStat = updateSectorsTableBatch_(sectorsSheet, todayStr, detectedQuoteDate, twQuoteMap, logs);
+    // 步驟 3：批次更新 5_類股與成分股（快速更新模式 skipSectors=true 時略過，縮短至數秒內）
+    const sectorsStat = (!skipSectors && sectorsSheet)
+      ? updateSectorsTableBatch_(sectorsSheet, todayStr, detectedQuoteDate, twQuoteMap, logs)
+      : { skipped: true, totalRows: 0, twUpdated: 0, fallbackKept: 0 };
 
-    // 步驟 4：批次更新 1_持股明細（含現價與漲跌幅%，缺漏自動以 Yahoo .TW/.TWO 補抓）
-    const holdingsStat = updateHoldingsTableBatch_(holdingsSheet, startedAt, twQuoteMap, logs);
+    // 步驟 4：批次更新 1_持股明細（官方 TWSE/TPEx ＋ Yahoo 雙保險取最新日期寫回）
+    const holdingsStat = updateHoldingsTableBatch_(holdingsSheet, startedAt, twQuoteMap, logs, {
+      todayStr,
+      afterClose: isAfterTaipeiMarketClose_(),
+    });
 
     // 步驟 5：更新 7_比較基準設定（直接消費並行抓回的 Yahoo Finance 回應）
     const benchResult = backfillBenchmarkHistory(prefetchedBenchMap);
@@ -1891,25 +2038,32 @@ function runSyncPricesAndNAV_(options) {
       usdTwd,
     });
 
-    // 步驟 8：寫入或覆蓋 3_每日淨值紀錄 當日列
+    // 步驟 8：寫入或覆蓋 3_每日淨值紀錄 當日列（若今日已存在一律覆寫最新淨值與時間）
     const writeMode = upsertDailyNavRow_(navSheet, navRecordObj);
 
     const props = PropertiesService.getScriptProperties();
     const prevQuoteDate = props.getProperty(PROP_KEYS.LAST_QUOTE_DATE) || '';
-    const quoteDate = detectedQuoteDate || prevQuoteDate || '';
+    const allDates = [detectedQuoteDate].concat(holdingsStat.tradeDates || []).filter(Boolean).sort();
+    const quoteDate = allDates.length > 0 ? allDates[allDates.length - 1] : (prevQuoteDate || '');
     const lastSyncAt = getNowDateTimeString_();
+    const updatedCount = (holdingsStat.twUpdated || 0) + (holdingsStat.usUpdated || 0);
 
     const summary = {
       ok: true,
+      mode: skipSectors ? 'daily_fast' : 'full',
+      force: forceRun,
       date: todayStr,
       quoteDate,
       lastSyncAt,
       timestamp: lastSyncAt,
       writeMode,
       usdTwd,
+      updatedCount,
+      totalHoldings: holdingsStat.totalTargetHoldings || holdingsStat.totalRows || 0,
+      failedSymbols: holdingsStat.failedSymbols || [],
       twQuoteCount: twMarket.totalCount,
-      twseCount: twMarket.twseCount,
-      tpexCount: twMarket.tpexCount,
+      twseCount: twMarket.twseCount || 0,
+      tpexCount: twMarket.tpexCount || 0,
       holdings: holdingsStat,
       sectors: sectorsStat,
       benchmarksUpdated: benchResult.updatedCount || 0,
@@ -1917,19 +2071,23 @@ function runSyncPricesAndNAV_(options) {
       logs,
     };
 
-    // 步驟 9：同步更新 9_均線技術快取（2 年日 K 未還原收盤價均線，安全限時避免逾時）
+    // 步驟 9：同步更新 9_均線技術快取（手動更新 skipMA=true 時略過，避免逾時）
     let maSummary = null;
-    try {
-      maSummary = updateAllMovingAverages({ skipLock: true, maxRuntimeMs: 180000 });
-      if (maSummary && maSummary.updatedCount) {
-        logs.push(`[OK] 均線技術快取更新完成：${maSummary.updatedCount}/${maSummary.totalTargets}${maSummary.partial ? '（分批保留進度）' : ''}`);
+    if (!skipMA) {
+      try {
+        maSummary = updateAllMovingAverages({ skipLock: true, maxRuntimeMs: 180000 });
+        if (maSummary && maSummary.updatedCount) {
+          logs.push(`[OK] 均線技術快取更新完成：${maSummary.updatedCount}/${maSummary.totalTargets}${maSummary.partial ? '（分批保留進度）' : ''}`);
+        }
+      } catch (maErr) {
+        logs.push(`[WARN] 均線快取更新失敗（不影響淨值寫入）: ${maErr.message}`);
       }
-    } catch (maErr) {
-      logs.push(`[WARN] 均線快取更新失敗（不影響淨值寫入）: ${maErr.message}`);
+    } else {
+      logs.push('[INFO] 已依 skipMA=true 略過 2 年均線重算');
     }
     summary.maCache = maSummary
       ? { updatedCount: maSummary.updatedCount, totalTargets: maSummary.totalTargets, partial: Boolean(maSummary.partial) }
-      : null;
+      : { skipped: Boolean(skipMA) };
 
     props.setProperties({
       [PROP_KEYS.LAST_QUOTE_DATE]: quoteDate,
@@ -2156,10 +2314,14 @@ function fetchYahooTwFallbackQuote_(code, logs) {
  * - 若 twQuoteMap 缺漏某台股持股，自動用 Yahoo Finance (.TW/.TWO) 補抓最新收盤價
  * - 只有成功取得新價格時才刷新該列「更新時間」
  */
-function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
+function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs, options) {
+  const opts = options || {};
+  const todayStr = opts.todayStr || getTodayString_();
+  const afterClose = opts.afterClose !== undefined ? Boolean(opts.afterClose) : isAfterTaipeiMarketClose_();
+
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) {
-    return { totalRows: 0, twUpdated: 0, usUpdated: 0, yahooFallbackUpdated: 0, fallbackKept: 0 };
+    return { totalRows: 0, totalTargetHoldings: 0, twUpdated: 0, usUpdated: 0, yahooFallbackUpdated: 0, fallbackKept: 0, failedSymbols: [], tradeDates: [] };
   }
 
   const headers = getSheetHeaders_(sheet);
@@ -2177,14 +2339,15 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
   const idxUpdated = colMap['更新時間'];
 
   if (idxMarket === undefined || idxSymbol === undefined || idxPrice === undefined) {
-    return { totalRows: numRows, twUpdated: 0, usUpdated: 0, yahooFallbackUpdated: 0, fallbackKept: 0 };
+    return { totalRows: numRows, totalTargetHoldings: 0, twUpdated: 0, usUpdated: 0, yahooFallbackUpdated: 0, fallbackKept: 0, failedSymbols: [], tradeDates: [] };
   }
 
   const usChecks = [];
-  const yahooCache = {};
-  let twUpdated = 0;
-  let yahooFallbackUpdated = 0;
-  let fallbackKept = 0;
+  const twChecks = [];
+  const failedSet = {};
+  const failedSymbols = [];
+  const tradeDates = [];
+  let totalTargetHoldings = 0;
 
   for (let i = 0; i < numRows; i++) {
     const row = values[i];
@@ -2198,6 +2361,7 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
     const tradeType = idxTradeType !== undefined ? String(row[idxTradeType] || '現股').trim() : '現股';
 
     if (isUSMarket_(rawMarket) || isUsTickerLike_(rawSymbol)) {
+      totalTargetHoldings++;
       const sym = normalizeSymbol_(rawSymbol, 'US');
       const yahooSym = toYahooUsSymbol_(sym);
       usChecks.push({ idx: i, sym, yahooSym, oldPrice, oldChg, origPriceCell: rowF[idxPrice] || row[idxPrice] });
@@ -2206,31 +2370,86 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
       if (sym && sym !== rawSymbol) {
         values[i][idxSymbol] = sym;
       }
-
-      let quote = lookupTwQuote_(twQuoteMap, sym);
-      let usedYahooFallback = false;
-
-      if ((!quote || !isValidPositiveNumber_(quote.price)) && tradeType !== '期貨' && tradeType !== '選擇權') {
-        if (yahooCache[sym] === undefined) {
-          yahooCache[sym] = fetchYahooTwFallbackQuote_(sym, logs);
-        }
-        if (yahooCache[sym] && isValidPositiveNumber_(yahooCache[sym].price)) {
-          quote = yahooCache[sym];
-          usedYahooFallback = true;
-        }
+      if (tradeType !== '期貨' && tradeType !== '選擇權') {
+        totalTargetHoldings++;
       }
+      twChecks.push({ idx: i, sym, tradeType, oldPrice, oldChg });
+    }
+  }
 
-      if (quote && isValidPositiveNumber_(quote.price)) {
-        values[i][idxPrice] = quote.price;
-        if (idxChg !== undefined) values[i][idxChg] = quote.changePct;
-        if (idxUpdated !== undefined) values[i][idxUpdated] = timeValue;
-        twUpdated++;
-        if (usedYahooFallback) yahooFallbackUpdated++;
+  // 並行向 Yahoo 抓取「需要對照或補抓」的台股（收盤後官方已有今日有效價者直接優先採用，其餘一律與 Yahoo 比對最新日期）
+  const yahooTwMap = {};
+  const yahooTwNeed = [];
+  const seenTwNeed = {};
+  twChecks.forEach((item) => {
+    if (item.tradeType === '期貨' || item.tradeType === '選擇權') return;
+    const offQ = lookupTwQuote_(twQuoteMap, item.sym);
+    const hasTodayOfficial = afterClose && offQ && isValidPositiveNumber_(offQ.price) && String(offQ.tradeDate || '') === todayStr;
+    if (!hasTodayOfficial && !seenTwNeed[item.sym]) {
+      seenTwNeed[item.sym] = true;
+      yahooTwNeed.push(item.sym);
+    }
+  });
+
+  if (yahooTwNeed.length > 0) {
+    const yahooOpts = {
+      muteHttpExceptions: true,
+      validateHttpsCertificates: false,
+      headers: BROWSER_FETCH_HEADERS,
+    };
+    const twReqs = yahooTwNeed.map((s) => Object.assign({ url: buildYahooChartUrl_(`${s}.TW`, '5d', '1d') }, yahooOpts));
+    const twResps = fetchAllParallelSafe_(twReqs, logs);
+    const otcNeed = [];
+    yahooTwNeed.forEach((s, idx) => {
+      const parsed = parseYahooFastQuoteResponse_(twResps[idx]);
+      if (parsed && isValidPositiveNumber_(parsed.price)) {
+        yahooTwMap[s] = parsed;
       } else {
-        if (rowF[idxPrice]) values[i][idxPrice] = rowF[idxPrice];
-        if (idxChg !== undefined && rowF[idxChg]) values[i][idxChg] = rowF[idxChg];
-        // 未取得新價格時，不覆蓋原「更新時間」
+        otcNeed.push(s);
+      }
+    });
+    if (otcNeed.length > 0) {
+      const otcReqs = otcNeed.map((s) => Object.assign({ url: buildYahooChartUrl_(`${s}.TWO`, '5d', '1d') }, yahooOpts));
+      const otcResps = fetchAllParallelSafe_(otcReqs, logs);
+      otcNeed.forEach((s, idx) => {
+        const parsed = parseYahooFastQuoteResponse_(otcResps[idx]);
+        if (parsed && isValidPositiveNumber_(parsed.price)) {
+          yahooTwMap[s] = parsed;
+        }
+      });
+    }
+  }
+
+  let twUpdated = 0;
+  let yahooFallbackUpdated = 0;
+  let fallbackKept = 0;
+
+  for (let t = 0; t < twChecks.length; t++) {
+    const item = twChecks[t];
+    const i = item.idx;
+    const rowF = formulas[i];
+    const offQ = lookupTwQuote_(twQuoteMap, item.sym);
+    const yahQ = yahooTwMap[item.sym] || null;
+    const chosen = (item.tradeType !== '期貨' && item.tradeType !== '選擇權')
+      ? pickFreshestTwQuote_(offQ, yahQ, todayStr, afterClose)
+      : offQ;
+
+    if (chosen && isValidPositiveNumber_(chosen.price)) {
+      values[i][idxPrice] = chosen.price;
+      if (idxChg !== undefined) values[i][idxChg] = chosen.changePct;
+      if (idxUpdated !== undefined) values[i][idxUpdated] = timeValue;
+      if (chosen.tradeDate) tradeDates.push(chosen.tradeDate);
+      twUpdated++;
+      if (chosen === yahQ) yahooFallbackUpdated++;
+    } else {
+      if (rowF[idxPrice]) values[i][idxPrice] = rowF[idxPrice];
+      if (idxChg !== undefined && rowF[idxChg]) values[i][idxChg] = rowF[idxChg];
+      if (item.tradeType !== '期貨' && item.tradeType !== '選擇權') {
         fallbackKept++;
+        if (item.sym && !failedSet[item.sym]) {
+          failedSet[item.sym] = true;
+          failedSymbols.push(item.sym);
+        }
       }
     }
   }
@@ -2278,6 +2497,7 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
         values[item.idx][idxPrice] = q.price;
         if (idxChg !== undefined) values[item.idx][idxChg] = q.changePct;
         if (idxUpdated !== undefined) values[item.idx][idxUpdated] = timeValue;
+        if (q.tradeDate) tradeDates.push(q.tradeDate);
         needSecondWrite = true;
         usUpdated++;
       } else {
@@ -2288,6 +2508,10 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
           values[item.idx][idxChg] = item.oldChg;
         }
         fallbackKept++;
+        if (item.sym && !failedSet[item.sym]) {
+          failedSet[item.sym] = true;
+          failedSymbols.push(item.sym);
+        }
         logs.push(`[WARN] 1_持股明細 美股 [${item.sym}] (${item.yahooSym}) Yahoo 報價取得失敗，保留舊價與原更新時間`);
       }
     }
@@ -2297,7 +2521,7 @@ function updateHoldingsTableBatch_(sheet, timeValue, twQuoteMap, logs) {
     }
   }
 
-  return { totalRows: numRows, twUpdated, usUpdated, yahooFallbackUpdated, fallbackKept };
+  return { totalRows: numRows, totalTargetHoldings, twUpdated, usUpdated, yahooFallbackUpdated, fallbackKept, failedSymbols, tradeDates };
 }
 
 /**
@@ -3481,6 +3705,30 @@ function doPost(e) {
     let result;
     let shouldAutoResetSkip = false;
     let skipResetBrokers = null;
+
+    if (opLower === 'rundailyupdate') {
+      const summary = updateDailyPricesAndNAV({
+        skipLock: true,
+        skipMA: body.skipMA !== false,
+        skipSectors: body.skipSectors !== false,
+        force: true,
+      });
+      const freshData = getDashboardData_({ bypassCache: true });
+      return createJsonOutput_({
+        ok: summary.ok,
+        operation,
+        action: 'runDailyUpdate',
+        timestamp: getNowDateTimeString_(),
+        quoteDate: summary.quoteDate || (freshData && freshData.meta && freshData.meta.quoteDate) || '',
+        lastSyncAt: summary.lastSyncAt || (freshData && freshData.meta && freshData.meta.lastSyncAt) || '',
+        updatedCount: summary.updatedCount,
+        totalHoldings: summary.totalHoldings,
+        failedSymbols: summary.failedSymbols || [],
+        summary,
+        data: freshData,
+        error: summary.error,
+      });
+    }
 
     if (opLower === 'syncportfoliofast' || opLower === 'syncnow' || opLower === 'refreshprices') {
       const summary = syncPortfolioFast_({ skipLock: true });

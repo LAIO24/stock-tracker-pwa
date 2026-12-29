@@ -6497,4 +6497,13 @@ textarea.input-control {
   }
 }
 
+.kpi-exposure-val {
+  font-size: clamp(0.95rem, 3.8vw, 1.32rem);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.02em;
+}
+
 

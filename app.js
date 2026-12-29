@@ -2449,7 +2449,32 @@ async function loadSectorsSWR(forceNetwork = true) {
   }
 }
 
-async function handleManualRefreshPrices() {
+async function handleReloadFromSheet() {
+  if (state.isReloadingSheet) return;
+  const btn = document.getElementById('btn-refresh');
+  state.isReloadingSheet = true;
+  if (btn) btn.classList.add('is-spinning');
+  try {
+    if (isDemoMode()) {
+      const db = getDemoDB();
+      state.dashboard = normalizeDashboardData(db.dashboard);
+      state.lastUpdatedText = `已重整 ${formatShortTime(new Date().toISOString())}`;
+      renderAllDashboardBoundViews();
+      updateHeaderMeta();
+      showToast('✅ 已從展示資料庫重新載入', 'ok');
+    } else {
+      await loadDashboardSWR(true);
+      showToast('✅ 已從試算表重新載入', 'ok');
+    }
+  } catch (err) {
+    showToast(`重新載入失敗：${err && err.message ? err.message : err}`, 'err');
+  } finally {
+    state.isReloadingSheet = false;
+    if (btn) btn.classList.remove('is-spinning');
+  }
+}
+
+async function handleRunDailyUpdate() {
   if (state.isRefreshing) return;
   const btn = document.getElementById('btn-refresh');
   const inlineBtn = document.getElementById('btn-sync-now-inline');
@@ -2457,7 +2482,7 @@ async function handleManualRefreshPrices() {
   if (btn) btn.classList.add('is-spinning');
   if (inlineBtn) {
     inlineBtn.disabled = true;
-    inlineBtn.textContent = '同步中...';
+    inlineBtn.textContent = '更新股價中...';
   }
 
   try {
@@ -2475,27 +2500,30 @@ async function handleManualRefreshPrices() {
         updatedCount++;
       });
       db.dashboard.meta = db.dashboard.meta || {};
-      // 展示模式保留真實歷史基準日，不以系統當下日期覆蓋
       const existingQuoteDate = db.dashboard.meta.quoteDate || (db.dashboard.meta.lastUpdateSummary && db.dashboard.meta.lastUpdateSummary.quoteDate) || '2026-12-09';
       db.dashboard.meta.quoteDate = existingQuoteDate;
       db.dashboard.meta.lastSyncAt = nowStr;
       db.dashboard.meta.lastUpdateSummary = { date: existingQuoteDate, quoteDate: existingQuoteDate, lastSyncAt: nowStr, timestamp: nowStr };
       saveDemoDB(db);
-      state.dashboard = db.dashboard;
-      state.lastUpdatedText = `已模擬同步 ${formatShortTime(new Date().toISOString())}`;
+      state.dashboard = normalizeDashboardData(db.dashboard);
+      state.lastUpdatedText = `已模擬更新 ${formatShortTime(new Date().toISOString())}`;
       renderAllDashboardBoundViews();
       updateHeaderMeta();
-      showToast(`✅ 已更新 ${updatedCount} 檔持股最新報價（展示模擬）`, 'ok');
+      showToast(`✅ 已更新 ${updatedCount} 檔最新股價與今日淨值（展示模擬）`, 'ok');
     } else {
-      showToast('正在極速同步個人持股、基準與匯率...', 'warn');
+      showToast('正在抓取最新股價、匯率與更新今日淨值...', 'warn');
       let res;
       try {
-        res = await apiGet('syncPortfolioFast', { timeoutMs: 25000, retries: 1, retryDelayMs: 800 });
-      } catch (fastErr) {
-        if (String(fastErr.message || '').includes('不支援')) {
-          res = await apiGet('syncNow', { timeoutMs: 55000, retries: 0 });
+        res = await apiPost(
+          { action: 'runDailyUpdate', operation: 'runDailyUpdate', skipMA: true, skipSectors: true, force: true },
+          { timeoutMs: 60000 }
+        );
+      } catch (postErr) {
+        const errMsg = String((postErr && postErr.message) || '');
+        if (/不支援|禁止寫入|unknown/i.test(errMsg)) {
+          res = await apiGet('syncPortfolioFast', { timeoutMs: 30000, retries: 1, retryDelayMs: 800 });
         } else {
-          throw fastErr;
+          throw postErr;
         }
       }
 
@@ -2510,23 +2538,29 @@ async function handleManualRefreshPrices() {
       const failedSymbols = Array.isArray(res.failedSymbols)
         ? res.failedSymbols
         : (Array.isArray(summary.failedSymbols) ? summary.failedSymbols : []);
+      const qDate = res.quoteDate || summary.quoteDate || '';
+      const dateHint = qDate ? `（基準日 ${normalizeDateStr(qDate).replace(/-/g, '/')}）` : '';
 
       if (failedSymbols.length > 0) {
-        showToast(`✅ 已更新 ${updatedCount} 檔持股最新報價（未更新：${failedSymbols.join(', ')}）`, 'warn');
+        showToast(`✅ 已更新 ${updatedCount} 檔最新股價與今日淨值${dateHint}（未更新：${failedSymbols.join(', ')}）`, 'warn');
       } else {
-        showToast(`✅ 已更新 ${updatedCount} 檔持股最新報價`, 'ok');
+        showToast(`✅ 已更新 ${updatedCount} 檔最新股價與今日淨值${dateHint}`, 'ok');
       }
     }
   } catch (err) {
-    showToast(`同步失敗：${err.message}`, 'err');
+    showToast(`更新股價失敗：${err && err.message ? err.message : err}`, 'err');
   } finally {
     state.isRefreshing = false;
     if (btn) btn.classList.remove('is-spinning');
     if (inlineBtn) {
       inlineBtn.disabled = false;
-      inlineBtn.textContent = '立即同步';
+      inlineBtn.textContent = '⚡ 更新股價與淨值';
     }
   }
+}
+
+function handleManualRefreshPrices() {
+  return handleRunDailyUpdate();
 }
 
 async function handleImportAllSectors() {
@@ -4065,6 +4099,8 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     twInvestCashTwd,
     twBankCashTwd,
     twLiabilityCashflowTwd,
+    twMarginDebtTwd,
+    twPledgeLoanTwd,
     twBrokerLoanTwd,
     twAccountCashTwd,
     twAccountDebtTwd,
@@ -4076,6 +4112,9 @@ function computePortfolioMetrics(brokerFilter = 'ALL', marketFilter = 'ALL') {
     usNetTwd,
     usHoldingsEquityUsd,
     usdBankCashUsd,
+    usdLiabilityCashflowUsd,
+    usdMarginDebtUsd,
+    usdPledgeLoanUsd,
     usdBrokerLoanUsd,
     usAccountCashUsd,
     usAccountDebtUsd,
@@ -5472,104 +5511,133 @@ function renderFormulaHelpModal(helpType = 'leverage') {
   state.activeFormulaHelpType = type;
 
   const m = computePortfolioMetrics(state.dashboardBroker, state.dashboardMarket);
-  const useUsd = Boolean(m.displayUsdPrimary);
-  const fmtMain = (twdVal, usdVal) => useUsd
-    ? `${mMoney(formatCurrencyUsd(usdVal, 2))} (${mMoney(formatCurrencyTwd(twdVal))})`
-    : mMoney(formatCurrencyTwd(twdVal));
-  const fxNoteHtml = (useUsd || m.hasUsdAccounts)
-    ? `<div class="fee-formula-hint" style="margin-top:8px;">匯率基準：1 USD = ${m.usdTwd.toFixed(2)} TWD（USD 部位依此即時匯率折算彙總）</div>`
+  const scope = m.isSingleUsdBroker ? 'US' : (state.dashboardMarket || 'ALL');
+  const isTwScope = scope === 'TW';
+  const isUsScope = scope === 'US';
+  const usdTwd = m.usdTwd > 0 ? m.usdTwd : 32.0;
+
+  const fmtUsdWithTwd = (usdVal) => `${mMoney(formatCurrencyUsd(usdVal, 2))} <span class="usd-sub-twd">(≈ ${mMoney(formatCurrencyTwd(Math.round(usdVal * usdTwd)))})</span>`;
+  const scopeFxHint = (isUsScope || m.hasUsdAccounts)
+    ? `<div class="fee-formula-hint" style="margin-top:8px;">匯率基準：1 USD = ${usdTwd.toFixed(2)} TWD${isUsScope ? '（以美股原幣 USD 計算，括號為折合台幣）' : '（USD 部位依此即時匯率折算彙總）'}</div>`
     : '';
 
   if (type === 'investNav') {
-    if (titleEl) titleEl.textContent = '投資部位淨值 (Portfolio NAV) 說明';
-    const liveExpr = useUsd
-      ? `${mMoney(formatCurrencyUsd(m.displayEquityUsd, 2))} ＋ ${mMoney(formatCurrencyUsd(m.displayInvestCashUsd, 2))} － ${mMoney(formatCurrencyUsd(m.displayMarginDebtUsd, 2))} － ${mMoney(formatCurrencyUsd(m.displayPledgeLoanUsd, 2))} ＝ <strong>${mMoney(formatCurrencyUsd(m.displayInvestNavUsd, 2))}</strong>`
-      : `${mMoney(formatCurrencyTwd(m.investEquityTwd))} ＋ ${mMoney(formatCurrencyTwd(m.investAvailableCashTwd))} － ${mMoney(formatCurrencyTwd(m.totalMarginDebtAll))} － ${mMoney(formatCurrencyTwd(m.totalPledgeLoanAll))} ＝ <strong>${mMoney(formatCurrencyTwd(m.investNavTwd))}</strong>`;
+    if (isUsScope) {
+      const equity = m.usHoldingsEquityUsd || 0;
+      const cash = m.usdInvestCashUsd || 0;
+      const margin = m.usdMarginDebtUsd || 0;
+      const pledge = m.usdPledgeLoanUsd || 0;
+      const nav = m.usNetUsd || 0;
+      if (titleEl) titleEl.textContent = '美股投資部位淨值 (USD) 說明';
+      const liveExpr = `${mMoney(formatCurrencyUsd(equity, 2))} ＋ ${mMoney(formatCurrencyUsd(cash, 2))} － ${mMoney(formatCurrencyUsd(margin, 2))} － ${mMoney(formatCurrencyUsd(pledge, 2))} ＝ <strong>${mMoney(formatCurrencyUsd(nav, 2))}</strong>`;
+      bodyEl.innerHTML = `
+        <div class="leverage-formula-box">
+          <div class="leverage-formula-title">1. 計算公式（僅統計美股 USD 帳戶）</div>
+          <div class="leverage-formula-expr">美股持倉總市值 ＋ 美元投資戶可用現金 － 美元融資 － 美元質押借款</div>
+          <div class="leverage-formula-title" style="margin-top:10px;">2. 當前即時數字代入</div>
+          <div class="leverage-live-calc num">${liveExpr}</div>
+          ${scopeFxHint}
+        </div>
+        <div class="leverage-breakdown-list">
+          <div class="leverage-breakdown-row"><span class="text-secondary">美股持倉總市值（股票＋期權現值）</span><strong class="num">${fmtUsdWithTwd(equity)}</strong></div>
+          <div class="leverage-breakdown-row"><span class="text-secondary">＋ 美元投資戶可用現金</span><strong class="num">${fmtUsdWithTwd(cash)}</strong></div>
+          <div class="leverage-breakdown-row"><span class="text-secondary">－ 美元融資借款總額</span><strong class="num text-warn">${fmtUsdWithTwd(margin)}</strong></div>
+          <div class="leverage-breakdown-row"><span class="text-secondary">－ 美元質押借款總額</span><strong class="num text-warn">${fmtUsdWithTwd(pledge)}</strong></div>
+          <div class="leverage-breakdown-row"><span class="text-primary"><strong>＝ 美股投資部位淨值</strong></span><strong class="num text-primary">${fmtUsdWithTwd(nav)}</strong></div>
+        </div>
+        <div class="leverage-formula-box" style="margin-bottom:0;">
+          <div class="leverage-formula-title">3. 指標說明</div>
+          <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6;">僅計算美股（USD）投資帳戶內的自有淨權益，與首頁美股卡片完全一致。</div>
+        </div>
+      `;
+      return;
+    }
 
+    const equity = isTwScope ? (m.twHoldingsEquityTwd || 0) : (m.investEquityTwd || 0);
+    const cash = isTwScope ? (m.twInvestCashTwd || 0) : (m.investAvailableCashTwd || 0);
+    const margin = isTwScope ? (m.twMarginDebtTwd || 0) : (m.totalMarginDebtAll || 0);
+    const pledge = isTwScope ? (m.twPledgeLoanTwd || 0) : (m.totalPledgeLoanAll || 0);
+    const nav = isTwScope ? (m.twNetTwd || 0) : (m.investNavTwd || 0);
+    if (titleEl) titleEl.textContent = isTwScope ? '台股投資部位淨值 (TWD) 說明' : '投資部位淨值 (Portfolio NAV) 說明';
+    const liveExpr = `${mMoney(formatCurrencyTwd(equity))} ＋ ${mMoney(formatCurrencyTwd(cash))} － ${mMoney(formatCurrencyTwd(margin))} － ${mMoney(formatCurrencyTwd(pledge))} ＝ <strong>${mMoney(formatCurrencyTwd(nav))}</strong>`;
     bodyEl.innerHTML = `
       <div class="leverage-formula-box">
-        <div class="leverage-formula-title">1. 計算公式</div>
+        <div class="leverage-formula-title">1. 計算公式（${isTwScope ? '僅統計台股 TWD 帳戶' : '合併總覽・折合台幣'}）</div>
         <div class="leverage-formula-expr">持倉總市值（股票＋期權現值）＋ 投資帳戶可用現金（證券／期貨戶）－ 融資借款總額 － 質押借款總額</div>
         <div class="leverage-formula-title" style="margin-top:10px;">2. 當前即時數字代入</div>
         <div class="leverage-live-calc num">${liveExpr}</div>
-        ${fxNoteHtml}
+        ${isTwScope ? '' : scopeFxHint}
       </div>
-
       <div class="leverage-breakdown-list">
-        <div class="leverage-breakdown-row">
-          <span class="text-secondary">持倉總市值（股票＋期權現值）</span>
-          <strong class="num">${fmtMain(m.investEquityTwd, m.displayEquityUsd)}</strong>
-        </div>
-        <div class="leverage-breakdown-row">
-          <span class="text-secondary">＋ 投資帳戶可用現金（證券／期貨戶）</span>
-          <strong class="num">${fmtMain(m.investAvailableCashTwd, m.displayInvestCashUsd)}</strong>
-        </div>
-        <div class="leverage-breakdown-row">
-          <span class="text-secondary">－ 融資借款總額</span>
-          <strong class="num text-warn">${fmtMain(m.totalMarginDebtAll, m.displayMarginDebtUsd)}</strong>
-        </div>
-        <div class="leverage-breakdown-row">
-          <span class="text-secondary">－ 質押借款總額</span>
-          <strong class="num text-warn">${fmtMain(m.totalPledgeLoanAll, m.displayPledgeLoanUsd)}</strong>
-        </div>
-        <div class="leverage-breakdown-row">
-          <span class="text-primary"><strong>＝ 投資部位淨值</strong></span>
-          <strong class="num text-primary">${fmtMain(m.investNavTwd, m.displayInvestNavUsd)}</strong>
-        </div>
+        <div class="leverage-breakdown-row"><span class="text-secondary">持倉總市值（股票＋期權現值）</span><strong class="num">${mMoney(formatCurrencyTwd(equity))}</strong></div>
+        <div class="leverage-breakdown-row"><span class="text-secondary">＋ 投資帳戶可用現金（證券／期貨戶）</span><strong class="num">${mMoney(formatCurrencyTwd(cash))}</strong></div>
+        <div class="leverage-breakdown-row"><span class="text-secondary">－ 融資借款總額</span><strong class="num text-warn">${mMoney(formatCurrencyTwd(margin))}</strong></div>
+        <div class="leverage-breakdown-row"><span class="text-secondary">－ 質押借款總額</span><strong class="num text-warn">${mMoney(formatCurrencyTwd(pledge))}</strong></div>
+        <div class="leverage-breakdown-row"><span class="text-primary"><strong>＝ ${isTwScope ? '台股投資部位淨值' : '投資部位淨值'}</strong></span><strong class="num text-primary">${mMoney(formatCurrencyTwd(nav))}</strong></div>
       </div>
-
       <div class="leverage-formula-box" style="margin-bottom:0;">
         <div class="leverage-formula-title">3. 指標說明</div>
-        <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6;">
-          代表放在投資帳戶內的自有淨權益（已扣除融資與質押負債），也是計算總槓桿倍數的精準分母。
-        </div>
+        <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6;">代表放在${isTwScope ? '台股' : '全部'}投資帳戶內的自有淨權益（已扣除融資與質押負債），也是計算槓桿倍數的精準分母。</div>
       </div>
     `;
     return;
   }
 
   if (type === 'totalNav') {
-    if (titleEl) titleEl.textContent = '全資產淨值 (Total Net Worth) 說明';
-    const bankNetCash = m.bankCashTwd + m.liabilityCashflowTwd;
-    const bankNetCashUsd = m.usdTwd > 0 ? bankNetCash / m.usdTwd : 0;
-    const loanUsd = m.usdTwd > 0 ? m.totalBrokerLoan / m.usdTwd : 0;
-    const liveExpr = useUsd
-      ? `${mMoney(formatCurrencyUsd(m.displayInvestNavUsd, 2))} ＋ ${mMoney(formatCurrencyUsd(bankNetCashUsd, 2))} － ${mMoney(formatCurrencyUsd(loanUsd, 2))} ＝ <strong>${mMoney(formatCurrencyUsd(m.displayTotalNetWorthUsd, 2))}</strong>`
-      : `${mMoney(formatCurrencyTwd(m.investNavTwd))} ＋ ${mMoney(formatCurrencyTwd(bankNetCash))} － ${mMoney(formatCurrencyTwd(m.totalBrokerLoan))} ＝ <strong>${mMoney(formatCurrencyTwd(m.totalNetWorthTwd))}</strong>`;
+    if (isUsScope) {
+      const investNav = m.usNetUsd || 0;
+      const bankNetCash = (m.usdBankCashUsd || 0) + (m.usdLiabilityCashflowUsd || 0);
+      const loan = m.usdBrokerLoanUsd || 0;
+      const totalNav = m.usAccountNavUsd || 0;
+      if (titleEl) titleEl.textContent = '美股帳戶資產淨值 (USD) 說明';
+      const liveExpr = `${mMoney(formatCurrencyUsd(investNav, 2))} ＋ ${mMoney(formatCurrencyUsd(bankNetCash, 2))} － ${mMoney(formatCurrencyUsd(loan, 2))} ＝ <strong>${mMoney(formatCurrencyUsd(totalNav, 2))}</strong>`;
+      bodyEl.innerHTML = `
+        <div class="leverage-formula-box">
+          <div class="leverage-formula-title">1. 計算公式（僅統計美股 USD 帳戶）</div>
+          <div class="leverage-formula-expr">美股投資部位淨值 ＋ 美元活存現金 － 美元貸款／負債總額</div>
+          <div class="leverage-formula-title" style="margin-top:10px;">2. 當前即時數字代入</div>
+          <div class="leverage-live-calc num">${liveExpr}</div>
+          ${scopeFxHint}
+        </div>
+        <div class="leverage-breakdown-list">
+          <div class="leverage-breakdown-row"><span class="text-secondary">美股投資部位淨值</span><strong class="num">${fmtUsdWithTwd(investNav)}</strong></div>
+          <div class="leverage-breakdown-row"><span class="text-secondary">＋ 美元活存現金</span><strong class="num">${fmtUsdWithTwd(bankNetCash)}</strong></div>
+          <div class="leverage-breakdown-row"><span class="text-secondary">－ 美元貸款／負債總額</span><strong class="num text-warn">${fmtUsdWithTwd(loan)}</strong></div>
+          <div class="leverage-breakdown-row"><span class="text-primary"><strong>＝ 美股帳戶資產淨值</strong></span><strong class="num text-primary">${fmtUsdWithTwd(totalNav)}</strong></div>
+        </div>
+        <div class="leverage-formula-box" style="margin-bottom:0;">
+          <div class="leverage-formula-title">3. 指標說明</div>
+          <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6;">僅計算美股／USD 帳戶加計美元活存並扣除美元負債後的總資產淨值，與首頁美股卡片完全一致。</div>
+        </div>
+      `;
+      return;
+    }
 
+    const investNav = isTwScope ? (m.twNetTwd || 0) : (m.investNavTwd || 0);
+    const bankNetCash = isTwScope
+      ? ((m.twBankCashTwd || 0) + (m.twLiabilityCashflowTwd || 0))
+      : ((m.bankCashTwd || 0) + (m.liabilityCashflowTwd || 0));
+    const loan = isTwScope ? (m.twBrokerLoanTwd || 0) : (m.totalBrokerLoan || 0);
+    const totalNav = isTwScope ? (m.twAccountNavTwd || 0) : (m.totalNetWorthTwd || 0);
+    if (titleEl) titleEl.textContent = isTwScope ? '台股帳戶資產淨值 (TWD) 說明' : '全資產淨值 (Total Net Worth) 說明';
+    const liveExpr = `${mMoney(formatCurrencyTwd(investNav))} ＋ ${mMoney(formatCurrencyTwd(bankNetCash))} － ${mMoney(formatCurrencyTwd(loan))} ＝ <strong>${mMoney(formatCurrencyTwd(totalNav))}</strong>`;
     bodyEl.innerHTML = `
       <div class="leverage-formula-box">
-        <div class="leverage-formula-title">1. 計算公式</div>
-        <div class="leverage-formula-expr">投資部位淨值 ＋ 銀行活存與外幣現金 － 一般貸款／負債總額</div>
+        <div class="leverage-formula-title">1. 計算公式（${isTwScope ? '僅統計台股 TWD 帳戶' : '合併總覽・折合台幣'}）</div>
+        <div class="leverage-formula-expr">投資部位淨值 ＋ ${isTwScope ? '台幣銀行活存與現金' : '銀行活存與外幣現金'} － 一般貸款／負債總額</div>
         <div class="leverage-formula-title" style="margin-top:10px;">2. 當前即時數字代入</div>
         <div class="leverage-live-calc num">${liveExpr}</div>
-        ${fxNoteHtml}
+        ${isTwScope ? '' : scopeFxHint}
       </div>
-
       <div class="leverage-breakdown-list">
-        <div class="leverage-breakdown-row">
-          <span class="text-secondary">投資部位淨值 (Portfolio NAV)</span>
-          <strong class="num">${fmtMain(m.investNavTwd, m.displayInvestNavUsd)}</strong>
-        </div>
-        <div class="leverage-breakdown-row">
-          <span class="text-secondary">＋ 銀行活存與外幣現金</span>
-          <strong class="num">${fmtMain(bankNetCash, bankNetCashUsd)}</strong>
-        </div>
-        <div class="leverage-breakdown-row">
-          <span class="text-secondary">－ 一般貸款／負債總額</span>
-          <strong class="num text-warn">${fmtMain(m.totalBrokerLoan, loanUsd)}</strong>
-        </div>
-        <div class="leverage-breakdown-row">
-          <span class="text-primary"><strong>＝ 全資產淨值 (Total Net Worth)</strong></span>
-          <strong class="num text-primary">${fmtMain(m.totalNetWorthTwd, m.displayTotalNetWorthUsd)}</strong>
-        </div>
+        <div class="leverage-breakdown-row"><span class="text-secondary">${isTwScope ? '台股投資部位淨值' : '投資部位淨值 (Portfolio NAV)'}</span><strong class="num">${mMoney(formatCurrencyTwd(investNav))}</strong></div>
+        <div class="leverage-breakdown-row"><span class="text-secondary">＋ ${isTwScope ? '台幣銀行活存與現金' : '銀行活存與外幣現金'}</span><strong class="num">${mMoney(formatCurrencyTwd(bankNetCash))}</strong></div>
+        <div class="leverage-breakdown-row"><span class="text-secondary">－ ${isTwScope ? '台幣一般貸款／負債總額' : '一般貸款／負債總額'}</span><strong class="num text-warn">${mMoney(formatCurrencyTwd(loan))}</strong></div>
+        <div class="leverage-breakdown-row"><span class="text-primary"><strong>＝ ${isTwScope ? '台股帳戶資產淨值' : '全資產淨值 (Total Net Worth)'}</strong></span><strong class="num text-primary">${mMoney(formatCurrencyTwd(totalNav))}</strong></div>
       </div>
-
       <div class="leverage-formula-box" style="margin-bottom:0;">
         <div class="leverage-formula-title">3. 指標說明</div>
-        <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6;">
-          代表加計銀行現金並扣除所有一般貸款後的真實總身家。
-        </div>
+        <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6;">代表加計${isTwScope ? '台幣' : '所有'}銀行現金並扣除一般貸款後的真實總淨值，與首頁畫面數字 100% 一致。</div>
       </div>
     `;
     return;
@@ -5578,17 +5646,17 @@ function renderFormulaHelpModal(helpType = 'leverage') {
   if (titleEl) titleEl.textContent = '槓桿倍數計算說明';
   const denom = m.leverageDenominatorTwd;
   const exposure = m.totalExposureTwd;
-  const denomUsd = m.usdTwd > 0 ? denom / m.usdTwd : 0;
-  const exposureUsd = m.usdTwd > 0 ? exposure / m.usdTwd : 0;
+  const denomUsd = isUsScope ? (m.usNetUsd || 0) : (usdTwd > 0 ? denom / usdTwd : 0);
+  const exposureUsd = usdTwd > 0 ? exposure / usdTwd : 0;
   const lev = m.leverageRatio;
-  const scopeLabel = state.dashboardMarket === 'TW'
+  const scopeLabel = isTwScope
     ? '台股投資部位淨值'
-    : state.dashboardMarket === 'US'
+    : isUsScope
       ? '美股投資部位淨值'
       : '投資部位淨值';
 
   const denomNote = denom > 0
-    ? (useUsd
+    ? (isUsScope
         ? `${mMoney(formatCurrencyUsd(exposureUsd, 2))} ÷ ${mMoney(formatCurrencyUsd(denomUsd, 2))} = <strong>${lev.toFixed(2)}x</strong>`
         : `${mMoney(formatCurrencyTwd(exposure))} ÷ ${mMoney(formatCurrencyTwd(denom))} = <strong>${lev.toFixed(2)}x</strong>`)
     : `${scopeLabel} ≤ 0（無法作為有效分母，顯示 ${lev.toFixed(2)}x）`;
@@ -5599,24 +5667,22 @@ function renderFormulaHelpModal(helpType = 'leverage') {
       <div class="leverage-formula-expr">槓桿倍數 ＝ 總持倉曝險市值 ÷ ${escapeHtml(scopeLabel)}</div>
       <div class="leverage-formula-title" style="margin-top:10px;">2. 當前即時數字代入</div>
       <div class="leverage-live-calc num">${denomNote}</div>
-      ${fxNoteHtml}
+      ${isTwScope ? '' : scopeFxHint}
     </div>
-
     <div class="leverage-breakdown-list">
       <div class="leverage-breakdown-row">
         <span class="text-secondary">總持倉曝險市值（股票＋期權名目曝險）</span>
-        <strong class="num">${fmtMain(exposure, exposureUsd)}</strong>
+        <strong class="num">${isUsScope ? fmtUsdWithTwd(exposureUsd) : mMoney(formatCurrencyTwd(exposure))}</strong>
       </div>
       <div class="leverage-breakdown-row">
         <span class="text-secondary">÷ ${escapeHtml(scopeLabel)}</span>
-        <strong class="num">${fmtMain(denom, denomUsd)}</strong>
+        <strong class="num">${isUsScope ? fmtUsdWithTwd(denomUsd) : mMoney(formatCurrencyTwd(denom))}</strong>
       </div>
       <div class="leverage-breakdown-row">
         <span class="text-primary"><strong>＝ 當前槓桿倍數</strong></span>
         <strong class="num text-primary">${lev.toFixed(2)}x</strong>
       </div>
     </div>
-
     <div class="leverage-formula-box" style="margin-bottom:0;">
       <div class="leverage-formula-title">3. 簡短判讀</div>
       <ul class="leverage-guide-list">
@@ -5722,7 +5788,7 @@ function renderDashboardView() {
         <div class="hero-nav-col">
           <div class="hero-label-row">
             <span class="hero-label">${brokerPrefix}美股帳戶資產淨值 (USD)</span>
-            <button type="button" class="leverage-help-btn" data-formula-help="investNav" title="查看美股投資部位淨值計算公式" aria-label="投資部位淨值計算說明">?</button>
+            <button type="button" class="leverage-help-btn" data-formula-help="totalNav" title="查看美股帳戶資產淨值計算公式" aria-label="美股帳戶資產淨值計算說明">?</button>
           </div>
           <div class="hero-nav-primary num">${mMoney(formatCurrencyUsd(m.usAccountNavUsd, 2))}</div>
           <div class="hero-nav-caption num">≈ ${mMoney(formatCurrencyTwd(m.usAccountNavTwd))}｜可用現金 ${mMoney(formatCurrencyUsd(m.usAccountCashUsd, 2))}${m.usAccountDebtUsd > 0 ? ` − 負債 ${mMoney(formatCurrencyUsd(m.usAccountDebtUsd, 2))}` : ''}</div>
@@ -5730,6 +5796,7 @@ function renderDashboardView() {
         <div class="hero-nav-col">
           <div class="hero-label-row">
             <span class="hero-label">${brokerPrefix}美股投資部位淨值</span>
+            <button type="button" class="leverage-help-btn" data-formula-help="investNav" title="查看美股投資部位淨值計算公式" aria-label="美股投資部位淨值計算說明">?</button>
           </div>
           <div class="hero-nav-secondary num">${mMoney(formatCurrencyUsd(m.usNetUsd, 2))}</div>
           <div class="hero-nav-caption num">≈ ${mMoney(formatCurrencyTwd(m.usNetTwd))}</div>
@@ -5869,8 +5936,8 @@ function renderDashboardView() {
       </div>
       <div class="kpi-card">
         <div class="kpi-label">總持倉曝險市值</div>
-        <div class="kpi-val num">${mMoney(formatCompactTwd(m.totalExposureTwd))}</div>
-        <div class="kpi-sub">含股票＋期權名目曝險</div>
+        <div class="kpi-val kpi-exposure-val num">${m.displayUsdPrimary ? mMoney(formatCurrencyUsd(m.displayExposureUsd, 2)) : mMoney(formatCurrencyTwd(Math.round(m.totalExposureTwd)))}</div>
+        <div class="kpi-sub num">${m.displayUsdPrimary ? `≈ ${mMoney(formatCurrencyTwd(Math.round(m.totalExposureTwd)))}` : '含股票＋期權名目曝險'}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">總負債 (貸款＋融資＋質押)</div>
@@ -10876,9 +10943,9 @@ function bindEvents() {
     showToast(state.privacyMode ? '已切換為隱私遮罩模式（金額與股數顯示 ****）' : '已恢復顯示完整資產金額', 'ok');
   });
   document.getElementById('btn-quick-cashflow').addEventListener('click', () => openCashflowModal(''));
-  document.getElementById('btn-refresh').addEventListener('click', handleManualRefreshPrices);
+  document.getElementById('btn-refresh').addEventListener('click', handleReloadFromSheet);
   const inlineSyncBtn = document.getElementById('btn-sync-now-inline');
-  if (inlineSyncBtn) inlineSyncBtn.addEventListener('click', handleManualRefreshPrices);
+  if (inlineSyncBtn) inlineSyncBtn.addEventListener('click', handleRunDailyUpdate);
   document.getElementById('btn-settings').addEventListener('click', openSettingsModal);
 
   document.getElementById('btn-goto-add-account').addEventListener('click', () => {
